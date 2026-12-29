@@ -9,11 +9,11 @@ import (
 )
 
 // HostGPUList is GET /api/host-gpus. Supported means this build has the Windows
-// selector; Devices is empty with a readable warning when the probe failed.
+// selector. Error is why the probe failed; without it an empty Devices means that no card was found.
 type HostGPUList struct {
 	Supported bool             `json:"supported"`
 	Devices   []host.GPUDevice `json:"devices"`
-	Warning   string           `json:"warning,omitempty"`
+	Error     string           `json:"error,omitempty"`
 }
 
 func (s *server) handleHostGPUs(w http.ResponseWriter, r *http.Request) {
@@ -26,13 +26,10 @@ func (s *server) handleHostGPUs(w http.ResponseWriter, r *http.Request) {
 	devices, err := emu.HostGPUDevices(r.Context())
 	if err != nil {
 		if !errors.Is(err, r.Context().Err()) {
-			view.Warning = fmt.Sprintf("无法枚举显卡：%v", err)
+			view.Error = fmt.Sprintf("无法枚举显卡：%v", err)
 		}
 	} else {
 		view.Devices = append(view.Devices, devices...)
-		if len(devices) == 0 {
-			view.Warning = "没有找到符合条件的物理显卡"
-		}
 	}
 	writeJSON(w, http.StatusOK, view)
 }

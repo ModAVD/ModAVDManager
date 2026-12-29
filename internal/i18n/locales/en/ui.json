@@ -402,6 +402,5 @@
   "部分规则缺失，正在恢复": "Some rules are missing and are being restored",
   "（不支持 UDP）": " (no UDP support)",
   "至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、frame_generation、frame_multiplier、super_resolution、next_translator、host_gpu 中的一项": "Give at least one of title, memory_mb, cpu, fps, resolution, dpi, orientation, data_partition_gb, data_disk_auto, language, time_zone, diagnostics, sound, app_keepalive, boss_key, smart_memory_optimization, device_profile, show_window_fps, frame_generation, frame_multiplier, super_resolution, next_translator or host_gpu",
-  "无法枚举显卡：%v": "Could not enumerate graphics cards: %v",
-  "没有找到符合条件的物理显卡": "No eligible physical graphics cards were found"
+  "无法枚举显卡：%v": "Could not enumerate graphics cards: %v"
 }

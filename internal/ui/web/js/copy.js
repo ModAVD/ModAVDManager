@@ -229,7 +229,7 @@ export const T = {
     gpuMissing: t('已保存的显卡当前不可用，本次启动将使用「自动」选择；可切回「自动」或重新选择'),
     gpuNone: t('未找到可用的物理显卡，本次启动将使用「自动」选择'),
     gpuReadFailed: t('未能读取显卡列表，本次启动将使用「自动」选择'),
-    gpuReadFailedDetail: (warning) => t('{warning}。本次启动将使用「自动」选择。', { warning }),
+    gpuReadFailedDetail: (error) => t('{error}。本次启动将使用「自动」选择。', { error }),
     disp: t('显示'),
     res: t('分辨率'),
     resTip: t('如果使用自动化工具，请将工具中的分辨率改为相同的值'),

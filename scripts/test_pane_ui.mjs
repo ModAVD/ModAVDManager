@@ -1456,7 +1456,7 @@ test('host GPU: a saved key missing from the list stays visible and can be reset
 
 test('host GPU: an empty list is not a failed probe, and a failed probe says why', async () => {
   S.info = { host_gpu_supported: true };
-  server.answer['GET /api/host-gpus'] = { supported: true, devices: [], warning: '没有找到符合条件的物理显卡' };
+  server.answer['GET /api/host-gpus'] = { supported: true, devices: [] };
   await show(next(0));
   openPane({ id: 0 });
   await settle();
@@ -1466,7 +1466,7 @@ test('host GPU: an empty list is not a failed probe, and a failed probe says why
   assert.equal(control('显卡').value, GPU1, 'the saved key is not cleared when enumeration is empty');
   assert.equal(control('显卡').querySelectorAll('option').find((x) => x.value === GPU1).textContent, T.set.gpuMissingItem);
 
-  server.answer['GET /api/host-gpus'] = { supported: true, devices: [], warning: '无法枚举显卡：Vulkan 探测失败' };
+  server.answer['GET /api/host-gpus'] = { supported: true, devices: [], error: '无法枚举显卡：Vulkan 探测失败' };
   closePane();
   openPane({ id: 0 });
   await settle();

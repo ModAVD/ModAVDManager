@@ -1559,6 +1559,5 @@
   "已保存的显卡当前不可用，本次启动将使用「自动」选择；可切回「自动」或重新选择": "The saved graphics card is unavailable. This start will use Auto; switch back to Auto or choose another card.",
   "未找到可用的物理显卡，本次启动将使用「自动」选择": "No usable physical graphics card was found. This start will use Auto.",
   "未能读取显卡列表，本次启动将使用「自动」选择": "Could not read the graphics card list. This start will use Auto.",
-  "{warning}。本次启动将使用「自动」选择。": "{warning}. This start will use Auto.",
-  "没有找到符合条件的物理显卡": "No eligible physical graphics cards were found"
+  "{error}。本次启动将使用「自动」选择。": "{error}. This start will use Auto."
 }

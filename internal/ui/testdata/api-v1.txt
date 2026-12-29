@@ -255,8 +255,8 @@ GamePlayer.running bool
 HostGPUList.devices [object]
 HostGPUList.devices[].key string
 HostGPUList.devices[].name string
+HostGPUList.error? string
 HostGPUList.supported bool
-HostGPUList.warning? string
 ImportApp.apk_bytes number
 ImportApp.estimate_seconds? number
 ImportApp.name? string
