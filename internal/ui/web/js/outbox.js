@@ -3,8 +3,8 @@
 
 // makeOutbox: add(item) puts an item at the end. item: {kind, run() => promise, pause: ms from its start to the next one,
 // join(next): takes over what a next one of the same kind says and answers true, when this one still waits}. add answers a
-// promise of its run, that of the item it was joined to included. drop(kind) forgets the ones of a kind that wait, up to
-// the first of another kind when next is true.
+// promise of its run, that of the item it was joined to included. drop(is) forgets those that wait for which is(item) is
+// true, with next only up to the first for which it is not.
 export function makeOutbox({ now = () => performance.now(), later = (f, ms) => setTimeout(f, ms) } = {}) {
   let queue = [];
   let busy = false;
@@ -32,9 +32,9 @@ export function makeOutbox({ now = () => performance.now(), later = (f, ms) => s
       pump();
       return mine.done;
     },
-    drop(kind, next = false) {
-      const end = next ? queue.findIndex((q) => q.kind !== kind) : -1;
-      queue = queue.filter((q, i) => q.kind !== kind || (end >= 0 && i >= end));
+    drop(is, next = false) {
+      const end = next ? queue.findIndex((q) => !is(q)) : -1;
+      queue = queue.filter((q, i) => !is(q) || (end >= 0 && i >= end));
     },
     count: (kind) => queue.filter((q) => q.kind === kind).length,
   };

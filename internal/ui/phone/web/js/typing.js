@@ -57,7 +57,7 @@ export function makeTyping({ value, put, box, sender, failed, commit = () => {},
   }
   // what waits right behind it was meant for the same field
   function stop(e) {
-    box.drop('typing', true);
+    box.drop((q) => q.kind === 'typing', true);
     reset();
     failed(e);
   }

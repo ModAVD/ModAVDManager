@@ -63,7 +63,7 @@ test('drop: all of a kind, or only those before the next other one', async () =>
     l.add('key', '-');
     l.add('t', 3);
     assert.equal(l.box.count('t'), 3);
-    l.box.drop('t', next);
+    l.box.drop((q) => q.kind === 't', next);
     for (let i = 0; i < want.length; i++) await l.answer();
     assert.deepEqual(l.ran, want);
   }
