@@ -45,6 +45,9 @@ func TestInstanceArchiveRestoreMode(t *testing.T) {
 		if got := avd.DataEncryptionMeta(meta); got != want || meta.Has(avd.DataEncryptionKey) != (mode == avd.DataEncryptionNone) {
 			t.Fatalf("mode %q restored as %q: %v", mode, got, meta)
 		}
+		if got := avd.SoundModeMeta(meta); got != avd.DefaultSound {
+			t.Fatalf("restored with sound %q", got)
+		}
 	}
 }
 

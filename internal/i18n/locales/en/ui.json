@@ -1,4 +1,6 @@
 {
+  "当前平台暂不支持更新": "Updating is not supported on this platform yet",
+  "请到 ModAVD 的发布页查看和下载新版": "Look for a new version on the ModAVD releases page",
   "更新通道要单独修改": "Change the update channel in a request of its own",
   "下载补帧组件": "Download frame generation component",
   "下载补帧组件必须明确同意许可协议": "Downloading a frame generation component requires explicit agreement to its license terms",
@@ -156,7 +158,7 @@
   "先关掉它们（比如别的命令行窗口）；%v": "Close them first (for example other command-line windows); %v",
   "先用 GET /api/components/license 取许可协议（和这次一样的下载源），把它的 license_sha256 原样带上": "First get the license agreement with GET /api/components/license (same download source as this request), and send its license_sha256 back unchanged",
   "先阅读许可协议，再发送 accept_license: true": "Read the license agreement first, then send accept_license: true",
-  "关掉管理器后运行 tools\\modavd.exe update install": "Close the manager and run tools\\modavd.exe update install",
+  "关掉管理器后运行 %s update install": "Close the manager and run %s update install",
   "关机": "shutting down",
   "关闭报告 GLES 3.2": "turning off GLES 3.2 reporting",
   "删掉了已不在的根目录 %s 的 Edge 配置 %s": "Deleted the Edge profile %[2]s of root folder %[1]s, which no longer exists",
@@ -377,7 +379,6 @@
   "实例 %d 读应用和图标失败: %v": "Instance %d: reading the apps and icons failed: %v",
   "客体没有给出完整的应用列表（退出码 %d）%s": "The guest did not return a complete app list (exit code %d) %s",
   "已意外停止，名单中的应用无法联网": "Stopped unexpectedly; the listed apps have no network",
-  "当前平台暂不支持在浏览器里打开网页": "Opening a page in a browser is not supported on this platform",
   "当前平台暂不支持打开防火墙设置": "Opening the firewall settings is not supported on this platform",
   "手机访问：实例 %d %s失败: %v": null,
   "打字": null,

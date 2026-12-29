@@ -119,7 +119,7 @@ var (
 	optTimeZone        = flagSpec{"timezone", kindString, "host|preserve|IANA", "Windows：只设一次，在新建后第一次开机（set 改了就在下次开机），之后保留安卓里的修改（旧版模拟器每次开机仍会重设）。host 按宿主时区；preserve 管理器不传时区，由模拟器自己判断（Windows 上模拟器认不出宿主时区，安卓会用 GMT）；或指定 Asia/Shanghai、Etc/UTC 等 IANA 时区"}
 	optDiagnostics     = flagSpec{"diagnostics", kindString, "on|off", "诊断模式：即时增加日志保留；off 立即删回平常规则"}
 	optAppKeepalive    = flagSpec{"app-keepalive", kindString, "on|off", "应用保活：默认 off，第三方应用连续在后台满 60 秒后结束；on 保留后台应用。下次开机生效。"}
-	optSound           = flagSpec{"sound", kindString, "always|window|off", "声音：always（或 on）一直开启，window 只在带窗口时开启（无头开机不带声卡），off 不开启（默认）；下次开机生效，有声卡时会多占一些 CPU"}
+	optSound           = flagSpec{"sound", kindString, "always|window|off", "声音：always（或 on）一直开启，window 只在带窗口时开启（无头开机不带声卡，新实例默认），off 不开启；下次开机生效，有声卡时会多占一些 CPU"}
 	optDeviceProfile   = flagSpec{"device-profile", kindString, "ID", "新引擎：机型预设 ID"}
 	optSoCManufacturer = flagSpec{"soc-manufacturer", kindString, "NAME", "新引擎：SoC 厂商名称"}
 	optSoCModel        = flagSpec{"soc-model", kindString, "NAME", "新引擎：SoC 型号"}
@@ -156,6 +156,7 @@ var (
 		"这次开机不自动装执行桥（实例有执行桥的开机标记、桥还没装时默认会装）"}
 	optLaunch = flagSpec{"launch", kindString, "包名[/Activity]",
 		"开机并做完开机后的设置以后，打开这个应用并等它到前台（最多 30 秒）；实例已经在运行就直接打开"}
+	optGameWait      = flagSpec{"wait", kindBool, "", "等到游戏退出、实例关机或重启，按 Ctrl+C 可停止观察"}
 	optAcceptLicense = flagSpec{"accept-license", kindBool, "",
 		"不询问，视为已同意《Android 软件开发套件许可协议》或所选补帧组件的厂商许可协议（仍会取回并显示全文，取不到就退出）。使用 --json 时必须给"}
 	optFetchKSU      = flagSpec{"kernelsu", kindBool, "", "单独从正式发布下载并校验经典引擎（Android 14 API 34）KernelSU 组件（仅 Windows，不能与其他 fetch 选项一起使用）"}
@@ -187,9 +188,18 @@ var fetchFlags = []flagSpec{optAcceptLicense, optKeepDownloads, optFetchStore, o
 	optStallTO, optManifestTO, optTestFreeSpace, optEngine}
 
 var commands []*command
+var playAlias *command
 
 // The table is built in init: help's run function refers to it.
 func init() {
+	// play is retained for existing scripts, but the command list advertises start.
+	playAlias = &command{
+		name: "play", args: "<i> <包名[/Activity]>", summary: "start 的兼容别名（带窗口启动游戏）",
+		details:  "等同于 modavd start <i> --window --launch <包名[/Activity]>，也可加 --wait。Linux x86_64 需要 Fishtank 和 X11 或 XWayland；macOS 需要绑定 NextDisplay。",
+		flags:    []flagSpec{optTimeout, optGameWait},
+		posNames: []string{"实例编号", "包名[/Activity]"}, minPos: 2, maxPos: 2,
+		final: true, run: runStart, human: humanOf(formatStart), exit: exitStart,
+	}
 	componentDetailsNext := "status（默认）查看组件，和 check 里的组件一样。fetch 只补全 adb 和 Android 17 Google Play 系统镜像（约 2.2 GB）；安卓 14 镜像和商店组件已不再提供下载：" +
 		"先从镜像取《Android 软件开发套件许可协议》全文并显示，输入 y 同意才继续，否则什么也不下；" +
 		"再依次试 googledownloads.cn、腾讯云镜像、dl.google.com，下载缺少的 adb 和所选镜像（中断了再运行会接着下），" +
@@ -350,7 +360,7 @@ func init() {
 			summary: "修改实例设置、诊断模式和老板键",
 			details: "至少给一个选项。诊断模式和老板键立即生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。" +
 				dataDiskHelp + "数据盘只能改大，游戏数据不动：下次开机时模拟器（0.36 起）扩大磁盘镜像，开机后再在线扩大文件系统。" +
-				"--sound 设这台的声音，下次开机起生效：always（老的 on 也是它）一直开启，带窗口和无头都有声音；window 只在带窗口时开启，无头开机（AUTO-MAS、脚本）不带声卡；默认 off 不开启。有声卡时会多占一些 CPU。" +
+				"--sound 设这台的声音，下次开机起生效：always（老的 on 也是它）一直开启，带窗口和无头都有声音；window 只在带窗口时开启，无头开机（AUTO-MAS、脚本）不带声卡，新实例默认是它；off 不开启。有声卡时会多占一些 CPU。" +
 				"--boss-key 是这台的老板键：管理器开着时（窗口关了、留在托盘也算），按一下藏起这台带窗口运行的模拟器窗口，再按一下叫回来；" +
 				"几台设成同一个键就一起藏、一起显示。没设过时编号 0–9 默认 Ctrl+Alt+Shift+编号，超过 9 没有；none 是不要。立即生效，只有 Windows。" +
 				"--frame-generation 和 --super-resolution 是测试功能，只改变窗口里看到的画面，不提高安卓里的帧率，对挂机脚本没有用。补帧要先用 components fetch --frame-generation 下载组件。",
@@ -402,7 +412,7 @@ func init() {
 		instanceExportCommand(),
 		instanceImportCommand(),
 		{
-			name: "start", args: "<i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]]", summary: "开机，等 Android 开完并做好开机后的设置",
+			name: "start", args: "<i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]] [--wait]", summary: "开机，等 Android 开完并做好开机后的设置",
 			details: "默认无头启动，--window 带窗口（新引擎的窗口由窗口程序提供）。运行中不能换成无头：实例已经在运行（或正被另一次 start 开着）时，" +
 				"带了 --headless 而它带窗口运行，就报错（busy），不接管也不重启，要换先 stop 再 start；带 --window 而它是无头运行的，经典引擎报错，新引擎直接接上窗口程序；" +
 				"两个都不带就照它现在的方式接管。第一次开机还会做首次初始化。" +
@@ -417,20 +427,13 @@ func init() {
 				"包名和 Activity 开机前先检查，格式不对（只许字母、数字、下划线和点）就报错、不开机。" +
 				"没装这个应用不算开机失败：实例照常开着，结果的 app 里 ok 是 false、code 是 app_not_installed，退出码 3；" +
 				"打不开（没有启动入口、am start 报错）是 app_launch_failed，退出码 7；30 秒没到前台是 timeout，退出码 6。" +
-				"--json 的 data.app 是 {package, component, ok, state, seconds, code, message, advice}，state 只在 ok 时有：launched（这个应用的进程原本不在，这次冷启动）、resumed（进程在后台，这次切回前台）、already-running（只给了包名而它本来就是前台，没有发 am start）；读不出进程在不在按 launched 算。",
-			flags:    []flagSpec{optWindow, optHeadless, optTimeout, optBootNoBridge, optLaunch},
+				"--json 的 data.app 是 {package, component, ok, state, seconds, code, message, advice}，state 只在 ok 时有：launched（这个应用的进程原本不在，这次冷启动）、resumed（进程在后台，这次切回前台）、already-running（只给了包名而它本来就是前台，没有发 am start）；读不出进程在不在按 launched 算。" +
+				"Linux x86_64（Fishtank 和 X11/XWayland）及已绑定 NextDisplay 的 macOS 支持游戏会话：同时指定 --window 和 --launch 时，先确认模拟器窗口，失败则不打开应用（launch_failed，退出码 7），刚开机的实例继续运行。" +
+				"应用到前台后最多再等 5 秒检查画面是否已绘制；data.game.window 为 drawn、timeout 或 unavailable。--wait 必须同时指定 --window 和 --launch，不支持的环境（包括 Windows）在开机前返回 unsupported（退出码 4）；游戏连续 12 秒不在前台且主进程消失后返回，Ctrl+C 只停止观察。data.game.end 为 exited、stopped、rebooted、disconnected 或 canceled；启动期间模拟器退出或重启为 7，失联为 6，取消为 8。",
+			flags:    []flagSpec{optWindow, optHeadless, optTimeout, optBootNoBridge, optLaunch, optGameWait},
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			final: true,
 			run:   runStart, human: humanOf(formatStart), exit: exitStart,
-		},
-		{
-			name: "play", args: "<i> <包名[/Activity]>", summary: "带窗口启动游戏，按需等游戏退出（Linux x86_64）",
-			details: "使用已有窗口或带窗口开机。确认应用到前台后，最多再等 5 秒检查游戏窗口是否已绘制。需要 X11 或 XWayland 和 Fishtank，挂窗失败时不启动游戏。" +
-				"加 --wait 会持续观察这次开机，游戏连续 12 秒不在前台且主进程消失后返回。切换到登录页不等于退出。结束观察不会关闭游戏或模拟器。" +
-				"--json 的 data.game.window 为 drawn、timeout 或 unavailable，end 为 exited、stopped、rebooted、disconnected 或 canceled。启动期间模拟器退出或重启时 interrupted 为 true，退出码为 7。失联退出码为 6，取消为 8。应用启动失败时沿用 start --launch 的 app 和退出码。",
-			flags:    []flagSpec{optTimeout, {"wait", kindBool, "", "等到游戏退出、实例关机或重启，按 Ctrl+C 可停止观察"}},
-			posNames: []string{"实例编号", "包名[/Activity]"}, minPos: 2, maxPos: 2,
-			final: true, run: runStart, human: humanOf(formatStart), exit: exitStart,
 		},
 		{
 			name: "launch", args: "<i> <包名[/Activity]>", summary: "在已开机的实例上打开一个应用，绝不开机",
@@ -678,6 +681,9 @@ func removedError(name string) error {
 }
 
 func findCommand(name string) *command {
+	if name == playAlias.name {
+		return playAlias
+	}
 	for _, c := range commands {
 		if c.name == name {
 			return c
@@ -1041,16 +1047,29 @@ func buildStartOptions(inv *invocation) (emu.StartOptions, error) {
 		opt.Timeout = time.Duration(s) * time.Second
 	}
 	launch := inv.strOpt("launch")
-	if inv.cmd != nil && inv.cmd.name == "play" {
-		opt.Window, opt.Game, opt.WaitGame = true, true, inv.boolOpt("wait")
+	play := inv.cmd != nil && inv.cmd.name == "play"
+	opt.WaitGame = inv.boolOpt("wait")
+	if play {
+		opt.Window, opt.Game = true, true
 		launch = inv.pos[1]
 	}
-	if opt.Game || inv.isSet("launch") {
+	if play || inv.isSet("launch") {
 		t, err := emu.ParseAppTarget(launch)
 		if err != nil {
 			return opt, err
 		}
 		opt.Launch = &t
+	}
+	if !play {
+		if opt.WaitGame && (!opt.Window || opt.Launch == nil) {
+			return opt, errs.New(errs.Usage, "--wait 需要同时指定 --window 和 --launch").WithAdvice(findCommand("start").usageAdvice())
+		}
+		if opt.Window && opt.Launch != nil {
+			opt.Game = emu.GameSessionsSupported()
+			if opt.WaitGame && !opt.Game {
+				return opt, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
+			}
+		}
 	}
 	return opt, nil
 }
@@ -2058,17 +2077,26 @@ func askComponentSource(c *cmdCtx, input io.Reader) (components.SourceSettings, 
 // endsWindow: the window is a program of its own that the manager can end (Windows). macOS asks its window to detach.
 func endsWindow() bool { return engine.Next.Runtime().Process == engine.WindowsNextProcess }
 
-// windowArgs and windowActions: detach is listed where it works; macOS has its own help (macDisplayHelp).
+// opensLinuxWindow: Linux has no way to hide a window, only to open and close it.
+func opensLinuxWindow() bool { return engine.Next.Runtime().Process == engine.LinuxNextProcess }
+
+// windowArgs and windowActions list what works on this host; macOS has its own help (macDisplayHelp).
 func windowArgs() string {
-	if endsWindow() {
+	switch {
+	case endsWindow():
 		return "<i> show|hide|detach"
+	case opensLinuxWindow():
+		return "<i> show|detach"
 	}
 	return "<i> show|hide"
 }
 
 func windowActions() string {
-	if endsWindow() {
+	switch {
+	case endsWindow():
 		return "show、hide 或 detach"
+	case opensLinuxWindow():
+		return "show 或 detach"
 	}
 	return "show 或 hide"
 }
@@ -2082,8 +2110,7 @@ func runWindow(c *cmdCtx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	canDetach := endsWindow() || engine.Next.Runtime().UsesDisplaySession()
-	if canDetach && strings.EqualFold(c.inv.pos[1], "detach") {
+	if strings.EqualFold(c.inv.pos[1], "detach") {
 		m, err := c.mgr()
 		if err != nil {
 			return nil, err
@@ -2096,6 +2123,10 @@ func runWindow(c *cmdCtx) (any, error) {
 		visible = true
 	case "hide":
 	default:
+		if opensLinuxWindow() {
+			return nil, errs.Newf(errs.Usage, "第二个参数只能是 show 或 detach，收到「%s」", c.inv.pos[1]).
+				WithAdvice(findCommand("window").usageAdvice())
+		}
 		if hasWindowDetach() {
 			return nil, errs.Newf(errs.Usage, "第二个参数只能是 show、hide 或 detach，收到「%s」", c.inv.pos[1]).
 				WithAdvice("用法：" + macWindowUsage)
@@ -2685,7 +2716,7 @@ func commandHelp(c *command, display func() bool) HelpEntry {
 		e.Options = append(e.Options, HelpOption{Flag: flag, Help: f.help})
 	}
 	if engine.Next.Runtime().UsesDisplaySession() {
-		needsDisplay := c.name == "start" || c.name == "play" || c.name == "window"
+		needsDisplay := c.name == "start" || c.name == "window"
 		macDisplayHelp(&e, needsDisplay && display())
 	}
 	return e

@@ -19,7 +19,7 @@ import (
 )
 
 func TestWriteOperationsUnsupportedWithoutWrites(t *testing.T) {
-	if nativeDarwinSettings && root.CurrentPlatform().Supported() {
+	if supported() {
 		t.Skip("native macOS supports update transactions")
 	}
 	dir := testutil.TempDir(t)
@@ -96,7 +96,7 @@ func TestCallerCDKUnsupported(t *testing.T) {
 }
 
 func TestSaveSettingsUnsupported(t *testing.T) {
-	if nativeDarwinSettings && root.CurrentPlatform().Supported() {
+	if supported() {
 		t.Skip("native macOS supports per-user settings")
 	}
 	if _, err := SaveSettings(SourceGitHub, nil); errs.CodeOf(err) != errs.Unsupported {

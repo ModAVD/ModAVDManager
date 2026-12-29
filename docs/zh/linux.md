@@ -114,7 +114,7 @@ Linux Next 以 `-no-window -no-qt` 启动预览版引擎。要从管理器或用
 
 关闭实例后可在实例目录的 `config.ini` 设置 `hw.gpu.mode=host`（默认）或 `hw.gpu.mode=software`。带窗口和无头启动都使用该配置。下次冷启动后可用 `info 0` 核对实际渲染器。
 
-用 `modavd play` 启动游戏并等待退出的说明见[命令行参考](cli.md#play)。
+使用 `modavd start <i> --window --launch <包名> --wait` 启动游戏并等待退出的说明见[命令行参考](cli.md#start)。
 
 ## 机型和 ARM64 转译
 

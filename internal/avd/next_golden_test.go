@@ -46,7 +46,7 @@ const nextIniGolden = "avd.ini.encoding=UTF-8\r\npath=%s\r\npath.rel=avd\\mas_3.
 // automatic growth. createdAt comes from the replaced nowISO.
 const nextMetaGolden = "{\r\n  \"instances\": {\r\n    \"3\": {\r\n      \"memoryMb\": 6144,\r\n" +
 	"      \"initialized\": false,\r\n      \"createdAt\": \"2026-01-02T03:04:05\",\r\n" +
-	"      \"dataDiskMode\": \"auto\",\r\n      \"engine\": \"next\"\r\n    }\r\n  }\r\n}"
+	"      \"dataDiskMode\": \"auto\",\r\n      \"sound\": \"window\",\r\n      \"engine\": \"next\"\r\n    }\r\n  }\r\n}"
 
 // nextRoot is a temporary root with the API 37 image and the new engine in
 // place and no preview variable set; nothing boots.

@@ -271,7 +271,8 @@ func definitionFor(p root.Platform, k Kind) definition {
 	return definition{}
 }
 
-func specFor(p root.Platform, k Kind) (Spec, bool) {
+// ForPlatform is For on another host: with it a test evaluates every platform row on any computer.
+func ForPlatform(p root.Platform, k Kind) (Spec, bool) {
 	d := definitionFor(p, k)
 	if d.describe == nil {
 		return Spec{}, false
@@ -296,7 +297,8 @@ func linuxNext(p root.Platform) Spec {
 	s := next(p)
 	s.Launcher, s.Qemu, s.AccelCheck.Exe = p.Emulator, p.QEMU, "emulator-check"
 	s.LocalAppDataRel, s.AndroidTmpRel = "", ""
-	s.Disk, s.Features = DiskOps{}, Features{}
+	// Only reading the disk is known to work here; the tools that rewrite it stay off.
+	s.Disk, s.Features = DiskOps{Info: true}, Features{}
 	s.ConfigKeys = map[string]string{"PlayStore.enabled": "yes", "tag.id": "google_apis_playstore", "tag.display": "Google Play"}
 	return s
 }

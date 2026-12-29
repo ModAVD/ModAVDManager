@@ -300,7 +300,7 @@ func TestImportPlayStoreRoot(t *testing.T) {
 	if errs.CodeOf(err) != errs.Busy || exists(storeDir(r)) {
 		t.Errorf("while a fetch runs: %v", err)
 	}
-	fetchGOOS = "linux"
+	fetchPlatform = root.LinuxPlatform()
 	if _, err := doImport(t, r, given); errs.CodeOf(err) != errs.Unsupported {
 		t.Errorf("linux: %v", err)
 	}

@@ -10,7 +10,10 @@ import (
 // needs the existing Build profile hook.
 const profileSuffix = "_profile"
 const profileModuleID = NextModuleID + profileSuffix
-const profileVersion = "1"
+
+// Version 2 adds the iqoo-13 selector. The Linux package 0.61.2 already installed it in instances.
+const profileVersion = "2"
+const previousProfileVersion = "1"
 
 const profileProperties = "id=" + profileModuleID + "\nname=ModAVD device profile\n" +
 	"version=" + profileVersion + "\nversionCode=" + profileVersion + "\n" +
@@ -50,12 +53,25 @@ for dir in "$live" "$pending"; do
 
 // Stage once, then let Start handle the single, bounded cold restart.
 // A failed probe must not overwrite an installation or a user's disable flag.
-func EnsureStockProfile(g GuestIO, p kernelsu.Profile, dir string, trace Trace) (bool, error) {
-	return ensureStockModule(g, p, dir, trace, stockModuleProbe(profileSuffix), profileVersion, "", profileZip)
+func EnsureStockProfile(g GuestIO, p kernelsu.Profile, dir string, trace Trace, profileID string) (bool, error) {
+	return ensureStockModule(g, p, dir, trace, stockModuleSpec{
+		suffix: profileSuffix, version: profileVersion, archive: profileZip,
+		previous: previousProfileVersion, keepPrevious: profileID != "iqoo-13",
+	})
 }
 
-func ensureStockModule(g GuestIO, p kernelsu.Profile, dir string, trace Trace, probe, version, digest string, archive func() ([]byte, error)) (bool, error) {
-	st, err := readModule(g, probe)
+type stockModuleSpec struct {
+	suffix, version string
+	digest          string // Digitalis modules with the same version can have different payloads.
+	archive         func() ([]byte, error)
+	// previous is the only other live version accepted. keepPrevious boots with it as is, so that a
+	// selection it already covers does not cost a restart. A pending module is never replaced for it.
+	previous     string
+	keepPrevious bool
+}
+
+func ensureStockModule(g GuestIO, p kernelsu.Profile, dir string, trace Trace, spec stockModuleSpec) (bool, error) {
+	st, err := readModule(g, stockModuleProbe(spec.suffix))
 	if err != nil {
 		return false, err
 	}
@@ -65,14 +81,19 @@ func ensureStockModule(g GuestIO, p kernelsu.Profile, dir string, trace Trace, p
 	target := &st.ModuleFiles
 	if st.Pending != nil {
 		target = st.Pending
-		if target.Version != version {
+		if target.Version != spec.version {
 			return false, fmt.Errorf("unexpected pending KernelSU module version")
 		}
-	} else if target.Version != "" && target.Version != version {
-		return false, fmt.Errorf("unsupported KernelSU module version")
+	} else if target.Version != "" && target.Version != spec.version {
+		if target.Version != spec.previous {
+			return false, fmt.Errorf("unsupported KernelSU module version")
+		}
+		if spec.keepPrevious {
+			return false, nil
+		}
 	}
-	if target.Version == version {
-		if digest == "" || target.PayloadDigest == digest {
+	if target.Version == spec.version {
+		if spec.digest == "" || target.PayloadDigest == spec.digest {
 			return st.Pending != nil, nil
 		}
 		if target.PayloadDigest == "" {
@@ -88,7 +109,7 @@ func ensureStockModule(g GuestIO, p kernelsu.Profile, dir string, trace Trace, p
 			return false, err
 		}
 	}
-	data, err := archive()
+	data, err := spec.archive()
 	if err != nil {
 		return false, err
 	}

@@ -95,7 +95,7 @@ type Updater struct {
 }
 
 func unsupportedUpdatePlatform() error {
-	if !root.CurrentPlatform().Windows() && !(nativeDarwinSettings && root.CurrentPlatform().Supported()) {
+	if !supported() {
 		return errs.New(errs.Unsupported, "当前平台暂不支持更新")
 	}
 	return nil

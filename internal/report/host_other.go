@@ -8,9 +8,7 @@ import (
 	"modavd/internal/errs"
 )
 
-// Hosts without a native diagnostics implementation remain unsupported.
-
-const reportsAvailable = false
+// Hosts without a native diagnostics implementation remain unsupported (root.HostCapabilities.Reports).
 
 func unsupported(what string) error {
 	return errs.New(errs.Unsupported, what+"目前只支持 Windows")

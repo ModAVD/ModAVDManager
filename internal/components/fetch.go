@@ -23,7 +23,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -51,7 +50,7 @@ var defaultMirrors = []Mirror{
 // Variables for tests: the host, the catalogue (the table check and components status read) and the free space of a
 // drive (DriveInfo.AvailableFreeSpace).
 var (
-	fetchGOOS                = runtime.GOOS
+	fetchPlatform            = root.CurrentPlatform()
 	darwinComponentCatalogue = root.DarwinComponents
 	// nextComponentCatalogue is the only Windows download table.
 	nextComponentCatalogue = root.NextComponents
@@ -62,14 +61,22 @@ var (
 	playStoreExtract   = playstore.Extract
 )
 
+// requireFetch refuses a host without a component catalogue before anything is read or written.
+func requireFetch() error {
+	if fetchPlatform.Capabilities().ComponentsFetch {
+		return nil
+	}
+	return errs.New(errs.Unsupported, "这个系统还没有组件清单").WithAdvice("目前支持 Windows 和 Apple Silicon macOS")
+}
+
 // License returns the Android SDK license text and the mirror it came from, read from the mirrors of source the
 // way a fetch with that source reads it (an empty source is the default order). It only reads the repository
 // manifest; it does not touch a ModAVD root or install any component. The manager shows this text and passes its
 // SHA-256 as Options.LicenseSHA256 to the fetch the user agreed to. On macOS the
 // text includes both catalogue licenses, in the same order on every call.
 func License(ctx context.Context, source SourceSettings) (text, from string, err error) {
-	if fetchGOOS != "windows" && !(fetchGOOS == "darwin" && nativeDarwinComponents) {
-		return "", "", errs.New(errs.Unsupported, "这个系统还没有组件清单").WithAdvice("目前支持 Windows 和 Apple Silicon macOS")
+	if err := requireFetch(); err != nil {
+		return "", "", err
 	}
 	o := Options{}
 	if err := o.CheckTimeouts(); err != nil {
@@ -336,7 +343,7 @@ func mirrorNames(mirrors []Mirror) []string {
 // JSONNeedsLicense is the errs.Usage error of a fetch with JSON but without AcceptLicense: nobody can answer the
 // license question then. The CLI gives it before looking for the root; Fetch gives it again before going online.
 func JSONNeedsLicense() *errs.Error {
-	if fetchGOOS == "darwin" && nativeDarwinComponents {
+	if fetchPlatform.AppleSilicon() && root.NativeDarwin {
 		return errs.New(errs.Usage, "--json 模式必须同时给 --accept-license，不能进入交互").
 			WithAdvice("先让用户看过并同意所选组件的全部 Google 许可协议，再带 --accept-license 运行")
 	}
@@ -349,13 +356,13 @@ func JSONNeedsLicense() *errs.Error {
 // space), NotReady (not a ModAVD root, or sdkRoot set), Busy (another fetch runs), Usage (JSON without
 // AcceptLicense), LicenseDeclined, ComponentsUnavailable / ComponentsRejected (see errs), Canceled, Internal.
 func Fetch(ctx context.Context, r *root.Root, o Options) (*Result, error) {
-	if fetchGOOS != "windows" && !(fetchGOOS == "darwin" && nativeDarwinComponents) {
-		return nil, errs.New(errs.Unsupported, "这个系统还没有组件清单").WithAdvice("目前支持 Windows 和 Apple Silicon macOS")
+	if err := requireFetch(); err != nil {
+		return nil, err
 	}
-	if fetchGOOS == "windows" && (!o.EngineNext || o.PlayStore) {
+	if fetchPlatform.Windows() && (!o.EngineNext || o.PlayStore) {
 		return nil, errs.New(errs.Usage, root.ClassicImageDownloadRetired)
 	}
-	if fetchGOOS == "darwin" {
+	if fetchPlatform.AppleSilicon() {
 		if o.PlayStore {
 			return nil, errs.New(errs.Usage, "Android 17 镜像已包含 Google Play 商店")
 		}
@@ -828,7 +835,7 @@ func (f *fetcher) consentLicense(text, from string, todo []root.SDKComponent, id
 	return nil
 }
 
-func (f *fetcher) darwin() bool { return fetchGOOS == "darwin" && nativeDarwinComponents }
+func (f *fetcher) darwin() bool { return fetchPlatform.AppleSilicon() && root.NativeDarwin }
 
 type componentLicense struct {
 	id, text, from string

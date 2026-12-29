@@ -7,15 +7,15 @@
 // is done at once, of several the user picks from a menu. An entry that has become a page of the panel has page instead: the name of that page.
 
 import { T } from './copy.js';
-import { S, ksuOffered, instanceArchiveOffered } from './store.js';
-import { can, engineCapsOf } from './enginecaps.js';
+import { S, hostCan, ksuOffered, instanceArchiveOffered } from './store.js';
+import { can, declares, engineCapsOf, canShowWindow, canCloseWindow } from './enginecaps.js';
 import { label, shortBytes } from './format.js';
 import * as A from './actions.js';
 import { openPane } from './pane.js';
 import { bootGate, bootGateFetch, bootGateHint } from './bootgate.js';
 import { viewState, look, appsLook, HOLDS } from './cardlook.js';
 import { markOf } from './proxy.js';
-import { changed, draftOf } from './edits.js';
+import { changed, draftOf, saved } from './edits.js';
 
 const $apk = () => document.getElementById('apkInput');
 
@@ -68,7 +68,7 @@ export function quickRows(inst) {
   return [
     { key: 'apps', icon: 'apk', label: T.page.apps, page: 'apps' },
     !!S.list?.game_import_supported && { key: 'import', icon: 'import', label: T.page.import, page: 'import' },
-    { key: 'folder', icon: 'folder', label: T.act.folder, run: () => A.openFolder('instance', i) },
+    hostCan('open_folders') && { key: 'folder', icon: 'folder', label: T.act.folder, run: () => A.openFolder('instance', i) },
     windowRow(inst),
   ].filter(Boolean);
 }
@@ -80,8 +80,8 @@ function windowRow(inst) {
     const start = powerRow(inst);
     return { key: 'window', icon: 'monitorOff', label: T.act.bare, disabled: start.force || start.disabled, title: start.force ? T.menu.taken : start.title, run: start.run };
   }
-  if (!S.list?.arrange_windows_supported || inst.engine !== 'next') return null;
   const bare = inst.window === false;
+  if (inst.engine !== 'next' || !(bare ? canShowWindow(inst) : canCloseWindow(inst))) return null;
   const { v, taken } = stateOf(inst);
   const busy = taken || v.key !== 'online'; // also while something else than this page shuts it down
   return { key: 'window', icon: bare ? 'window' : 'monitorOff', label: bare ? T.act.win : T.act.winOff, disabled: busy || A.isSwitching(inst.index),
@@ -90,7 +90,9 @@ function windowRow(inst) {
 
 // the storage of it can be given another limit
 export const canGrow = (inst) => can(inst, 'change') && (!engineCapsOf(inst) || !!engineCapsOf(inst).disk?.grow);
-const hasModels = (inst) => can(inst, 'change') && inst.engine === 'next' && typeof inst.config?.device_profile === 'string';
+// where no device can be chosen, one that came with a copied instance can still be taken back
+const hasModels = (inst) => can(inst, 'change') && inst.engine === 'next' && typeof inst.config?.device_profile === 'string'
+  && (declares(inst, 'device_profile') || saved(inst, 'device_profile') !== 'default');
 
 // ---- 更多. read is what the page has asked the server for: {scheme: the name of the key mapping in use, model: that of the
 // chosen device, boss: this manager has boss keys}
@@ -108,7 +110,8 @@ export function moreRows(inst, read = {}) {
       dirty: Object.keys(draftOf(i, 'proxy')).length > 0, page: 'proxy' },
     (can(inst, 'compact') || canGrow(inst)) && { key: 'disk', icon: 'disk', label: T.page.disk,
       value: used >= 0 ? T.card.disk(shortBytes(used)) : '', dirty: edited.includes('data_limit'), page: 'disk' },
-    can(inst, 'change') && (inst.boss_key || read.boss) && { key: 'boss', icon: 'eyeOff', label: T.page.boss, value: inst.boss_key || T.val.noKey, page: 'boss' },
+    // on Windows a key that is set can be seen and changed also while there is no tray icon
+    can(inst, 'change') && (read.boss || (inst.boss_key && hostCan('windows_features'))) && { key: 'boss', icon: 'eyeOff', label: T.page.boss, value: inst.boss_key || T.val.noKey, page: 'boss' },
     hasModels(inst) && { key: 'model', icon: 'phone', label: T.page.model, value: read.model,
       dirty: edited.some((key) => key === 'device_profile' || Object.hasOwn(T.model.fields, key)), page: 'model' },
     instanceArchiveOffered() && inst.engine === 'next' && { key: 'export-instance', icon: 'file', label: T.job['export-instance'],
@@ -120,7 +123,7 @@ export function moreRows(inst, read = {}) {
 }
 
 // ---- 系统
-export const hasRoot = (inst) => inst.engine === 'next' && !!inst.next_app_root;
+export const hasRoot = (inst) => inst.engine === 'next' && !!inst.next_app_root && declares(inst, 'app_root');
 // The execution bridge: where there is something to know or do about it: an update of it that failed, one that can be turned
 // off (the new engine), or one that was turned off (Android 14, where it is there by itself).
 export const hasBridge = (inst) => can(inst, 'bridge') && !!(inst.bridge_recovery || (inst.engine === 'next' ? inst.bridge && inst.bridge !== 'off' : inst.bridge === 'off'));

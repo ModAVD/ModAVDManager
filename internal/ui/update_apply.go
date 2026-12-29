@@ -28,6 +28,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
+	"modavd/internal/root"
 	"modavd/internal/update"
 )
 
@@ -62,11 +63,18 @@ type updateResult struct {
 	Message string `json:"message"`
 }
 
-func (s *server) updateCLI() string { return filepath.Join(s.root.Dir, "tools", "modavd.exe") }
+// updateCLIName is the command-line program of this platform, relative to the root.
+func updateCLIName() string { return filepath.Join("tools", root.CurrentPlatform().CLI()) }
+
+func (s *server) updateCLI() string { return filepath.Join(s.root.Dir, updateCLIName()) }
 
 // applyReady is what the 更新 refuses at once, before a job: no way to come back, no CLI of our version to hand to.
 func (s *server) applyReady() error {
-	cliAdvice := `关掉管理器后运行 tools\modavd.exe update install`
+	if !root.CurrentPlatform().Capabilities().Update {
+		// the command line cannot update here either
+		return errs.New(errs.Unsupported, "当前平台暂不支持更新").WithAdvice("请到 ModAVD 的发布页查看和下载新版")
+	}
+	cliAdvice := fmt.Sprintf("关掉管理器后运行 %s update install", updateCLIName())
 	if !s.canInstall() {
 		return errs.New(errs.Unsupported, "这个管理器不能自己更新").WithAdvice(cliAdvice)
 	}

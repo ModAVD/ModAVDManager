@@ -1,4 +1,5 @@
-// 问题反馈: the logs to send with a report (导出日志), and 操作记录: what was done, what failed and what to do about it.
+// 问题反馈: the logs to send with a report (导出日志, or their folder where the manager cannot collect them), and 操作记录: what was
+// done, what failed and what to do about it.
 //
 // What is listed when the page is opened has been looked at (problems.js), except when it was opened for one record (查看详情 on
 // the status line, a card): then only that one has. The page may stay open for hours: what fails meanwhile is listed too, but the
@@ -7,13 +8,13 @@
 import { T } from './copy.js';
 import { h, icon, btn, ibtn, attr, setText, keyed } from './dom.js';
 import { comma, colon, cap, lang, enumComma } from './i18n.js';
-import { S, update, instance, jobsSorted, subscribe } from './store.js';
+import { S, update, instance, jobsSorted, subscribe, hostCan, canFetchComponents } from './store.js';
 import { api } from './api.js';
 import { label, defaultName, parseTime, clock, dur, fmtBytes, shortBytes, stripInst } from './format.js';
 import { viewState, look, hasSettings } from './cardlook.js';
 import { progressOf } from './steps.js';
 import { problems, createFailures, markSeen } from './problems.js';
-import { failedWord, whyFailed, whyHalf, whyTask, receiptOf, isFull, inRoot } from './receipts.js';
+import { advise, failedWord, whyFailed, whyHalf, whyTask, receiptOf, isFull, inRoot } from './receipts.js';
 import { activeJob, latestJob, startJob } from './diagnostics.js';
 import { openComponentFetch } from './panels.js';
 import { openPane } from './pane.js';
@@ -92,6 +93,7 @@ function exportPart({ signal }) {
   });
   const configNote = h('p', { class: 'tip is-bad', role: 'alert', text: T.feed.uncopied, hidden: true });
   const configText = h('pre', { class: 'loglines', tabindex: '0', 'aria-label': T.feed.cfg, hidden: true });
+  const folder = btn('line is-entry', [h('span', { class: 'line-name' }, h('span', { text: T.feed.dir })), icon('folder')], () => A.openFolder('logs'));
   const how = h('a', { class: 'line is-entry', href: guide(), target: '_blank', rel: 'noopener noreferrer' }, h('span', { class: 'line-name' }, h('span', { text: T.feed.how })), icon('expand'));
 
   const included = (inst) => wanted.get(inst.index) ?? usual.get(inst.index) ?? false;
@@ -113,23 +115,25 @@ function exportPart({ signal }) {
   api.get('/api/diag/recent-instances', { signal }).then((r) => { recent = new Set(r.instances); }).catch(() => { recent = new Set(); }).finally(update);
 
   return {
-    el: section('', task.el, done.el, go, before, again, noList, inside.el, which.el, copyConfig, configNote, configText, how),
+    el: section('', task.el, done.el, go, before, again, noList, inside.el, which.el, copyConfig, configNote, configText, folder, how),
     set() {
+      const can = hostCan('reports');
+      copyConfig.hidden = !can;
+      folder.hidden = can || !hostCan('open_folders');
       const job = activeJob('collect-info');
       const last = job ? null : latestJob('collect-info');
       const r = last?.state === 'done' && last.result;
       const failed = last?.state === 'failed' && last;
       const big = r && r.zip_bytes > GITHUB_ATTACH;
       task.set(job ? rootTask(job) : null);
-      const folder = { text: T.act.folder, run: () => A.openFolder('collect-info', undefined, last.id) };
-      done.set(r ? { tone: big ? 'warn' : 'ok', title: T.done.log(r.zip_size || fmtBytes(r.zip_bytes)), text: big ? T.feed.big : T.feed.local, acts: [folder] }
+      done.set(r ? { tone: big ? 'warn' : 'ok', title: T.done.log(r.zip_size || fmtBytes(r.zip_bytes)), text: big ? T.feed.big : T.feed.local, acts: A.folderAct('collect-info', undefined, last.id) }
         : failed ? { tone: 'err', title: T.feed.bad, text: whyTask(failed).text, acts: [isFull(failed) && inRoot(failed) && showUsage, { text: T.act.retry, run: () => void run() }].filter(Boolean) } : null);
-      showIn(go, !job && !r && !failed);
+      showIn(go, can && !job && !r && !failed);
       showIn(again, !!r);
       before.hidden = go.hidden;
       const wait = posting || !recent || (!S.list && !S.loadError);
       for (const b of [go, again]) attr(b, 'aria-disabled', wait ? 'true' : null);
-      noList.hidden = !!S.list || !S.loadError;
+      noList.hidden = !can || !!S.list || !S.loadError;
 
       inside.shown(!!r);
       if (r) {
@@ -145,7 +149,7 @@ function exportPart({ signal }) {
       for (const x of insts) if (!usual.has(x.index)) usual.set(x.index, !!x.running || recent.has(x.index));
       keyed(boxes, ticks, insts, (x) => x.index, tickRow, (row, x) => row.set({ name: label(x), on: included(x) }));
       const n = insts.filter(included).length;
-      which.shown(insts.length > 0);
+      which.shown(can && insts.length > 0);
       which.set(!n ? T.feed.none : n === insts.length ? T.feed.all : T.unit.sets(n));
       // GET /api/info says whether this host has it; only a running instance can be asked for it
       const offered = S.info?.bug_report_supported === true;
@@ -385,7 +389,7 @@ function failure(job, inst, row) {
   const settings = memory && inst && hasSettings(inst) && { text: T.feed.lessMem, run: () => openPane({ id: job.index, field: 'memory_mb' }) };
   // the new engine's own files are missing: only the image can be downloaded, the rest comes with ModAVD (its advice says so)
   const gone = e.code === 'not_ready' && inst?.engine === 'next' ? String(e.details?.missing_components || '').split(',') : [];
-  const get = !S.list?.manual_sdk_advice && gone.includes('system-image') && !gone.includes('emulator') && { text: T.act.getComp, run: () => openComponentFetch({ engine: 'next' }) };
+  const get = canFetchComponents() && gone.includes('system-image') && !gone.includes('emulator') && { text: T.act.getComp, run: () => openComponentFetch({ engine: 'next' }) };
 
   if (isMake(job)) {
     const last = jobsSorted().find((j) => j.index === job.index && isMake(j));
@@ -403,7 +407,7 @@ function failure(job, inst, row) {
     if (memory) return bad(T.feed.noMem, T.feed.memTip, [start, settings]);
     return bad(failedWord(job.kind), isFull(job) ? whyTask(job).text : whyFailed(e, !!inst && inst.status !== 'offline'), [usage, get, start]);
   }
-  const why = e.message ? whyTask(job, inst).text : T.feed.badWhy;
+  const why = e.message ? whyTask(job, inst).text : hostCan('reports') ? T.feed.badWhy : advise('unknown');
   const next = job.kind === 'components' && latestJob('components') === job && { text: T.strip.getOn, run: () => openComponentFetch() };
   return bad(failedWord(job.kind), why, [usage, next, settings]);
 }

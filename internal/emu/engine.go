@@ -9,6 +9,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/emu/approot"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -142,12 +143,26 @@ func requireEngineFeature(spec engine.Spec, have bool, feature string) error {
 // (the one description of an engine, see ENGINE-DESIGN §2.2). An engine this
 // version does not know gets no capabilities at all: everything that would
 // change the instance is hidden rather than offered and refused later.
-func engineCaps(k engine.Kind) EngineCaps {
-	spec, hostOK := engine.For(k)
+func engineCaps(k engine.Kind) EngineCaps { return EngineCapsOn(root.CurrentPlatform(), k) }
+
+// EngineCapsOn is engineCaps for a platform row: tests, also those of other packages, evaluate every row on any computer.
+// Like Platform.Capabilities, it has what needs cgo on macOS only in a build that has it.
+func EngineCapsOn(p root.Platform, k engine.Kind) EngineCaps {
+	return engineCapsOn(p, k, root.NativeDarwin)
+}
+
+func engineCapsOn(p root.Platform, k engine.Kind, nativeDarwin bool) EngineCaps {
+	spec, hostOK := engine.ForPlatform(p, k)
 	if spec.Kind == "" {
 		return EngineCaps{}
 	}
 	caps := EngineCaps{
+		ForceStop:       hostOK && forceStopSupported(spec.Runtime),
+		WindowShow:      hostOK && windowShowSupported(p, spec.Runtime, nativeDarwin),
+		WindowDetach:    hostOK && windowDetachSupported(p, spec.Runtime, nativeDarwin),
+		WindowFPS:       hostOK && windowFPSSupported(spec.Runtime),
+		AppRoot:         hostOK && approot.Supported(spec.Runtime),
+		DeviceProfile:   hostOK && avd.DeviceNamesSupported(spec.Process),
 		StorageDir:      hostOK && spec.Features.StorageDir,
 		Known:           true,
 		Clone:           spec.Features.Clone,
@@ -170,7 +185,7 @@ func engineCaps(k engine.Kind) EngineCaps {
 			Grow:         spec.Disk.Grow,
 		},
 		Keymap:          spec.Features.Keymap,
-		KeymapManage:    hostOK && root.CurrentPlatform().Windows() && (spec.Features.Keymap || k == engine.Next),
+		KeymapManage:    hostOK && p.Windows() && (spec.Features.Keymap || k == engine.Next),
 		MemoryChoices:   spec.MemoryChoices,
 		DefaultMemoryMB: spec.DefaultMemoryMB,
 	}
@@ -183,6 +198,29 @@ func engineCaps(k engine.Kind) EngineCaps {
 	}
 	return caps
 }
+
+// The conditions below are both what EngineCaps declares and what the operation checks.
+
+// forceStopSupported: the macOS engine is only shut down after its data is synced.
+func forceStopSupported(rt engine.Runtime) bool { return rt.Process != engine.DarwinNextProcess }
+
+// windowShowSupported: macOS has a display session in a build with cgo, Windows its windows, and Linux needs a display
+// for the window program.
+func windowShowSupported(p root.Platform, rt engine.Runtime, nativeDarwin bool) bool {
+	if rt.UsesDisplaySession() {
+		return nativeDarwin
+	}
+	return p.Windows() || p.X11Display()
+}
+
+// windowDetachSupported: a window that QEMU draws itself cannot be closed without ending the instance, and an engine this
+// version does not know has no window mode at all.
+func windowDetachSupported(p root.Platform, rt engine.Runtime, nativeDarwin bool) bool {
+	return (rt.UsesDisplaySession() || rt.Window == engine.WindowManager) && windowShowSupported(p, rt, nativeDarwin)
+}
+
+// windowFPSSupported: only the manager's window program reads the setting.
+func windowFPSSupported(rt engine.Runtime) bool { return rt.Window == engine.WindowManager }
 
 // requireBridgeEngine refuses the execution bridge on an engine without it,
 // before any setting, marker or boot is touched.
