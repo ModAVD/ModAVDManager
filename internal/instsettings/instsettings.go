@@ -68,6 +68,7 @@ const (
 	KeyNextCPUInvTSC     = "emulator.next_cpu_invariant_tsc"
 	KeyNextGPULowLat     = "emulator.next_gpu_low_latency"
 	KeyNextWindowGPU     = "emulator.next_window_gpu"
+	KeyNextTexCompress   = "emulator.next_texture_compression"
 	KeyNextDNS           = "emulator.next_dns"
 	KeySyncIO            = "emulator.sync_io"
 	KeyQoSBoost          = "host.qos_boost"
@@ -182,8 +183,8 @@ type Settings struct {
 	// NextGPUCheck keeps the new engine's own check of the graphics card and driver before a start: on | off
 	NextGPUCheck string
 	// on | off, passed to the engine or its window (nextEnv)
-	NextCPUXSave, NextCPUInvariantTSC, NextGPULowLatency, NextWindowGPU string
-	NextAppRoot                                                         bool
+	NextCPUXSave, NextCPUInvariantTSC, NextGPULowLatency, NextWindowGPU, NextTextureCompression string
+	NextAppRoot                                                                                 bool
 	// NextDNS is where Android's names are looked up: auto (hostdns decides at each start) | off (the engine reads the
 	// computer's list itself) | up to 4 addresses separated by commas
 	NextDNS string
@@ -453,6 +454,12 @@ var options = []option{
 		zh:    "用显卡显示模拟器窗口里的画面，少占 CPU。窗口闪烁、发黑或花屏，但用标题栏「截图」存下来的图正常时，改成 off。下次打开窗口生效。",
 		en:    "Shows the picture in the emulator window with the graphics card, which takes less CPU. If the window flickers, goes black or looks corrupted but a picture saved with Screenshot in the title bar is fine, set off. Takes effect the next time the window opens.",
 		field: func(s *Settings) any { return &s.NextWindowGPU },
+	},
+	{
+		key: KeyNextTexCompress, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "让显卡用压缩格式存放游戏的 ASTC 贴图，贴图多的游戏少占很多显存。显卡不支持时自动不用。贴图颜色或细节不对时，改成 off 对比；显存小的电脑关掉后，游戏可能闪退。下次开机生效。",
+		en:    "Keeps the ASTC textures of games in a compressed format on the graphics card, so games with many textures take much less graphics memory. Not used when the card does not support it. If colours or details of textures look wrong, set off to compare; with little graphics memory, games may then crash. Takes effect at the next start.",
+		field: func(s *Settings) any { return &s.NextTextureCompression },
 	},
 	{
 		key: KeyNextDNS, values: []string{AutoValue, "off"}, auto: AutoValue, dnsServers: true,
@@ -1247,7 +1254,7 @@ func inTemplate(o option, k engine.Kind) bool {
 	switch o.key {
 	case KeyNextLinkerAlias:
 		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
-	case KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU, KeyNextDNS:
+	case KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU, KeyNextTexCompress, KeyNextDNS:
 		return k == engine.Next && k.Runtime().Process == engine.WindowsNextProcess
 	case KeyNextTranslator, KeyNextSystemGPUMem, KeyNextGPUCheck:
 		return k == engine.Next && k.Runtime().Process != engine.DarwinNextProcess
