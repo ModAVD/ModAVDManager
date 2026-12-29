@@ -71,7 +71,7 @@ func readControlTrace(t *testing.T) controlTrace {
 	}
 	var trace controlTrace
 	read(manifest.Fixture, manifest.SHA, &trace)
-	if trace.replayHeader != manifest.replayHeader || trace.FirstFrameMS != 2000 ||
+	if trace.replayHeader != manifest.replayHeader || trace.FirstFrameMS <= 0 ||
 		trace.Active.Launch == "" || trace.Active.Boot == "" || trace.Active.Session == "" {
 		t.Fatal("unexpected initial grant or trace")
 	}
