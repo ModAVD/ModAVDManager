@@ -28,6 +28,7 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 		classic    = "play-store kernelsu lkm-sha256 frame-generation"
 		fetch      = " accept-license keep-downloads mirror mirror-url connect-timeout stall-timeout manifest-timeout test-free-space-mb"
 		vendorFile = "source-install source-index source-file source-hash"
+		install    = "source cdk-dpapi automas-version package sha256 after-pid reopen reopen-arg handoff-id"
 	)
 	for _, tc := range []struct {
 		name     string
@@ -39,10 +40,10 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 		options  map[string]string // the hidden ones of the commands that stay
 	}{
 		{"windows", root.WindowsPlatform(), false, false, "", nil, map[string]string{"start": "wait", "set": "graphics-backend"}},
-		{"linux desktop", root.LinuxPlatform(), true, false, ":1", unix("update", "report-config", "collect-info"),
-			map[string]string{"create": create, "set": set, "start": "no-bridge", "components": classic + fetch, "disk": "yes", "keymap": vendorFile}},
-		{"linux without a display", root.LinuxPlatform(), false, false, "", unix("update", "report-config", "collect-info", "window"),
-			map[string]string{"create": create, "set": set, "start": "window no-bridge wait", "components": classic + fetch, "disk": "yes", "keymap": vendorFile}},
+		{"linux desktop", root.LinuxPlatform(), true, false, ":1", unix("report-config", "collect-info"),
+			map[string]string{"create": create, "set": set, "start": "no-bridge", "components": classic + fetch, "disk": "yes", "keymap": vendorFile, "update": install}},
+		{"linux without a display", root.LinuxPlatform(), false, false, "", unix("report-config", "collect-info", "window"),
+			map[string]string{"create": create, "set": set, "start": "window no-bridge wait", "components": classic + fetch, "disk": "yes", "keymap": vendorFile, "update": install}},
 		{"macos with a window", root.DarwinPlatform(), true, true, "", unix("device-options"),
 			map[string]string{"create": create, "set": set + mac, "start": "no-bridge", "stop": "force", "components": classic, "disk": "yes", "keymap": vendorFile}},
 		{"macos without cgo", root.DarwinPlatform(), false, false, "", unix("device-options", "update", "report-config", "collect-info", "window"),
@@ -112,6 +113,8 @@ func TestHelpWordsForPartOfACommand(t *testing.T) {
 		{"linux", linux, "components", []string{"[status [--engine next]]", root.LinuxSDKAdvice}, []string{"fetch", "import", "KernelSU"}},
 		{"linux", linux, "set", []string{"--next-translator", "--device-profile", "--graphics-backend", "--show-window-fps"}, []string{"老板键", "诊断", "补帧"}},
 		{"linux", linux, "keymap", []string{"preview-import"}, []string{"sources", "--source-"}},
+		{"linux", linux, "update", []string{"[status|check]", "--channel", "modavd-gui"}, []string{"install", "Mirror", "Windows", "托盘"}},
+		{"macos", mac, "update", []string{"status|check|prepare|install|recover", "--package"}, nil},
 		{"macos", mac, "start", []string{" [--headless] ", "仅支持无头启动"}, []string{"--window", "--wait"}},
 		{"macos with a window", bound, "start", []string{"[--window | --headless]", "[--wait]", "data.game.end"}, nil},
 		{"macos", mac, "window", []string{"需要先绑定"}, nil},

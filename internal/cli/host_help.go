@@ -8,6 +8,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/engine"
 	"modavd/internal/root"
+	"modavd/internal/update"
 )
 
 // hostCaps is what help offers on one host. It holds the same declarations the API gives and the operations check, so
@@ -17,6 +18,7 @@ type hostCaps struct {
 	next, classic  emu.EngineCaps
 	plainData      bool // a new instance can have an unencrypted /data
 	hideWindow     bool
+	packageByGUI   bool        // only the manager replaces the full package; `modavd update` looks
 	displaySession bool        // the window is attached after the boot and has to be bound first
 	games          func() bool // a game can be started in a window; on macOS this verifies the window program's signature
 }
@@ -25,6 +27,7 @@ func hostCapsOf(p root.Platform, games func() bool) hostCaps {
 	next, _ := engine.ForPlatform(p, engine.Next)
 	return hostCaps{info: emu.PlatformInfo(p), next: emu.EngineCapsOn(p, engine.Next), classic: emu.EngineCapsOn(p, engine.Classic),
 		plainData: avd.DataEncryptionConfigurable(p, engine.Next), hideWindow: emu.WindowHideSupported(p),
+		packageByGUI:   update.ManagerInstallsPackage(p),
 		displaySession: next.UsesDisplaySession(), games: games}
 }
 
@@ -45,6 +48,7 @@ func hasFrameGeneration(h hostCaps) bool { return h.info.Capabilities.FrameGener
 func hasDeviceProfiles(h hostCaps) bool  { return h.next.DeviceProfile }
 func hasClassicBridge(h hostCaps) bool   { return h.classic.Bridge }
 func hasClassicKernelSU(h hostCaps) bool { return h.classic.KernelSU }
+func installsPackage(h hostCaps) bool    { return !h.packageByGUI }
 
 var componentOptions = map[string]func(hostCaps) bool{
 	"accept-license": hasFetch, "keep-downloads": hasFetch, "mirror": hasFetch, "mirror-url": hasFetch,
@@ -157,6 +161,12 @@ func hostHelp(e *HelpEntry, h hostCaps) {
 			e.Usage = "modavd disk <i> info"
 			e.Summary = "查看数据盘占用"
 			e.Details = "报数据盘的逻辑大小、在宿主上实际占的空间，以及（实例关机时）已分配的大小。只读，不改任何东西。"
+		}
+	case "update":
+		if !installsPackage(h) {
+			e.Usage = "modavd update [status|check] [--channel stable|beta]"
+			e.Summary = "查看整包版本，检查更新"
+			e.Details = "status（默认）只看本地。check 从 GitHub 查最新的 Linux x64 整包，查不了是退出码 9（update_unavailable）。更新通道按这个根目录的设置，--channel 只管这一次。\n安装在管理器里做：运行根目录里的 modavd-gui，在「设置」里点「更新」。"
 		}
 	case "playstore":
 		if !h.next.PlayStore {

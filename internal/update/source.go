@@ -531,9 +531,10 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 		if !ok || !requiresManifest(item.TagName) || item.Draft || item.Prerelease != v.Preview() || !u.onChannel(v) || best != nil && !version.Less(v) {
 			continue
 		}
-		name := "ModAVD-" + v.Display() + "-" + platform + ".zip"
+		name := packageFileName(v)
 		for _, a := range item.Assets {
-			if a.Name == name {
+			// A Linux package is identified by its digest (packageID); one without cannot be offered.
+			if a.Name == name && (!linuxPackages || digestRe.MatchString(a.Digest)) {
 				best, asset, version = item, a, v
 				break
 			}

@@ -33,8 +33,8 @@ func TestUpdateGateIsTheDeclaredCapability(t *testing.T) {
 // These synthetic blobs are too short for either platform. On macOS the
 // format check fails before the Keychain is consulted.
 func TestSaveCredentialsKeepsUnavailableBlobs(t *testing.T) {
-	if !supported() {
-		t.Skip("no native update settings")
+	if !root.CurrentPlatform().Capabilities().UpdateCredentials {
+		t.Skip("no protected storage")
 	}
 	isolateRetrySettings(t)
 	const cdk, token = "YWJj", "ZGVm"
@@ -84,7 +84,7 @@ func TestSaveCredentialsRefusesInvalidFile(t *testing.T) {
 		if s := LoadSettings(); s.Source != SourceGitHub || s.HasCDK() || s.githubToken != "" {
 			t.Fatal("read-only fallback changed")
 		}
-		if _, err := SaveSettings(SourceMirrorChyan, nil); errs.CodeOf(err) != errs.Internal || strings.Contains(err.Error(), "fixture") {
+		if _, err := SaveSettings(SourceGitHub, nil); errs.CodeOf(err) != errs.Internal || strings.Contains(err.Error(), "fixture") {
 			t.Errorf("expected a non-disclosing save error, got %v", err)
 		}
 		after, err := os.ReadFile(settingsPath())
