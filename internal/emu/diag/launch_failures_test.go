@@ -108,6 +108,21 @@ func TestEmulatorExitedError(t *testing.T) {
 		errs.BootResultOf(err) != errs.BootResultEmulatorExitedBeforeBoot {
 		t.Errorf("no log -> %s bootResult=%q", errs.CodeOf(err), errs.BootResultOf(err))
 	}
+	for code, want := range map[string]string{
+		"3221225477": errs.BootResultEmulatorCrashedBeforeBoot, // access violation
+		"3221226505": errs.BootResultEmulatorCrashedBeforeBoot, // fast fail, abort
+		"4294930433": errs.BootResultEmulatorCrashedBeforeBoot, // crashpad: crash without a dump
+		"0":          errs.BootResultEmulatorExitedBeforeBoot,
+		"1":          errs.BootResultEmulatorExitedBeforeBoot,
+		"3221225786": errs.BootResultEmulatorExitedBeforeBoot, // Ctrl+C
+		"未知":         errs.BootResultEmulatorExitedBeforeBoot,
+	} {
+		err := EmulatorExitedError(3, code, other)
+		if errs.CodeOf(err) != errs.LaunchFailed || errs.BootResultOf(err) != want ||
+			errs.As(err).Message != "ModAVD 实例 3 的模拟器启动后意外退出，没能识别原因" {
+			t.Errorf("exit code %s -> %s %q bootResult=%q, want %q", code, errs.CodeOf(err), errs.As(err).Message, errs.BootResultOf(err), want)
+		}
+	}
 }
 
 // TestHypervisorDenied (ModAVD/ModAVD#301): a boot whose virtual machine Windows refused with access denied

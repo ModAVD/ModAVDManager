@@ -1295,8 +1295,16 @@ func TestStartReportsRefinedFailureAndKeepsPublicCode(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	driverLog := filepath.Join(dir, "driver.log")
+	if err := os.WriteFile(driverLog, []byte("FATAL   | GPU driver is not supported to run avd: `mas_1`. Your `NVIDIA GeForce GTX 750 Ti` GPU has Vulkan API "+
+		"version `1.3.224`, driver version `526.47.0` and is not supported for Vulkan.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	// Verify real wrapping through startFailure, emuboot.WithAdvice and emubridge.RecoveryError preserves sub-codes.
 	beforeBootWrapped := m.startFailure(t.Context(), 1, emuboot.WithAdvice(diag.EmulatorExitedError(1, "1", otherLog), "advice"), string(StatusStarting))
+	crashWrapped := m.startFailure(t.Context(), 1, emuboot.WithAdvice(diag.EmulatorExitedError(1, "3221225477", otherLog), "advice"), string(StatusStarting))
+	driverWrapped := m.startFailure(t.Context(), 1, emuboot.WithAdvice(diag.EmulatorExitedError(1, "1", driverLog), "advice"), string(StatusStarting))
 	whpxWrapped := emubridge.RecoveryError(1, diag.EmulatorExitedError(1, "1", whpxLog), "")
 	ksuWrapped := m.startFailure(t.Context(), 1, errs.WithBootResult(errs.Wrap(errs.LaunchFailed, errs.New(errs.Internal, "ksud"), "新引擎 KernelSU 初始化失败"), errs.BootResultKernelSUSetupFailed), unknownState)
 	setupExitWrapped := errs.WithBootResult(errs.New(errs.LaunchFailed, "开机后设置期间退出"), errs.BootResultEmulatorExitedDuringSetup)
@@ -1310,6 +1318,8 @@ func TestStartReportsRefinedFailureAndKeepsPublicCode(t *testing.T) {
 	}{
 		{"whpx denied", whpxWrapped, errs.LaunchFailed, errs.HypervisorAccessDenied},
 		{"exited before boot", beforeBootWrapped, errs.LaunchFailed, errs.BootResultEmulatorExitedBeforeBoot},
+		{"crashed before boot", crashWrapped, errs.LaunchFailed, errs.BootResultEmulatorCrashedBeforeBoot},
+		{"graphics driver too old", driverWrapped, errs.LaunchFailed, errs.GraphicsDriverTooOld},
 		{"exited during setup", setupExitWrapped, errs.LaunchFailed, errs.BootResultEmulatorExitedDuringSetup},
 		{"kernelsu setup", ksuWrapped, errs.LaunchFailed, errs.BootResultKernelSUSetupFailed},
 		{"data encryption precheck", encWrapped, errs.PrecheckFailed, errs.BootResultPrecheckDataEncryption},
