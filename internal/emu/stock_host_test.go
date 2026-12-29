@@ -93,6 +93,9 @@ func TestStockInstanceGatesAreDeclared(t *testing.T) {
 		{"disk info", caps.Disk.Info, func() error { _, err := m.DiskInfo(t.Context(), i); return err }},
 		{"disk details", caps.Disk.Info, func() error { _, err := m.DiskDetails(t.Context(), i); return err }},
 		{"window fps", caps.WindowFPS, func() error { _, err := m.Update(t.Context(), i, UpdateRequest{ShowWindowFPS: &on}); return err }},
+		{"play store install", caps.PlayStore, func() error { return m.PlayStoreCheck(i, "install") }},
+		{"play store uninstall", caps.PlayStore, func() error { return m.PlayStoreCheck(i, "uninstall") }},
+		{"gsf id", caps.PlayStore, func() error { _, err := m.PlayStoreGSFID(t.Context(), i); return err }},
 		{"force stop", caps.ForceStop, func() error { _, err := m.Stop(t.Context(), i, StopOptions{Force: true}); return err }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -105,6 +108,10 @@ func TestStockInstanceGatesAreDeclared(t *testing.T) {
 				t.Fatal("a refused call changed the root")
 			}
 		})
+	}
+	// The image has the store, whatever the manager can do about it.
+	if r, err := m.PlayStore(t.Context(), i, "status"); err != nil || r.State != "built-in" || !r.Installed {
+		t.Errorf("play store status: %+v, %v", r, err)
 	}
 	// device_profile says that the platform can do it; this root has no KernelSU files, so choosing one is refused
 	// either way. Going back to the default always works.
