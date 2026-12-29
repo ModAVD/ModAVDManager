@@ -171,6 +171,9 @@ func (m *Manager) directStop(ctx context.Context, i int, waitExit func(time.Dura
 				return err.Error()
 			}
 			m.Log.Debugf("实例 %d 的安卓开始关机（%s）", i, r["via"])
+			if r["framework"] == "silent" {
+				m.Log.Warnf("ModAVD 实例 %d 的安卓系统没有及时响应关机，已直接关闭。数据盘会正常关闭，但应用最后的更改可能没有保存", i)
+			}
 			return ""
 		},
 		WaitExit: func(d time.Duration) { waitExit(d) },

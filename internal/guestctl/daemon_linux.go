@@ -237,9 +237,13 @@ func (s *server) shutdown(id string) {
 		return
 	}
 	s.shuttingDown.Store(true)
+	if booted && pid != 0 && systemServer() == pid {
+		s.send("OK " + id + " via=init " + silent)
+		return
+	}
 	s.send("OK " + id + " via=init")
 	if booted {
-		s.send("EV " + id + " " + crashed) // the framework was gone, or did not react
+		s.send("EV " + id + " " + crashed) // the framework was gone
 	}
 }
 

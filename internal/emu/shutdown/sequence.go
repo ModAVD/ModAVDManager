@@ -70,6 +70,35 @@ type Ops struct {
 	// is gone, and also when it was terminated but is still exiting after the wait (a warning then); an error only when
 	// Windows refuses to end it at all (see qemuNotEnded), errs.Canceled when the wait was canceled.
 	ForceKill func(wait time.Duration) error
+	// refused: the guest answered adb at some point of this stop, but only to refuse it.
+	refused bool
+	// accepted: Android took a shutdown the direct way.
+	accepted bool
+}
+
+// noteRefusals remembers whether the guest refuses adb, whichever step hears of it: the last one may be cut short.
+func (ops *Ops) noteRefusals() {
+	note := func(output string) {
+		ops.refused = ops.refused || strings.Contains(strings.ToLower(output), "device unauthorized")
+	}
+	home, sync, graceful := ops.Home, ops.Sync, ops.Graceful
+	ops.Home = func(timeout time.Duration) (bool, string) {
+		sent, failure := home(timeout)
+		note(failure)
+		return sent, failure
+	}
+	ops.Sync = func(timeout time.Duration) (bool, string) {
+		ok, output := sync(timeout)
+		if !ok {
+			note(output)
+		}
+		return ok, output
+	}
+	ops.Graceful = func(window time.Duration) string {
+		reason := graceful(window)
+		note(reason)
+		return reason
+	}
 }
 
 // Direct are requests to the guest that do not go through adb. Home and Sync are like those of Ops.
@@ -116,6 +145,7 @@ func (ops *Ops) useDirect(log *logx.Logger, i int, problem string, d *Direct) {
 		ops.Trace.Mark("control", "send")
 		failure := d.Shutdown(min(window, DirectShutdownTimeout))
 		if failure == "" {
+			ops.accepted = true
 			ops.Trace.Mark("control", "return state=accepted")
 			d.WaitExit(max(window-time.Since(started), 0))
 			if ops.Alive() {
@@ -294,6 +324,7 @@ func (p Policy) Run(ctx context.Context, log *logx.Logger, i int, force bool, st
 		ops.Trace.Mark("private-adb", "return state=unavailable")
 	}
 
+	ops.noteRefusals()
 	if d := <-found; d != nil {
 		defer d.Close()
 		ops.useDirect(log, i, problem, d)
@@ -358,15 +389,10 @@ func (p Policy) Run(ctx context.Context, log *logx.Logger, i int, force bool, st
 	}
 	log.Warnf("ModAVD 实例 %d 正常关机没成（%s），退回 sync + 控制台 kill", i, reason)
 	ops.Trace.Mark("fallback", "start path=graceful-failed")
-	refused := false
-	synced := syncBeforeKill(log, i, "", FallbackSyncTimeout, func(timeout time.Duration) (bool, string) {
-		ok, output := ops.Sync(timeout)
-		refused = !ok && strings.Contains(strings.ToLower(output), "device unauthorized")
-		return ok, output
-	})
-	if refused && !presynced && !p.EndRefused {
-		// Android runs and refuses adb: neither the shutdown nor a sync can reach it, so the console kill would cut the
-		// power under it (ModAVD/ModAVD#990). Only force does that.
+	synced := syncBeforeKill(log, i, "", FallbackSyncTimeout, ops.Sync)
+	if ops.refused && !ops.accepted && !presynced && !synced && !p.EndRefused {
+		// Android runs and refuses adb, and does not answer without it either: neither the shutdown nor a sync can reach
+		// it, so the console kill would cut the power under it (ModAVD/ModAVD#990). Only force does that.
 		ops.Trace.Mark("fallback", "return reason=adb-refused")
 		return "graceful", false, adbRefusedError(i)
 	}

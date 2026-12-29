@@ -22,8 +22,9 @@ const (
 	// Home sends an app in the foreground home; home=app when there was one, home=home when not.
 	Home = "HOME"
 	// Shutdown syncs and has Android power off: via=android through its framework, via=init when there is no framework
-	// to ask, via=underway when a shutdown runs already. It is answered once the shutdown has begun. If the
-	// framework of a booted Android is gone or ends before it has handed over to init, "EV <id> crashed" follows.
+	// to ask, or with framework=silent when it is there but did not begin in time, via=underway when a shutdown runs
+	// already. It is answered once the shutdown has begun. If the framework of a booted Android is gone or ends before it
+	// has handed over to init, "EV <id> crashed" follows.
 	Shutdown = "SHUTDOWN"
 )
 
@@ -31,6 +32,7 @@ const (
 	idLen   = 16
 	maxLine = 256
 	crashed = "crashed"
+	silent  = "framework=silent"
 )
 
 // HomeCommand presses HOME unless nothing or the home screen is in front (the top resumed activity is the home

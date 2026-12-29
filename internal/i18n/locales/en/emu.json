@@ -765,6 +765,7 @@
   "ModAVD 实例 %d 的窗口程序（pid %d）没能结束：%v": "ModAVD instance %d: the window program (pid %d) could not be ended: %v",
   "ModAVD 实例 %d 不经 adb 的关机没有开始（%s），改走 adb": "ModAVD instance %d: the shutdown without adb did not begin (%s); trying adb",
   "ModAVD 实例 %d 关机时安卓的系统进程崩溃了。数据盘已正常关闭，但系统最后要保存的内容可能不完整": "ModAVD instance %d: Android's system process crashed during the shutdown. The data disk was closed properly, but what the system saves last may be incomplete",
+  "ModAVD 实例 %d 的安卓系统没有及时响应关机，已直接关闭。数据盘会正常关闭，但应用最后的更改可能没有保存": "ModAVD instance %d: Android did not react to the shutdown in time and was powered off directly. The data disk is closed properly, but the last changes of apps may not have been saved",
   "ModAVD 实例 %d 私有 adb 用不了（%s），不经 adb 关机": "ModAVD instance %d: private adb is unusable (%s); shutting down without adb",
   "实例 %d 没有不经 adb 的关机通道: %v": "Instance %d has no way to shut down without adb: %v",
   "实例 %d 的安卓开始关机（%s）": "Android in instance %d has begun to shut down (%s)",

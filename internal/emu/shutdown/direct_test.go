@@ -2,11 +2,13 @@ package shutdown
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"modavd/internal/emu/contract"
 	"modavd/internal/logx"
 )
 
@@ -144,5 +146,64 @@ func TestDirectKeepsAndroidsTime(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A guest that refuses adb and lets every direct request run into its time limit was neither saved nor shut down, so it
+// stays on (ModAVD/ModAVD#990). One that took the shutdown is ended like any other that does not get done with it.
+func TestDirectSilentAndADBRefused(t *testing.T) {
+	const refused = "adb.exe: device unauthorized.\nThis adb server's $ADB_VENDOR_KEYS is not set"
+	for _, tc := range []struct {
+		name                          string
+		accepts, lastSync, endRefused bool
+		method                        string
+		killed                        bool
+	}{
+		{name: "nothing answers", method: "graceful"},
+		{name: "nothing answers while creating", endRefused: true, method: "sync_kill", killed: true},
+		{name: "the shutdown was taken but does not end", accepts: true, method: "sync_kill", killed: true},
+		{name: "saved at last", lastSync: true, method: "sync_kill", killed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				killed, syncs := false, 0
+				silent := func(d time.Duration) (bool, string) { time.Sleep(d); return false, "i/o timeout" }
+				ops := Ops{
+					Prepare:  func() (string, string) { return "", "" },
+					Home:     func(time.Duration) (bool, string) { return false, refused },
+					Sync:     func(time.Duration) (bool, string) { return false, refused },
+					Graceful: func(d time.Duration) string { time.Sleep(d); return "关机命令返回码 1: " + refused },
+					Alive:    func() bool { return !killed },
+					Direct: func() *Direct {
+						return &Direct{Home: silent, Crashed: func() bool { return false }, Close: func() {}, WaitExit: func(d time.Duration) { time.Sleep(d) },
+							Sync: func(d time.Duration) (bool, string) {
+								if syncs++; syncs == 2 && tc.lastSync {
+									return true, ""
+								}
+								return silent(d)
+							},
+							Shutdown: func(d time.Duration) string {
+								if tc.accepts {
+									return ""
+								}
+								time.Sleep(d)
+								return "i/o timeout"
+							}}
+					},
+					ConsoleKill: func(time.Duration) error { killed = true; return nil },
+					ForceKill:   func(time.Duration) error { killed = true; return nil },
+				}
+				p := DefaultPolicy()
+				p.EndRefused = tc.endRefused
+				started := time.Now()
+				method, _, err := p.Run(t.Context(), logx.Nop(), 3, false, started, ops)
+				if method != tc.method || killed != tc.killed || errors.Is(err, contract.ErrADBRefused) == tc.killed || tc.killed && err != nil {
+					t.Errorf("method %q killed %v err %v", method, killed, err)
+				}
+				if d := time.Since(started); d > Budget {
+					t.Errorf("took %v", d)
+				}
+			})
+		})
 	}
 }
