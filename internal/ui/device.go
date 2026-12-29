@@ -99,6 +99,26 @@ func (c *shotCache) forget(i int) {
 	c.mu.Unlock()
 }
 
+// A visible thumbnail can keep the rotation watcher alive long after a
+// full-size screenshot was saved. Age each PNG independently, including
+// on platforms without a watcher. Callers still own their response bytes.
+func (c *shotCache) expireIdle(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, e := range c.by {
+		e.full.expireIdle(now)
+		for _, shot := range e.thumbnails {
+			shot.expireIdle(now)
+		}
+	}
+}
+
+func (shot *shotImage) expireIdle(now time.Time) {
+	if shot.flight == nil && now.Sub(shot.at) >= shotRotationIdle {
+		shot.data = nil
+	}
+}
+
 func (s *server) handleScreenshot(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {
