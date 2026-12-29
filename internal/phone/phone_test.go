@@ -1228,7 +1228,7 @@ func TestInput(t *testing.T) {
 		`{"type":"swipe","x":0,"y":0.25,"to_x":1,"to_y":0.75,"ms":200}`:                        "swipe 0 0 0.25 1 0.75 200",
 		`{"type":"swipe","x":0.5,"y":0.5,"to_x":0.5,"to_y":0.5,"ms":999999}`:                   "swipe 0 0.5 0.5 0.5 0.5 5000",
 		`{"type":"key","key":"recents"}`:                                                       "key 0 recents",
-		`{"type":"typing","ops":[{"key":"backspace","times":3},{"text":"a"},{"key":"enter"}]}`: "typing 0 [{ backspace 3} {a  0} { enter 0}]",
+		`{"type":"typing","ops":[{"key":"backspace","times":3},{"text":"a"},{"key":"enter"}]}`: "typing 0 [{ 0 backspace 3} {a 0  0} { 0 enter 0}]",
 		`{"type":"typing_end"}`:                                                                "typing_end 0",
 		`{"type":"text","text":"你好 😀\n"}`:                                                      "text 0 你好 😀\n",
 	} {
