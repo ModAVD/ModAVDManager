@@ -470,7 +470,7 @@
   "ADB 地址": "ADB address",
   "ADB 工具": "ADB tools",
   "ADB 服务端口": "ADB server port",
-  "GitHub token（公开下载可留空）": "GitHub token (leave blank for public downloads)",
+  "GitHub token（公开下载可留空）": "GitHub token (omit if public)",
   "GitHub 主页": "GitHub",
   "GitHub 已发布 {version}，Mirror 酱尚未同步": "{version} is out on GitHub but not on MirrorChyan yet",
   "Google 中国": "Google China",

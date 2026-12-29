@@ -19,7 +19,7 @@ function fact(name, ...tools) {
   const el = h('div', { class: 'fact' }, h('dt', { text: cap(name) }), h('dd', null, h('span', { class: 'fact-value' }, value, note), tools));
   return { el, set(text, more = '') {
     el.hidden = !text;
-    setText(value, cap(text));
+    setText(value, text);
     setText(note, more);
     note.hidden = !more;
   } };
@@ -90,26 +90,26 @@ export const info = {
         const p = inst.ports || {};
         const bad = inst.regional?.error;
         wrong.set(bad ? { tone: 'err', title: T.info.regional, text: bad + '\n' + T.info.regionalDo } : null);
-        state.set(stateOf(inst), inst.initialized === false && inst.status === 'offline' ? T.card.first : '');
+        state.set(cap(stateOf(inst)), inst.initialized === false && inst.status === 'offline' ? T.card.first : '');
         pid.set(inst.pid ? 'PID ' + inst.pid : '');
         number.set(String(inst.index));
         adb.set(inst.adb_address);
         serial.set(inst.serial);
-        ports.set(p.console ? T.info.ports(p.console, p.grpc) : '');
+        ports.set(p.console ? cap(T.info.ports(p.console, p.grpc)) : '');
         server.set(S.list?.adb_server_port ? String(S.list.adb_server_port) : '');
         android.set(engineCapsOf(inst)?.known === false ? '' : inst.engine === 'next' ? '17' : '14');
         device.set(inst.engine === 'next' && cfg.device_profile ? modelName(inst) : '');
         screen.set(cfg.width ? T.info.screen(cfg.width, cfg.height, cfg.dpi) : '');
-        gpu.set(inst.renderer || (inst.status === 'online' ? T.info.unknown : T.info.later), !inst.renderer ? '' : inst.renderer_stale ? T.info.stale : softwareSetting(inst) ? T.info.soft : inst.software_renderer ? T.strip.softWhy : '');
+        gpu.set(inst.renderer || cap(inst.status === 'online' ? T.info.unknown : T.info.later), !inst.renderer ? '' : inst.renderer_stale ? T.info.stale : softwareSetting(inst) ? T.info.soft : inst.software_renderer ? T.strip.softWhy : '');
         const ready = inst.screencap?.shm_ready;
-        shm.set(ready ? T.info.yes : T.info.laterHas, ready ? inst.screencap.shm : '');
+        shm.set(cap(ready ? T.info.yes : T.info.laterHas), ready ? inst.screencap.shm : '');
         const bytes = inst.data_space?.host_bytes;
         used.set(bytes >= 0 || can(inst, 'diskInfo') ? shortBytes(bytes) : '');
         more.hidden = !can(inst, 'diskInfo') || !!files;
         [files, files?.backing].forEach((x, k) => {
           rows[k].size.set(x?.logical_bytes > 0 ? fmtBytes(x.logical_bytes) : '');
           rows[k].real.set(x?.on_disk_bytes != null ? fmtBytes(x.on_disk_bytes) : '');
-          rows[k].sparse.set(x?.sparse == null ? '' : x.sparse ? T.info.isYes : T.info.isNo);
+          rows[k].sparse.set(x?.sparse == null ? '' : cap(x.sparse ? T.info.isYes : T.info.isNo));
         });
         failed.set(error && { tone: 'err', title: error.message, text: error.advice });
         path.set(inst.path);

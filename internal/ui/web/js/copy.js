@@ -936,7 +936,7 @@ export const T = {
     ports: (console, grpc) => t('控制台 {console}，gRPC {grpc}', { console, grpc }),
     server: t('ADB 服务端口'),
     os: t('安卓版本'),
-    screen: (w, h, dpi) => t('{w} × {h}，DPI {dpi}', { w, h, dpi }),
+    screen: (w, h, dpi) => `${w} × ${h}${i18n.comma()}DPI ${dpi}`,
     gpu: t('图形渲染'),
     later: t('开机后才能查看'),
     unknown: t('未知'),
