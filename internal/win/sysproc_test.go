@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 	"unicode/utf16"
 )
 
@@ -70,6 +72,62 @@ func TestParseSystemProcesses(t *testing.T) {
 	if got, err := parseSystemProcesses(make([]byte, 10), base); err == nil || len(got) != 0 {
 		t.Errorf("short buffer = %+v, %v", got, err)
 	}
+}
+
+func TestProcessCandidates(t *testing.T) {
+	const base, size = 0x10000, 400
+	b := make([]byte, 2*size)
+	putEntry(b, base, 0, size, false, ProcessCounters{})
+	putEntry(b, base, size, size, true, ProcessCounters{PID: 42, Name: "模拟器.exe"})
+	binary.LittleEndian.PutUint64(b[size+spiParentPID:], 13)
+	got, err := parseProcessCandidates(b, base)
+	if err != nil || len(got) != 2 || got[0].Name != "[System Process]" || got[1] != (Process{PID: 42, PPID: 13, Name: "模拟器.exe"}) {
+		t.Fatalf("candidates: %+v, %v", got, err)
+	}
+	// A malformed last name or truncated entry must discard even the valid prefix.
+	binary.LittleEndian.PutUint64(b[size+spiNameBuffer:], base+uint64(len(b)))
+	for _, bad := range [][]byte{b, b[:size+1]} {
+		if ps, err := parseProcessCandidates(bad, base); err == nil || ps != nil {
+			t.Fatalf("partial snapshot: %+v, %v", ps, err)
+		}
+	}
+	clear(b)
+	if got[1].Name != "模拟器.exe" {
+		t.Fatal("name still aliases scratch space")
+	}
+}
+
+func TestProcessWorkspace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var w processWorkspace
+		keep := func(buf processBuffer) {
+			w.Lock()
+			defer w.Unlock()
+			w.retain(buf)
+		}
+		keep(make(processBuffer, (2<<20)/8+1))
+		if w.buf != nil {
+			t.Fatal("oversized workspace retained")
+		}
+		keep(make(processBuffer, 1))
+		time.Sleep(10 * time.Second)
+		keep(make(processBuffer, 1))
+		time.Sleep(6 * time.Second)
+		synctest.Wait()
+		w.Lock()
+		lost := w.buf == nil
+		w.Unlock()
+		if lost {
+			t.Fatal("workspace expired during repeated scans")
+		}
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		w.Lock()
+		defer w.Unlock()
+		if w.buf != nil || w.idle != nil {
+			t.Fatal("idle workspace retained")
+		}
+	})
 }
 
 // The real table has this test process, with its name, creation time and counters.

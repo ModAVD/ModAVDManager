@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -175,9 +176,62 @@ func ListProcesses() ([]Process, error) {
 	return ListProcessesMatching(nil)
 }
 
-// ListProcessesMatching filters the toolhelp snapshot before opening process
+// Only the filtered scans used for polling reuse storage. Neither process
+// identities nor results are cached. Copy the names before dropping the lock
+// and run arbitrary predicates and handle queries outside it.
+type processWorkspace struct {
+	sync.Mutex
+	buf  processBuffer
+	idle *time.Timer
+}
+
+var pollingWorkspace processWorkspace
+
+func (w *processWorkspace) candidates() ([]Process, error) {
+	w.Lock()
+	defer w.Unlock()
+	buf := w.buf
+	b, err := buf.read()
+	if err != nil {
+		return nil, err
+	}
+	out, err := parseProcessCandidates(b, uint64(uintptr(unsafe.Pointer(&b[0]))))
+	clear(b)
+	w.retain(buf)
+	return out, err
+}
+
+// Called with w locked. A timer that was already firing must not drop
+// storage that a newer scan just returned.
+func (w *processWorkspace) retain(buf processBuffer) {
+	if len(buf)*8 > 2<<20 {
+		return
+	}
+	w.buf = buf
+	if w.idle != nil {
+		w.idle.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(15*time.Second, func() {
+		w.Lock()
+		defer w.Unlock()
+		if w.idle == timer {
+			w.buf, w.idle = nil, nil
+		}
+	})
+	w.idle = timer
+}
+
+// ListProcessesMatching filters a fresh snapshot before opening process
 // handles for creation times. A nil predicate includes every process.
 func ListProcessesMatching(match func(string) bool) ([]Process, error) {
+	if match != nil {
+		// Use the same native table as host diagnostics. Keep Toolhelp for
+		// unsupported layouts and failures, never a partial candidate list.
+		if procs, err := pollingWorkspace.candidates(); err == nil {
+			return filterSnapshot(procs, match, creationTime), nil
+		}
+	}
 	procs, err := snapshot()
 	if err != nil {
 		return nil, err
