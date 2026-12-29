@@ -16,6 +16,7 @@ import (
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/ui"
+	"modavd/internal/update"
 )
 
 const (
@@ -43,13 +44,16 @@ func flutterUI(r *root.Root) string {
 // flutterDesktop opens FlutterUI, and the browser when that fails.
 type flutterDesktop struct {
 	start    func() (exited <-chan error, err error)
-	fallback func() // the browser
-	again    func() // asks this manager for a window once more
+	running  func() bool // a FlutterUI of this root is open, whoever started it
+	fallback func()      // the browser
+	again    func()      // asks this manager for a window once more
 	log      *logx.Logger
 	grace    time.Duration
+	poll     time.Duration
 
 	mu     sync.Mutex
 	broken bool // it does not work here; the next launch of the manager tries it again
+	kept   bool // window is no child of this process: that it was closed is seen at the next poll only
 
 	window atomic.Pointer[ui.Window] // the FlutterUI that was opened or kept last, nil once the browser has taken its place
 }
@@ -75,13 +79,9 @@ func (d *flutterDesktop) Window() *ui.Window { return d.window.Load() }
 func (d *flutterDesktop) Open(string) (*ui.Window, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if w := d.window.Load(); w != nil {
-		select {
-		case <-w.Done:
-		default:
-			d.log.Infof("FlutterUI 已经开着，不再打开新窗口")
-			return nil, nil
-		}
+	if d.isOpen() {
+		d.log.Infof("FlutterUI 已经开着，不再打开新窗口")
+		return nil, nil
 	}
 	if !d.broken {
 		exited, err := d.start()
@@ -95,6 +95,7 @@ func (d *flutterDesktop) Open(string) (*ui.Window, error) {
 				d.log.Infof("已打开 FlutterUI")
 				done := make(chan struct{})
 				d.window.Store(&ui.Window{Started: time.Now(), Done: done})
+				d.kept = false
 				go d.watch(exited, done)
 				return nil, nil
 			}
@@ -104,6 +105,19 @@ func (d *flutterDesktop) Open(string) (*ui.Window, error) {
 	d.window.Store(nil)
 	d.fallback()
 	return nil, nil
+}
+
+// isOpen: there is a FlutterUI already. One that the user has started becomes the window of this manager. The caller
+// holds mu.
+func (d *flutterDesktop) isOpen() bool {
+	if w := d.window.Load(); w != nil && !d.kept {
+		select {
+		case <-w.Done:
+		default:
+			return true
+		}
+	}
+	return d.takeOver()
 }
 
 // watch replaces a FlutterUI that ends with an error before it can have been of use.
@@ -125,29 +139,40 @@ func (d *flutterDesktop) fail(err error) {
 }
 
 // keep takes over a FlutterUI that stayed open through an update; it finds the new manager by itself.
-func (d *flutterDesktop) keep(running func() bool, poll time.Duration) {
-	if !running() {
-		return
+func (d *flutterDesktop) keep() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.takeOver()
+}
+
+// takeOver makes a FlutterUI that runs, but was not started by this process, the window. false: there is none.
+func (d *flutterDesktop) takeOver() bool {
+	if !d.running() {
+		return false
 	}
 	done := make(chan struct{})
-	d.window.Store(&ui.Window{Started: time.Now(), Done: done})
+	w := &ui.Window{Started: time.Now(), Done: done}
+	d.window.Store(w)
+	d.kept = true
 	go func() {
 		defer close(done)
-		for running() {
-			time.Sleep(poll)
+		for d.window.Load() == w && d.running() {
+			time.Sleep(d.poll)
 		}
 	}()
+	return true
 }
 
 // openDesktop is what this manager opens as its window, nil for the browser. own: it is the root's own manager. FlutterUI
 // connects to no other one.
-func openDesktop(r *root.Root, inst *instance, own bool, log *logx.Logger) *flutterDesktop {
+func openDesktop(r *root.Root, inst *instance, own bool, pkg *update.LinuxUpdate, log *logx.Logger) *flutterDesktop {
 	exe := flutterUI(r)
 	if exe == "" || !own {
 		return nil
 	}
 	return &flutterDesktop{
 		start:    func() (<-chan error, error) { return startFlutter(exe, r.Dir) },
+		running:  pkg.FlutterRuns,
 		fallback: func() { showBrowserFile(loginPath(inst.path), false) },
 		again: func() {
 			st, err := readState(r)
@@ -159,6 +184,6 @@ func openDesktop(r *root.Root, inst *instance, own bool, log *logx.Logger) *flut
 			}
 			log.Warnf("没能改用浏览器: %v", err)
 		},
-		log: log, grace: flutterGrace,
+		log: log, grace: flutterGrace, poll: flutterPoll,
 	}
 }

@@ -251,9 +251,9 @@ func run(args []string) (code int) {
 	if pkg != nil && own {
 		opt.Package = pkg
 	}
-	if d := openDesktop(r, inst, own, log); d != nil && !ui.HeadlessHost() {
-		if pkg != nil && a.handoffID != "" {
-			d.keep(pkg.FlutterRuns, flutterPoll)
+	if d := openDesktop(r, inst, own, pkg, log); d != nil && !ui.HeadlessHost() {
+		if a.handoffID != "" {
+			d.keep()
 		}
 		opt.Desktop = d
 	}

@@ -16,13 +16,15 @@ import (
 type flutterHarness struct {
 	*flutterDesktop
 	starts, browsers int
+	runs             atomic.Bool // a FlutterUI that this manager did not start
 	exited           chan error
 	asked            chan struct{}
 }
 
 func newFlutterHarness(startErr error) *flutterHarness {
 	h := &flutterHarness{exited: make(chan error, 1), asked: make(chan struct{}, 1)}
-	h.flutterDesktop = &flutterDesktop{log: logx.Nop(), grace: 100 * time.Millisecond,
+	h.flutterDesktop = &flutterDesktop{log: logx.Nop(), grace: 100 * time.Millisecond, poll: time.Millisecond,
+		running:  h.runs.Load,
 		start:    func() (<-chan error, error) { h.starts++; return h.exited, startErr },
 		fallback: func() { h.browsers++ },
 		again:    func() { h.asked <- struct{}{} },
@@ -110,21 +112,46 @@ func TestFlutterFallsBack(t *testing.T) {
 }
 
 func TestFlutterStaysThroughUpdate(t *testing.T) {
-	var runs atomic.Bool
 	h := newFlutterHarness(nil)
-	h.keep(runs.Load, time.Millisecond)
+	h.keep()
 	if h.Window() != nil {
 		t.Error("kept what does not run")
 	}
-	runs.Store(true)
-	h.keep(runs.Load, time.Millisecond)
+	h.runs.Store(true)
+	h.keep()
 	if !h.isOpen() {
 		t.Error("it does not count as a window")
 	}
 	h.open(t, 0, 0) // with the start of the new manager, and asked for by the user
-	runs.Store(false)
+	h.runs.Store(false)
 	h.waitClosed(t)
 	h.open(t, 1, 0)
+}
+
+// The kept FlutterUI was closed a moment ago, and the next poll is still to come.
+func TestFlutterOpensRightAfterKeptOneIsClosed(t *testing.T) {
+	h := newFlutterHarness(nil)
+	h.poll = time.Minute
+	h.runs.Store(true)
+	h.keep()
+	h.runs.Store(false)
+	h.open(t, 1, 0)
+	h.open(t, 1, 0) // the new one is open
+	h.exited <- nil
+	h.waitClosed(t)
+}
+
+func TestFlutterOpenedByUser(t *testing.T) {
+	h := newFlutterHarness(errors.New("exec format error"))
+	h.open(t, 1, 1) // even when an earlier try failed
+	h.runs.Store(true)
+	h.open(t, 1, 1)
+	if !h.isOpen() {
+		t.Error("it does not count as a window")
+	}
+	h.open(t, 1, 1)
+	h.runs.Store(false)
+	h.waitClosed(t)
 }
 
 func TestStartFlutter(t *testing.T) {

@@ -533,6 +533,57 @@ func TestLinuxUpdateStartsOldManagerWithRecordLeft(t *testing.T) {
 	checkLinuxRoot(t, h.root, oldLinux)
 }
 
+// The disk fails during the swap and on the way back. All files are back all the same, and that is what the user is told.
+func TestLinuxUpdateRestoredOnFailingDisk(t *testing.T) {
+	for _, from := range []int{2, 3} { // right after the folder is renamed; once the new version is in place
+		t.Run(fmt.Sprint(from), func(t *testing.T) {
+			h := newLinuxHarness(t)
+			if err := h.prepare(t); err != nil {
+				t.Fatal(errs.LogText(err))
+			}
+			saved := syncFileSystem
+			defer func() { syncFileSystem = saved }()
+			syncs := 0
+			syncFileSystem = func(p string) error {
+				if syncs++; syncs >= from {
+					return fmt.Errorf("sync %d: input/output error", syncs)
+				}
+				return saved(p)
+			}
+			var ids []HandoffID
+			if err := h.Finish(func() {}, func(id HandoffID) (ManagerProcess, error) {
+				ids = append(ids, id)
+				return &linuxChild{alive: true}, nil
+			}); err != nil {
+				t.Fatal(errs.LogText(err))
+			}
+			if len(ids) != 1 {
+				t.Fatalf("%d starts", len(ids))
+			}
+			checkLinuxRoot(t, h.root, oldLinux, linuxOldDir, linuxSwapDir)
+			result := TakeHandoff(h.root, ids[0], time.Now())
+			if result == nil || result.OK || result.Error == nil {
+				t.Fatalf("result %+v", result)
+			}
+			for what, f := range map[string]*HandoffError{"result": result.Error, "last failure": New(h.root, nil, Options{}).LastManagerFailure(h.Status())} {
+				if f == nil || !strings.Contains(f.Message, "已恢复原来的版本") || f.Advice != linuxRecordLeft {
+					t.Errorf("%s: %+v", what, f)
+					continue
+				}
+				// both failures, and nothing that says the opposite
+				if !strings.Contains(f.Output, fmt.Sprintf("sync %d: ", from)) || !strings.Contains(f.Output, fmt.Sprintf("sync %d: ", from+1)) || strings.Contains(f.Output, "没能自动恢复") {
+					t.Errorf("%s: output %q", what, f.Output)
+				}
+			}
+			syncFileSystem = saved
+			if action, err := h.Start(""); action != LinuxRestart || err != nil {
+				t.Fatal(action, err)
+			}
+			checkLinuxRoot(t, h.root, oldLinux)
+		})
+	}
+}
+
 // A new version with the updater of 0.61.x takes the swap back and goes on as the old manager. That is no success.
 func TestLinuxUpdateTakenBackByNewManager(t *testing.T) {
 	for _, runs := range []bool{true, false} {
@@ -858,6 +909,40 @@ func TestLinuxInstallChecksAgain(t *testing.T) {
 				t.Errorf("%+v %v", m, err)
 			}
 		})
+	}
+}
+
+// Only a FlutterUI that finds this root's manager counts as its window.
+func TestLinuxFlutterRuns(t *testing.T) {
+	asLinuxPackage(t)
+	p := NewLinuxUpdate(&root.Root{Dir: t.TempDir()}, nil)
+	other := t.TempDir()
+	for _, tc := range []struct {
+		exe  string
+		args []string
+		want bool
+	}{
+		{"ui/flutter/modavd_fluent", nil, true}, // the arguments cannot be read
+		{"ui/flutter/modavd_fluent", []string{"./modavd_fluent"}, true},
+		{"ui/flutter/modavd_fluent", []string{"modavd_fluent", "--root", p.root.Dir}, true},
+		{"ui/flutter/modavd_fluent", []string{"modavd_fluent", "--root=" + p.root.Dir + "/"}, true},
+		{"ui/flutter/modavd_fluent", []string{"modavd_fluent", "--root", other}, false},
+		{"ui/flutter/modavd_fluent", []string{"modavd_fluent", "--root=" + other}, false},
+		{linuxOldDir + "/17/ui/flutter/modavd_fluent", []string{"modavd_fluent", "--root", p.root.Dir}, true},
+		{linuxSwapDir + "/ui/flutter/modavd_fluent", nil, true},
+		{"copy/ui/flutter/modavd_fluent", nil, false}, // of a package in a folder of this root
+		{"modavd", nil, false},
+	} {
+		p.processes = func() ([]linuxProcess, error) {
+			return []linuxProcess{{pid: 7, exe: filepath.Join(realOrSame(p.root.Dir), filepath.FromSlash(tc.exe)), args: tc.args}}, nil
+		}
+		if got := p.FlutterRuns(); got != tc.want {
+			t.Errorf("%s %q: %v", tc.exe, tc.args, got)
+		}
+	}
+	p.processes = func() ([]linuxProcess, error) { return nil, errors.New("no /proc") }
+	if p.FlutterRuns() {
+		t.Error("no window can be opened without /proc")
 	}
 }
 

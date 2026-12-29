@@ -136,7 +136,7 @@ A front end does not have to bring its own copy of the manager's back end: it st
 Also note:
 
 - The token gives full control of this root folder. Do not put it into command-line arguments, environment variables, logs or problem reports.
-- On Windows the manager has a tray icon and keeps running after the front end is closed, until the user chooses "Exit" in the tray menu. On macOS and Linux, and when the tray icon cannot be placed, the manager exits after 60 seconds without an event stream, once the running jobs are done. While a FlutterUI that the manager of a Linux full package has opened itself, or that stayed open through an update, is running, the manager does not exit; it exits about 5 seconds after that is closed.
+- On Windows the manager has a tray icon and keeps running after the front end is closed, until the user chooses "Exit" in the tray menu. On macOS and Linux, and when the tray icon cannot be placed, the manager exits after 60 seconds without an event stream, once the running jobs are done. While a FlutterUI that the manager of a Linux full package has opened itself, that stayed open through an update, or that was open already when `modavd-gui` was run again, is running, the manager does not exit; it exits about 5 seconds after that is closed.
 - Front ends that are web pages are outside the scope of this version: a request that is not a GET is accepted only with the manager's own address as `Origin`, and the manager does not host third-party pages. Such a front end needs its own back end to serve its pages.
 
 ## Errors

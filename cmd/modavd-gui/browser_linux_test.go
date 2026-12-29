@@ -13,6 +13,7 @@ import (
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/ui"
+	"modavd/internal/update"
 )
 
 func TestLinuxDisplayPolicy(t *testing.T) {
@@ -127,11 +128,12 @@ func TestLinuxWindowModes(t *testing.T) {
 		t.Error("FlutterUI of the package not found")
 	}
 	inst := &instance{path: filepath.Join(t.TempDir(), "ui.json")}
-	if openDesktop(plain, inst, true, logx.Nop()) != nil || openDesktop(withFlutter, inst, true, logx.Nop()) == nil {
+	pkg := update.NewLinuxUpdate(withFlutter, nil)
+	if openDesktop(plain, inst, true, pkg, logx.Nop()) != nil || openDesktop(withFlutter, inst, true, pkg, logx.Nop()) == nil {
 		t.Error("the front end does not follow the package")
 	}
 	// FlutterUI refuses a manager that is not the root's own and would wait for another one forever
-	if useDesktop(withFlutter, false, false, false) || openDesktop(withFlutter, inst, false, logx.Nop()) != nil {
+	if useDesktop(withFlutter, false, false, false) || openDesktop(withFlutter, inst, false, pkg, logx.Nop()) != nil {
 		t.Error("a manager from another folder opens FlutterUI")
 	}
 	for _, tc := range []struct {

@@ -323,8 +323,48 @@ func (p *LinuxUpdate) flutterRuns(dir string) bool {
 	})
 }
 
-// FlutterRuns: a FlutterUI of this root is open, also one of the version that was just replaced.
-func (p *LinuxUpdate) FlutterRuns() bool { return p.flutterRuns(p.l.root) }
+// FlutterRuns: a FlutterUI that belongs to the manager of this root is open, also one of the version that was just
+// replaced. One of a package in a folder below, or one that was started for another root, belongs to another manager.
+func (p *LinuxUpdate) FlutterRuns() bool {
+	procs, err := p.processes()
+	if err != nil {
+		return false // rather a second window than none
+	}
+	dir := realOrSame(p.l.root)
+	return slices.ContainsFunc(procs, func(proc linuxProcess) bool {
+		rel, err := filepath.Rel(dir, proc.exe)
+		if err != nil {
+			return false
+		}
+		name := filepath.ToSlash(rel)
+		if old, ok := strings.CutPrefix(name, linuxOldDir+"/"); ok {
+			_, name, _ = strings.Cut(old, "/")
+		}
+		name = strings.TrimPrefix(name, linuxSwapDir+"/")
+		if name != linuxFlutterFile {
+			return false
+		}
+		of := flutterRoot(proc.args)
+		return of == "" || realOrSame(of) == dir
+	})
+}
+
+// flutterRoot is the --root among the arguments of a FlutterUI, "" for the one that it is in.
+func flutterRoot(args []string) string {
+	for i, arg := range args {
+		value, ok := strings.CutPrefix(arg, "--root=")
+		if arg == "--root" && i+1 < len(args) {
+			value, ok = args[i+1], true
+		}
+		if value = strings.TrimSpace(value); ok && value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// linuxRecordLeft is the advice when the old version is back and only the record of the swap could not be put away.
+const linuxRecordLeft = "更新用的文件还没能收起来。请先清理安装目录所在的磁盘，再重新打开管理器"
 
 // ---- the start of a manager
 
@@ -384,7 +424,7 @@ func (p *LinuxUpdate) Start(id HandoffID) (LinuxStart, error) {
 	}
 	p.log.Warnf("上次更新中断了，已恢复原来的版本")
 	if left {
-		failure.WithAdvice("更新用的文件还没能收起来。请先清理安装目录所在的磁盘，再重新打开管理器")
+		failure.WithAdvice(linuxRecordLeft)
 	}
 	if id == "" { // else the manager that gave the update up has saved the reason
 		if err := RecordManagerFailure(p.root, failure); err != nil {
@@ -558,10 +598,14 @@ func (p *LinuxUpdate) install(id HandoffID) (digest string, err error) {
 	plan.PID, plan.Created, plan.ID = os.Getpid(), self.Created, id
 	p.log.Infof("正在把整包从 %s 换成 %s", installed.Version, next.Version)
 	if err := p.l.startLinuxSwap(p.l.pkg(), plan); err != nil {
-		if p.l.linuxSwapPending() && !p.l.linuxRestored() {
+		const restored = "没能换上新版，已恢复原来的版本"
+		if !p.l.linuxSwapPending() {
+			return "", canceledOr(context.Background(), err, restored)
+		}
+		if !p.l.linuxRestored() {
 			return "", p.l.linuxSwapError(err.Error())
 		}
-		return "", canceledOr(context.Background(), err, "没能换上新版，已恢复原来的版本")
+		return "", errs.New(errs.Internal, restored).WithOutput(err.Error()).WithAdvice(linuxRecordLeft)
 	}
 	return next.digest, nil
 }
