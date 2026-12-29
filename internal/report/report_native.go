@@ -34,7 +34,6 @@ type nativeReport struct {
 	privacyNote string
 	progress    string   // while the computer's part is read
 	identifiers []string // names of this user and computer to remove besides the environment's
-	avdKey      string   // the config.ini key that names the instance
 	// open opens relative below rootDir and follows no link there.
 	open         func(rootDir, relative string, directory bool) (*os.File, error)
 	system       func(OSInfo) string
@@ -322,7 +321,7 @@ func (n nativeReport) instances(r *root.Root) []int {
 			continue
 		}
 		_, values := root.ReadKeyValues(data, false)
-		if values[n.avdKey] == root.AvdName(i) {
+		if values["avd.id"] == root.AvdName(i) {
 			out = append(out, i)
 		}
 	}
@@ -402,7 +401,7 @@ func nativeGames(ctx context.Context, r *root.Root, index int, pid uint32, creat
 }
 
 var nativeConfigKeys = map[string]bool{
-	"AvdId": true, "abi.type": true, "hw.cpu.arch": true, "tag.id": true, "PlayStore.enabled": true,
+	"avd.id": true, "abi.type": true, "hw.cpu.arch": true, "tag.id": true, "PlayStore.enabled": true,
 	"hw.cpu.ncore": true, "hw.ramSize": true, "hw.lcd.width": true, "hw.lcd.height": true,
 	"hw.lcd.density": true, "hw.gpu.enabled": true, "hw.gpu.mode": true, "hw.keyboard": true,
 	"hw.mainKeys": true, "hw.initialOrientation": true, "disk.dataPartition.size": true,
