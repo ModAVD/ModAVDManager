@@ -32,15 +32,15 @@ const (
 type nativeReport struct {
 	title       string // the first line of summary.txt
 	privacyNote string
-	progress    string   // while the computer's part is read
-	identifiers []string // names of this user and computer to remove besides the environment's
+	progress    string // while the computer's part is read
+	identity    nativeIdentity
 	// open opens relative below rootDir and follows no link there.
 	open         func(rootDir, relative string, directory bool) (*os.File, error)
 	system       func(OSInfo) string
 	gpu          func(VideoController) string
 	noGPU        string
-	details      []string // lines after the graphics cards
-	acceleration func(context.Context, Host) string
+	details      []string                           // lines after the graphics cards
+	acceleration func(context.Context, Host) string // fixed words: it is not sanitized
 }
 
 // readText has a bounded source and never follows links below the chosen
@@ -185,8 +185,15 @@ func nativeAccel(ctx context.Context, h Host, runtimeRoot *root.Root, core strin
 
 }
 
+// probeText is the output of emulator-check. Without access to KVM it goes on with the members of the kvm group and
+// with advice.
+func probeText(check RunResult) string {
+	text, _, _ := strings.Cut(string(check.Stdout)+"\n"+string(check.Stderr), "The KVM line in /etc/group")
+	return text
+}
+
 func (n nativeReport) config(ctx context.Context, r *root.Root, h Host, instances []int, opt CollectOptions) *ConfigResult {
-	sanitize := nativeSanitizer(r.Dir, n.identifiers)
+	sanitize := nativeSanitizer(r.Dir, n.identity)
 	res := &ConfigResult{VersionInfo: reportVersions(""), CPUs: []string{}, GPUs: []string{}, Instances: []ConfigInstance{}, EmulatorBuild: "读不到"}
 	lines := []string{configTitle}
 	if info, err := h.OS(ctx); err == nil {
@@ -248,7 +255,7 @@ func (n nativeReport) config(ctx context.Context, r *root.Root, h Host, instance
 			if check.TimedOut {
 				res.Acceleration += "；模拟器检查超时"
 			} else {
-				res.Acceleration += fmt.Sprintf("；模拟器检查退出码 %d：%s", check.ExitCode, collapseSpace(string(check.Stdout)+" "+string(check.Stderr)))
+				res.Acceleration += fmt.Sprintf("；模拟器检查退出码 %d：%s", check.ExitCode, strings.TrimSpace(collapseSpace(sanitize(probeText(check)))))
 			}
 		} else {
 			res.Acceleration += "；模拟器检查未完成"
@@ -258,6 +265,7 @@ func (n nativeReport) config(ctx context.Context, r *root.Root, h Host, instance
 	}
 	lines = append(lines, res.VersionInfo.lines()...)
 	lines = append(lines, "模拟器："+res.Emulator, "硬件加速："+res.Acceleration)
+	acceleration := len(lines) - 1
 	for _, index := range instances {
 		if !opt.includes(index) {
 			continue
@@ -291,11 +299,13 @@ func (n nativeReport) config(ctx context.Context, r *root.Root, h Host, instance
 	}
 	lines = append(lines, "效果（能跑 / 有问题，问题是…）：")
 	for i := range lines {
-		lines[i] = sanitize(lines[i])
+		if i != acceleration { // its probe output is sanitized already, and must not take the verdict with it
+			lines[i] = sanitize(lines[i])
+		}
 	}
 	res.Lines, res.Text = lines, strings.Join(lines, "\n")
 	// Structured fields are exposed by --json and must follow the same filtering.
-	res.System, res.Memory, res.Emulator, res.EmulatorBuild, res.Acceleration = sanitize(res.System), sanitize(res.Memory), sanitize(res.Emulator), sanitize(res.EmulatorBuild), sanitize(res.Acceleration)
+	res.System, res.Memory, res.Emulator, res.EmulatorBuild = sanitize(res.System), sanitize(res.Memory), sanitize(res.Emulator), sanitize(res.EmulatorBuild)
 	for i := range res.CPUs {
 		res.CPUs[i] = sanitize(res.CPUs[i])
 	}
@@ -437,7 +447,7 @@ func (n nativeReport) collect(ctx context.Context, r *root.Root, h Host, opt Col
 			_ = os.RemoveAll(stage)
 		}
 	}()
-	sanitize := nativeSanitizer(r.Dir, n.identifiers)
+	sanitize := nativeSanitizer(r.Dir, n.identity)
 	var problems, entries []string
 	used := 0
 	writeClean := func(name string, clean []byte) error {
@@ -472,8 +482,7 @@ func (n nativeReport) collect(ctx context.Context, r *root.Root, h Host, opt Col
 	progress(n.progress)
 	available := n.instances(r)
 	config := n.config(ctx, r, h, available, opt)
-	lines := []string{proxyTypeSummary(), config.Text}
-	lines = append(lines, opt.selectionSummary(available)...)
+	lines := opt.selectionSummary(available)
 	if drive, err := h.Drive(r.Dir); err == nil {
 		lines = append(lines, fmt.Sprintf("实例所在卷：%s，剩余 %s / 共 %s", drive.Format, formatSize(float64(drive.Free)), formatSize(float64(drive.Total))))
 	}
@@ -609,7 +618,7 @@ func (n nativeReport) collect(ctx context.Context, r *root.Root, h Host, opt Col
 	if len(problems) > 0 {
 		lines = append(lines, "未完成项目："+strings.Join(problems, "；"))
 	}
-	summary := n.title + "\n" + n.privacyNote + "\n" + sanitize(strings.Join(lines, "\n")) + "\n"
+	summary := n.title + "\n" + n.privacyNote + "\n" + sanitize(proxyTypeSummary()) + "\n" + config.Text + "\n" + sanitize(strings.Join(lines, "\n")) + "\n"
 	if err := writeClean("summary.txt", []byte(summary)); err != nil {
 		return nil, err
 	}
@@ -623,6 +632,7 @@ func (n nativeReport) collect(ctx context.Context, r *root.Root, h Host, opt Col
 			return nil, err
 		}
 	}
+	home, _ := os.UserHomeDir()
 	if err := os.MkdirAll(out, 0700); err != nil {
 		return nil, err
 	}
@@ -647,7 +657,7 @@ func (n nativeReport) collect(ctx context.Context, r *root.Root, h Host, opt Col
 	if err != nil || !info.Mode().IsRegular() || !os.SameFile(reservedInfo, info) {
 		return nil, errors.New("问题包在生成过程中发生替换")
 	}
-	res := &CollectResult{ZipPath: zipPath, ZipBytes: info.Size(), ZipSize: formatSize(float64(info.Size())), Entries: entries,
+	res := &CollectResult{ZipPath: zipPath, Folder: otherFolder(opt.OutDir, out, home), ZipBytes: info.Size(), ZipSize: formatSize(float64(info.Size())), Entries: entries,
 		Stage: stage, StageKept: keep, Problems: problems, Summary: summary, PrivacyNote: n.privacyNote}
 	if !keep {
 		if err := os.RemoveAll(stage); err != nil {
@@ -658,4 +668,13 @@ func (n nativeReport) collect(ctx context.Context, r *root.Root, h Host, opt Col
 		_ = openExplorer(zipPath)
 	}
 	return res, nil
+}
+
+// otherFolder is where the zip is when that is not the desktop: the folder that was asked for, or the home folder,
+// which linux.DesktopDir gives when there is no desktop folder.
+func otherFolder(asked, out, home string) string {
+	if asked == "" && filepath.Clean(out) != filepath.Clean(home) {
+		return ""
+	}
+	return out
 }
