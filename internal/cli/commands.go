@@ -791,8 +791,9 @@ type ComponentsStatusResult struct {
 	PlayStore components.PlayStoreStatus `json:"play_store"`
 	// KernelSU is the optional KernelSU component's five files (not one of Components: never counted as missing).
 	KernelSU components.KernelSUStatus `json:"kernelsu"`
-	// FrameGen: the runtimes of the frame generation test (never counted as missing).
-	FrameGen components.FrameGenStatus `json:"frame_generation"`
+	// FrameGen: the runtimes of the frame generation test (never counted as missing). Absent where the window program
+	// does not have it, so the status of such a root is unchanged.
+	FrameGen *components.FrameGenStatus `json:"frame_generation,omitempty"`
 	// Next is the new engine's own state, only for --engine next. Absent
 	// otherwise, so a plain status (the classic list) is unchanged.
 	Next *NextEngineStatus `json:"next,omitempty"`
@@ -1813,7 +1814,10 @@ func runComponents(c *cmdCtx) (any, error) {
 			kind = engine.Next
 		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
-			KernelSU: components.KernelSUState(r), FrameGen: components.FrameGenState(r)}
+			KernelSU: components.KernelSUState(r)}
+		if st := components.FrameGenState(r); st.Supported {
+			res.FrameGen = &st
+		}
 		if root.CurrentPlatform().ManualSDKAdvice() != "" || engine.Next.Runtime().Process == engine.DarwinNextProcess {
 			res.PlayStore = components.BuiltInPlayStore(r)
 			return res, nil

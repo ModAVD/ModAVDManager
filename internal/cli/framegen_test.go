@@ -28,12 +28,11 @@ func TestSetFrameGeneration(t *testing.T) {
 }
 
 func TestFormatFrameGen(t *testing.T) {
-	st := components.FrameGenStatus{Runtimes: []components.FrameGenRuntime{{ID: "fsr", Name: "AMD FSR", Version: "2.4.0", Ready: true}, {ID: "dlss", Name: "NVIDIA DLSS", Version: "2"}}}
+	st := &components.FrameGenStatus{Supported: true, Runtimes: []components.FrameGenRuntime{{ID: "fsr", Name: "AMD FSR", Version: "2.4.0", Ready: true}, {ID: "dlss", Name: "NVIDIA DLSS", Version: "2"}}}
 	var b strings.Builder
-	if formatFrameGen(&b, st); b.Len() != 0 {
+	if formatFrameGen(&b, nil); b.Len() != 0 {
 		t.Fatalf("a window program without the feature: %s", b.String())
 	}
-	st.Supported = true
 	formatFrameGen(&b, st)
 	if got := b.String(); !strings.Contains(got, "✓ AMD FSR 2.4.0") || !strings.Contains(got, "components fetch --frame-generation dlss") {
 		t.Fatal(got)

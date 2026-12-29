@@ -608,7 +608,7 @@ Tap coordinates on the screen are converted and validated against the size of th
 New engine on Windows only, off by default. Only the picture in the window changes.
 
 - `frame_generation`, `frame_multiplier` and `super_resolution` in `config` and `PATCH /api/instances/{i}` take effect when the window is opened next; they are not next-boot changes. The multiplier is at most 2 for FSR, 4 for XeSS and 6 for DLSS; a larger one is used as the maximum.
-- `frame_generation` in `GET /api/components` and `components status --json` is `{"supported","runtimes":[{"id","name","version","ready","download_bytes","license_url"}]}`. `supported` says whether the window program has the feature; when it is `false`, do not show these settings.
+- `frame_generation` in `GET /api/components` and `components status --json` is `{"supported","runtimes":[{"id","name","version","ready","download_bytes","license_url"}]}`. `supported` says whether the window program has the feature; when it is `false`, do not show these settings; the command line then leaves the field out.
 - `POST /api/components/fetch-framegen` takes `{"id":"fsr"|"xess"|"dlss"}` and returns a root job (`kind` is `framegen-fetch`) that downloads from the vendor's official release and checks SHA-256. The result is `{"root","skipped","runtime"}`.
 - `GET /api/components/framegen-capabilities` returns `{"capabilities":{"xess":{"available","max_multiplier"},"dlss":{…}}}`: whether the graphics cards can use the downloaded XeSS and DLSS components, and the highest multiplier. The first query starts the vendors' runtimes and can take tens of seconds; later ones are cached. The object is empty when neither component is downloaded.
 

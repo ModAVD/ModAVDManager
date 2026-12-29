@@ -669,6 +669,28 @@ test('more than 2 times is offered only where the graphics card can', async () =
   assert.equal(capabilities(), 1, 'asked once');
 });
 
+test('graphics cards that could not be read are asked about again when the page is opened again, not before', async () => {
+  S.components = FRAMES({ xess: true });
+  S.components.frame_generation.runtimes[1].version = 'retry'; // not what an earlier test has the answer for
+  await show(FRAMED({ frame_generation: 'xess' }));
+  server.refuse['GET /api/components/framegen-capabilities'] = '无法检测显卡是否支持补帧';
+  openPane({ id: 0 });
+  await settle();
+  await pick('超分辨率（测试）', '1440p');
+  await settle();
+  assert.deepEqual([capabilities(), has('补帧倍率')], [1, false]);
+  closePane();
+  server.refuse = {};
+  server.answer['GET /api/components/framegen-capabilities'] = { capabilities: { xess: { available: true, max_multiplier: 3 } } };
+  openPane({ id: 0 });
+  await settle();
+  assert.deepEqual([capabilities(), has('补帧倍率')], [2, true]);
+  closePane();
+  openPane({ id: 0 });
+  await settle();
+  assert.equal(capabilities(), 2, 'known now');
+});
+
 test('another resolution brings its density, and takes it back', async () => {
   await show(next(0, { config: { dpi_setting: 320 } }));
   openPane({ id: 0 });

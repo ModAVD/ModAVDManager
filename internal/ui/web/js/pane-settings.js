@@ -112,6 +112,7 @@ export const settings = {
       setting('super_resolution', T.set.larger, larger, (_, value) => larger.set([{ options: [['off', T.set.sndOff], ...['1080p', '1440p', '2160p'].map((x) => [x, x])] }], value), { later }), h('p', { class: 'tip', text: T.set.framesNote }));
     const mostTimes = (inst) => cards.can?.[valueOf(inst, 'frame_generation')]?.max_multiplier || 2;
 
+    if (!cards.can) cards.of = ''; // the last answer did not come: ask again, once for each time the page is opened
     // Only when XeSS or DLSS is chosen and here: the answer takes seconds, and nobody else waits for it.
     async function readCards(inst) {
       const chosen = valueOf(inst, 'frame_generation');

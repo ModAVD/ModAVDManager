@@ -30,8 +30,8 @@ func runFetchFrameGen(c *cmdCtx) (any, error) {
 }
 
 // formatFrameGen lists the runtimes where the window program can use them.
-func formatFrameGen(w io.Writer, s components.FrameGenStatus) {
-	if !s.Supported {
+func formatFrameGen(w io.Writer, s *components.FrameGenStatus) {
+	if s == nil {
 		return
 	}
 	for _, r := range s.Runtimes {

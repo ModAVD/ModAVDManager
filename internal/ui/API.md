@@ -609,7 +609,7 @@ ModAVD/ModAVD#101，只有 Windows。
 仅 Windows 新引擎，默认关闭，只改变窗口里的画面。
 
 - `config` 和 `PATCH /api/instances/{i}` 的 `frame_generation`、`frame_multiplier`、`super_resolution` 在下次打开窗口时生效，不算下次开机生效的改动。倍率 FSR 最多 2、XeSS 最多 4、DLSS 最多 6，超出时按最大值使用。
-- `GET /api/components` 和 `components status --json` 的 `frame_generation` 为 `{"supported","runtimes":[{"id","name","version","ready","download_bytes","license_url"}]}`。`supported` 表示窗口程序有没有这个功能，为 `false` 时不要显示相关设置。
+- `GET /api/components` 和 `components status --json` 的 `frame_generation` 为 `{"supported","runtimes":[{"id","name","version","ready","download_bytes","license_url"}]}`。`supported` 表示窗口程序有没有这个功能，为 `false` 时不要显示相关设置，命令行这时没有这个字段。
 - `POST /api/components/fetch-framegen` 接收 `{"id":"fsr"|"xess"|"dlss"}`，返回根任务（`kind` 是 `framegen-fetch`），从厂商的官方发布下载并核对 SHA-256。结果为 `{"root","skipped","runtime"}`。
 - `GET /api/components/framegen-capabilities` 返回 `{"capabilities":{"xess":{"available","max_multiplier"},"dlss":{…}}}`：显卡能不能用已下载的 XeSS、DLSS，以及最高倍率。首次查询要启动厂商的运行库，可能需要几十秒，之后用缓存。没有下载这两种组件时为空对象。
 
