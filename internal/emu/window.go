@@ -64,7 +64,7 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 		return nil, errs.New(errs.Unsupported, "Linux 上不能隐藏实例窗口").
 			WithAdvice(fmt.Sprintf("可以运行 modavd window %d detach 关闭窗口，实例会继续在后台运行", i))
 	}
-	if !windowShowSupported(platform, engine.Next.Runtime()) {
+	if !windowShowSupported(platform, engine.Next.Runtime(), root.NativeDarwin) {
 		return nil, noWindowError(platform)
 	}
 	in, err := m.instance(i)
@@ -219,14 +219,14 @@ func (m *Manager) Detach(ctx context.Context, i int) (*WindowResult, error) {
 		return m.nextDisplayVisible(ctx, i, "Detach")
 	}
 	platform := root.CurrentPlatform()
-	if !windowDetachSupported(platform, engine.Next.Runtime()) {
+	if !windowDetachSupported(platform, engine.Next.Runtime(), root.NativeDarwin) {
 		return nil, noWindowError(platform)
 	}
 	in, err := m.instance(i)
 	if err != nil {
 		return nil, err
 	}
-	if !windowDetachSupported(platform, in.Engine.Runtime()) {
+	if !windowDetachSupported(platform, in.Engine.Runtime(), root.NativeDarwin) {
 		return nil, errs.Newf(errs.Unsupported, "实例 %d 是安卓 14，运行中不能转为后台运行", i).WithAdvice("请关机后再后台开机")
 	}
 	res := &WindowResult{Index: i}

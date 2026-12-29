@@ -2,5 +2,6 @@
 
 package root
 
-// NativeDarwin reports whether this build has the macOS code that needs cgo: reports, component downloads and updates.
+// NativeDarwin reports whether this build has the macOS code that needs cgo: reports, component downloads,
+// updates and the window of an instance.
 const NativeDarwin = false

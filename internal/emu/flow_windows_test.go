@@ -8012,6 +8012,15 @@ func TestDetachWindowNext(t *testing.T) {
 	if _, err := classic.Detach(context.Background(), 1); errs.CodeOf(err) != errs.Unsupported {
 		t.Fatalf("Android 14: %v", err)
 	}
+	if err := classic.Root.EditInstanceMeta(1, func(meta *jsonord.Obj) error {
+		meta.Set("engine", jsonord.NewString("future"))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := classic.Detach(context.Background(), 1); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("an engine this version does not know: %+v %v", res, err)
+	}
 }
 
 // TestBootWindowClosingNext: a closed window program window during a boot counts as the instance

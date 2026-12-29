@@ -146,15 +146,20 @@ func requireEngineFeature(spec engine.Spec, have bool, feature string) error {
 func engineCaps(k engine.Kind) EngineCaps { return EngineCapsOn(root.CurrentPlatform(), k) }
 
 // EngineCapsOn is engineCaps for a platform row: tests, also those of other packages, evaluate every row on any computer.
+// Like Platform.Capabilities, it has what needs cgo on macOS only in a build that has it.
 func EngineCapsOn(p root.Platform, k engine.Kind) EngineCaps {
+	return engineCapsOn(p, k, root.NativeDarwin)
+}
+
+func engineCapsOn(p root.Platform, k engine.Kind, nativeDarwin bool) EngineCaps {
 	spec, hostOK := engine.ForPlatform(p, k)
 	if spec.Kind == "" {
 		return EngineCaps{}
 	}
 	caps := EngineCaps{
 		ForceStop:       hostOK && forceStopSupported(spec.Runtime),
-		WindowShow:      hostOK && windowShowSupported(p, spec.Runtime),
-		WindowDetach:    hostOK && windowDetachSupported(p, spec.Runtime),
+		WindowShow:      hostOK && windowShowSupported(p, spec.Runtime, nativeDarwin),
+		WindowDetach:    hostOK && windowDetachSupported(p, spec.Runtime, nativeDarwin),
 		WindowFPS:       hostOK && windowFPSSupported(spec.Runtime),
 		AppRoot:         hostOK && approot.Supported(spec.Runtime),
 		DeviceProfile:   hostOK && avd.DeviceNamesSupported(spec.Process),
@@ -199,15 +204,19 @@ func EngineCapsOn(p root.Platform, k engine.Kind) EngineCaps {
 // forceStopSupported: the macOS engine is only shut down after its data is synced.
 func forceStopSupported(rt engine.Runtime) bool { return rt.Process != engine.DarwinNextProcess }
 
-// windowShowSupported: macOS has a display session, Windows its windows, and Linux needs a display for the window
-// program.
-func windowShowSupported(p root.Platform, rt engine.Runtime) bool {
-	return rt.UsesDisplaySession() || p.Windows() || p.X11Display()
+// windowShowSupported: macOS has a display session in a build with cgo, Windows its windows, and Linux needs a display
+// for the window program.
+func windowShowSupported(p root.Platform, rt engine.Runtime, nativeDarwin bool) bool {
+	if rt.UsesDisplaySession() {
+		return nativeDarwin
+	}
+	return p.Windows() || p.X11Display()
 }
 
-// windowDetachSupported: a window that QEMU draws itself cannot be closed without ending the instance.
-func windowDetachSupported(p root.Platform, rt engine.Runtime) bool {
-	return rt.Window != engine.WindowEmulator && windowShowSupported(p, rt)
+// windowDetachSupported: a window that QEMU draws itself cannot be closed without ending the instance, and an engine this
+// version does not know has no window mode at all.
+func windowDetachSupported(p root.Platform, rt engine.Runtime, nativeDarwin bool) bool {
+	return (rt.UsesDisplaySession() || rt.Window == engine.WindowManager) && windowShowSupported(p, rt, nativeDarwin)
 }
 
 // windowFPSSupported: only the manager's window program reads the setting.

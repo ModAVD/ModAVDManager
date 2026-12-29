@@ -294,22 +294,24 @@ func TestEngineCapsOfEveryHost(t *testing.T) {
 		name     string
 		platform root.Platform
 		display  string
+		native   bool // a macOS build with cgo, whatever this computer is
 		kind     engine.Kind
 		want     []string
 	}{
-		{"windows next", root.WindowsPlatform(), "", engine.Next, windowsNext},
-		{"windows classic", root.WindowsPlatform(), "", engine.Classic, []string{"known", "clone", "boot", "resume", "bridge", "play_store", "kernelsu",
+		{"windows next", root.WindowsPlatform(), "", false, engine.Next, windowsNext},
+		{"windows classic", root.WindowsPlatform(), "", false, engine.Classic, []string{"known", "clone", "boot", "resume", "bridge", "play_store", "kernelsu",
 			"guest_lib_patches", "app_proxy", "app_keepalive", "diagnostics", "gles32", "keymap", "keymap_manage", "force_stop", "window_show",
 			"disk.info", "disk.compact", "disk.trim", "disk.download_disk", "disk.grow"}},
-		{"linux next", root.LinuxPlatform(), ":1", engine.Next, append([]string{"window_show", "window_detach"}, linuxNext...)},
-		{"linux next without display", root.LinuxPlatform(), "", engine.Next, linuxNext},
-		{"linux classic", root.LinuxPlatform(), ":1", engine.Classic, nil},
-		{"macos next", root.DarwinPlatform(), "", engine.Next, []string{"known", "boot", "resume", "window_show", "window_detach", "disk.info"}},
-		{"macos classic", root.DarwinPlatform(), "", engine.Classic, nil},
+		{"linux next", root.LinuxPlatform(), ":1", false, engine.Next, append([]string{"window_show", "window_detach"}, linuxNext...)},
+		{"linux next without display", root.LinuxPlatform(), "", true, engine.Next, linuxNext},
+		{"linux classic", root.LinuxPlatform(), ":1", false, engine.Classic, nil},
+		{"macos next", root.DarwinPlatform(), "", true, engine.Next, []string{"known", "boot", "resume", "window_show", "window_detach", "disk.info"}},
+		{"macos next without cgo", root.DarwinPlatform(), "", false, engine.Next, []string{"known", "boot", "resume", "disk.info"}},
+		{"macos classic", root.DarwinPlatform(), "", true, engine.Classic, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("DISPLAY", tc.display)
-			got := trueFields(reflect.ValueOf(EngineCapsOn(tc.platform, tc.kind)), "")
+			got := trueFields(reflect.ValueOf(engineCapsOn(tc.platform, tc.kind, tc.native)), "")
 			want := slices.Sorted(slices.Values(tc.want))
 			if !slices.Equal(got, want) {
 				t.Fatalf("got  %q\nwant %q", got, want)
