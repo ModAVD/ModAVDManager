@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// reportSecrets: words that mark a line or an argument as carrying an account or credential. privacy_darwin.go
+// reportSecrets: words that mark a line or an argument as carrying an account or credential. privacy_native.go
 // drops whole lines that match it; maskCommandLine hides the value after them.
 var reportSecrets = regexp.MustCompile(`(?i)token|password|passwd|secret|credential|authorization|cookie|api.?key|adbkey|private.?key|cdk|account|username|email|login|access.?key|(?:^|\W)(?:key|user|uid|serial|device.?id)\s*[:=]|账号|账户|密码|口令|兑换码|密钥|用户名|手机号`)
 

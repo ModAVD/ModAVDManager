@@ -6,6 +6,7 @@
 import { T } from './copy.js';
 import { h, icon, btn, attr } from './dom.js';
 import { S, instance, update } from './store.js';
+import { canShowWindow } from './enginecaps.js';
 import { livePicture } from './live.js';
 import { previewFPS, previewFPSChoices, choosePreviewFPS } from './pagestate.js';
 import { toast } from './ui.js';
@@ -210,7 +211,7 @@ export function refresh(inst, showing) {
   keys.hidden = !showing;
   for (const b of needs) attr(b, 'aria-disabled', live.state.drawn ? null : 'true');
   // An instance of the old engine that runs in the background cannot get a window without a restart (emu SetWindowVisible).
-  win.hidden = !S.list?.arrange_windows_supported || (inst.window === false && inst.engine !== 'next');
+  win.hidden = !canShowWindow(inst) || (inst.window === false && inst.engine !== 'next');
 }
 
 // feedback for a tap on its picture; a swipe is sent once when the pointer is lifted.

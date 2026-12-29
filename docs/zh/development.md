@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | 根目录与实例模型 | `root`、`avd`、`engine` | 根目录布局、`mas-avd.json`、端口与平台定义、引擎规格（`classic`/`next`）、实例文件增删改（逐字节兼容 AUTO-MAS）。 |
 | 运行时与控制 | `emu`、`adb`、`errs` | 开关机、状态机、调优、磁盘管理、错误码与退出码。版本与协议号在 `buildinfo`。 |
-| 平台抽象 | `host`、`hostdns`、`uiwindow` | 进程、端口、文件锁、脱离进程树启动、加密等。各平台的实现在 `win`、`macos`、`linux`、`posix`；`hostdns` 检查电脑自带的 DNS；`uiwindow` 是 Wails 窗口子进程。 |
+| 平台抽象 | `host`、`hostdns`、`uiwindow` | 进程、端口、文件锁、脱离进程树启动、加密等。各平台的实现在 `win`、`macos`、`linux`、`posix`；`hostdns` 检查电脑自带的 DNS；`uiwindow` 是 Windows 上的 Wails 窗口子进程。 |
 | 客体补丁与脚本 | `guest`、`guestpatch` | 客体脚本（`internal/guest/scripts/*.sh` 须与 AUTO-MAS `res/avd/guest/` 同步）和客体库补丁。 |
 | 功能与扩展 | `instsettings`、`keymap`、`gamesource`、`phone` | `modavd.toml` 解析、按键方案、模拟器导入来源、手机访问。 |
 | 网络与维护 | `download`、`components`、`update`、`report` | 分片/断点续传下载、Google 组件、整包更新与交接、配置摘要与问题包。 |
@@ -56,16 +56,15 @@ pwsh -NoProfile -File build.ps1 -Out <目录> -Go <go1.26.5 的 go.exe>
 
 ### Linux x64（`build.sh`）
 
-CLI、GTK 桌面版与纯浏览器版可独立构建（默认输出 `out/linux-x64/`，可用 `OUT_DIR` 覆盖）：
+两个程序都用 `CGO_ENABLED=0` 构建，不需要 C 编译器和图形库（默认输出 `out/linux-x64/`，可用 `OUT_DIR` 覆盖）：
 
 ```sh
-./build.sh          # 同时构建 cli 与 gui
-./build.sh cli      # out/linux-x64/modavd（CGO_ENABLED=0）
-./build.sh gui      # out/linux-x64/modavd-gui（CGO_ENABLED=1 -tags gtk3）
-./build.sh browser  # out/linux-x64/modavd-gui-browser（CGO_ENABLED=0）
+./build.sh      # 同时构建 cli 与 gui
+./build.sh cli  # out/linux-x64/modavd
+./build.sh gui  # out/linux-x64/modavd-gui
 ```
 
-依赖详情见 [Linux x64 指南](linux.md#环境依赖)。
+Linux 和 macOS 只发布后端（命令行、HTTP API、MCP）和在浏览器里打开的管理页面，桌面界面由社区提供：Linux 用 [FlutterUI](https://github.com/ModAVD/ModAVD-FlutterUI)，macOS 用 [ModAVD-Mac-UI](https://github.com/ModAVD/ModAVD-Mac-UI)。不要在本仓库里给这两个平台加原生窗口。
 
 ## 测试
 
@@ -144,8 +143,6 @@ Wails v3 单独开 PR 升级。升级后在 Windows 上运行构建出的 `ModAV
 - **老板键**：能隐藏和恢复实例窗口。从托盘退出后，被隐藏的实例窗口恢复显示。
 - **更新交接**：从「设置」更新整包后，旧窗口关闭，新管理器自动打开。
 - **退出**：结束管理器主进程后，窗口随之关闭，不残留 WebView2 进程。
-
-Linux 的 GTK 窗口也使用 Wails，`release.yml` 的 `linux` 作业会在 Xvfb 里打开它。
 
 ### 客体验收与助手重建
 

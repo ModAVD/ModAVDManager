@@ -211,8 +211,12 @@ func (s *Service) Check(i int, action string) error {
 	return err
 }
 
+// builtIn: the image has the store, so its status needs neither a running guest nor the store's files.
+func builtIn(in *avd.Instance, action string) bool { return action == "status" && in.NextPlay() }
+
 func (s *Service) check(i int, action string) (*avd.Instance, error) {
-	if err := s.RequireWindows(); err != nil {
+	// Other hosts have the store only as part of the image: asking about it is all they can do.
+	if err := s.RequireWindows(); err != nil && action != "status" {
 		return nil, err
 	}
 	switch action {
@@ -235,8 +239,10 @@ func (s *Service) check(i int, action string) (*avd.Instance, error) {
 	if in.Engine == engine.Next && (action == "install" || action == "uninstall") {
 		return nil, errs.WithDetail(errs.New(errs.Unsupported, "这个实例的系统镜像自带 Google Play 商店，不支持安装或移除"), errs.Reason, ReasonUnsupported)
 	}
-	if err := s.RequireEngineFeature(spec, spec.Features.PlayStore, "Google Play 商店"); err != nil {
-		return nil, err
+	if !builtIn(in, action) {
+		if err := s.RequireEngineFeature(spec, spec.Features.PlayStore, "Google Play 商店"); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.NotCreated(i, "不能装卸 Google Play 商店"); err != nil {
 		return nil, err
@@ -381,7 +387,7 @@ func (s *Service) Run(ctx context.Context, i int, action string) (*Result, error
 	if err != nil {
 		return nil, err
 	}
-	if in.NextPlay() && action == "status" {
+	if builtIn(in, action) {
 		return &Result{Index: i, Action: action, State: "built-in", Installed: true, Files: []string{}, Warnings: []string{}}, nil
 	}
 	return s.runChecked(ctx, in, action)

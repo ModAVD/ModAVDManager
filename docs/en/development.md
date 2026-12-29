@@ -21,7 +21,7 @@ This guide is for ModAVDManager contributors. For usage instructions, see the [d
 | --- | --- | --- |
 | Root & instance model | `root`, `avd`, `engine` | Root layout, `mas-avd.json`, port and platform tables, engine specs (`classic`/`next`) and instance files (byte-compatible with AUTO-MAS). |
 | Runtime & control | `emu`, `adb`, `errs` | Lifecycle, state machine, tuning, disk operations, error and exit codes. The version and protocol number are in `buildinfo`. |
-| Platform abstraction | `host`, `hostdns`, `uiwindow` | Processes, ports, file locks, detached spawning, encryption. The platform implementations are in `win`, `macos`, `linux` and `posix`; `hostdns` checks the computer's DNS servers; `uiwindow` is the Wails window subprocess. |
+| Platform abstraction | `host`, `hostdns`, `uiwindow` | Processes, ports, file locks, detached spawning, encryption. The platform implementations are in `win`, `macos`, `linux` and `posix`; `hostdns` checks the computer's DNS servers; `uiwindow` is the Wails window subprocess on Windows. |
 | Guest patches & scripts | `guest`, `guestpatch` | Guest scripts (`internal/guest/scripts/*.sh` kept in sync with AUTO-MAS `res/avd/guest/`) and guest library patches. |
 | Features & extensions | `instsettings`, `keymap`, `gamesource`, `phone` | `modavd.toml`, key mapping profiles, game import sources, phone access. |
 | Network & maintenance | `download`, `components`, `update`, `report` | Resumable downloads, Google components, full-package updates and handoff, config summaries and problem reports. |
@@ -56,16 +56,15 @@ pwsh -NoProfile -File build.ps1 -Out <dir> -Go <path-to-go1.26.5>
 
 ### Linux x64 (`build.sh`)
 
-Build the CLI, GTK desktop manager or browser-only edition independently (outputs to `out/linux-x64/`, override with `OUT_DIR`):
+Both programs are built with `CGO_ENABLED=0` and need no C compiler or graphics library (outputs to `out/linux-x64/`, override with `OUT_DIR`):
 
 ```sh
-./build.sh          # build cli and gui
-./build.sh cli      # out/linux-x64/modavd (CGO_ENABLED=0)
-./build.sh gui      # out/linux-x64/modavd-gui (CGO_ENABLED=1 -tags gtk3)
-./build.sh browser  # out/linux-x64/modavd-gui-browser (CGO_ENABLED=0)
+./build.sh      # build cli and gui
+./build.sh cli  # out/linux-x64/modavd
+./build.sh gui  # out/linux-x64/modavd-gui
 ```
 
-See [Linux x64 guide](linux.md#requirements) for GTK/WebKitGTK build dependencies.
+Linux and macOS ship only the back end (CLI, HTTP API, MCP) and the manager page, which opens in the browser. Desktop front ends come from the community: [FlutterUI](https://github.com/ModAVD/ModAVD-FlutterUI) for Linux and [ModAVD-Mac-UI](https://github.com/ModAVD/ModAVD-Mac-UI) for macOS. Do not add native windows for these platforms to this repository.
 
 ## Testing
 
@@ -144,8 +143,6 @@ Upgrade Wails v3 in a pull request of its own. Afterwards run the built `ModAVD.
 - **Boss keys**: They hide and restore instance windows. After exiting from the tray, hidden instance windows are shown again.
 - **Update handoff**: After updating the full package from **Settings**, the old window closes and the new manager opens by itself.
 - **Exit**: After the main manager process ends, the window closes too and leaves no WebView2 process behind.
-
-The GTK window on Linux uses Wails as well. The `linux` job of `release.yml` opens it under Xvfb.
 
 ### Guest checks and helper rebuilds
 

@@ -10,8 +10,11 @@ import (
 	"testing"
 
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
+	"modavd/internal/root"
+	"modavd/internal/testutil"
 )
 
 func TestGameStartOptions(t *testing.T) {
@@ -41,6 +44,35 @@ func TestGameStartOptions(t *testing.T) {
 			if err != nil || opt.Game != tc.game || opt.Window == tc.headless || opt.Headless != tc.headless ||
 				(opt.Launch == nil) != (tc.launch == nil) || opt.Launch != nil && opt.Launch.String() != *tc.launch {
 				t.Fatal(opt, err)
+			}
+		})
+	}
+}
+
+// TestStartsWithoutWindow: an ordinary start runs in the background only where the window program of a display session is
+// missing. A game asked for there is refused, not started without its window.
+func TestStartsWithoutWindow(t *testing.T) {
+	app := "com.example.app/.Main"
+	for _, tc := range []struct {
+		name     string
+		platform root.Platform
+		display  bool
+		headless bool
+	}{
+		{"macOS without its window program", root.DarwinPlatform(), false, true},
+		{"macOS with its window program", root.DarwinPlatform(), true, false},
+		{"Windows", root.WindowsPlatform(), false, false},
+		{"Linux desktop", root.LinuxPlatform(), true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, _ := engine.ForPlatform(tc.platform, engine.Next)
+			headless := startsWithoutWindow(spec.Runtime, tc.display)
+			opt, err := startOptions(nil, false, tc.display, headless)
+			if err != nil || opt.Headless != tc.headless || opt.Window == tc.headless {
+				t.Fatalf("ordinary start: %+v, %v", opt, err)
+			}
+			if _, err := startOptions(&app, true, tc.display, headless); (err == nil) != tc.display || err != nil && errs.CodeOf(err) != errs.Unsupported {
+				t.Fatalf("game: %v", err)
 			}
 		})
 	}
@@ -94,7 +126,11 @@ func TestGameStartHTTP(t *testing.T) {
 				}
 			}
 			b := &gameStartBackend{}
-			s := &server{mgr: b, hub: newHub(), log: logx.Nop(), jobCtx: t.Context(), newBackend: func(*logx.Logger) backend { return b }}
+			base, err := root.New(testutil.TempDir(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := &server{root: base, mgr: b, hub: newHub(), log: logx.Nop(), jobCtx: t.Context(), newBackend: func(*logx.Logger) backend { return b }}
 			if tc.body == play {
 				info := httptest.NewRecorder()
 				s.handleInfo(info, httptest.NewRequest(http.MethodGet, "/api/info", nil))
@@ -120,7 +156,9 @@ func TestGameStartHTTP(t *testing.T) {
 				return
 			}
 			<-s.jobs.list[0].done
-			if b.index != 3 || b.opt.Game != (tc.body == play) || !b.opt.Window || b.opt.Headless ||
+			// without a verified window program an ordinary start on macOS runs in the background
+			windowed := !root.CurrentPlatform().AppleSilicon() || emu.GameSessionsSupported()
+			if b.index != 3 || b.opt.Game != (tc.body == play) || b.opt.Window != windowed || b.opt.Headless == windowed ||
 				b.opt.Launch == nil || b.opt.Launch.String() != "com.example.app/.Main" {
 				t.Fatal(b.index, b.opt)
 			}

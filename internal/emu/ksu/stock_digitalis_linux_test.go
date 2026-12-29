@@ -272,7 +272,7 @@ func TestStockDigitalisGuestFallback(t *testing.T) {
 					return adb.Result{}
 				}}}
 			}}
-			reason, err := service.PrepareStockModules(t.Context(), in, setup)
+			reason, err := service.PrepareStockModules(t.Context(), in, instsettings.Defaults(), setup)
 			if reason != tc.reason || (err == nil) != (tc.code == "") || err != nil && errs.CodeOf(err) != tc.code {
 				t.Fatalf("reason %q err=%v", reason, err)
 			}
@@ -280,7 +280,7 @@ func TestStockDigitalisGuestFallback(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if reason, err := (Service{Root: r}).PrepareStockModules(ctx, in, m); reason != "" || errs.CodeOf(err) != errs.Canceled {
+	if reason, err := (Service{Root: r}).PrepareStockModules(ctx, in, instsettings.Defaults(), m); reason != "" || errs.CodeOf(err) != errs.Canceled {
 		t.Fatal(reason, err)
 	}
 }

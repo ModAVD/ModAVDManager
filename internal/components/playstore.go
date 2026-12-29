@@ -43,7 +43,7 @@ var playStorePlatform = root.CurrentPlatform()
 // CheckSeparatePlayStore lets callers reject an import before reading user
 // files when the store is already part of the only supported image.
 func CheckSeparatePlayStore() error {
-	if fetchGOOS == "darwin" && playStorePlatform.AppleSilicon() {
+	if fetchPlatform.AppleSilicon() {
 		return errs.New(errs.Unsupported, "Android 17 镜像已包含 Google Play 商店")
 	}
 	return nil
@@ -210,7 +210,7 @@ func ImportPlayStore(ctx context.Context, r *root.Root, files []ImportFile, o Op
 	if err := CheckSeparatePlayStore(); err != nil {
 		return nil, err
 	}
-	if fetchGOOS != "windows" {
+	if !fetchPlatform.Windows() {
 		return nil, errs.New(errs.Unsupported, "这个系统还没有组件清单")
 	}
 	if r == nil {

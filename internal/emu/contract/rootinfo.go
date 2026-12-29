@@ -8,7 +8,25 @@ import "modavd/internal/root"
 // (InstanceInfo.EngineCaps, RootInfo.Engines). It comes from engine.Spec, the
 // back end's description of the engine, never from a table of engine names.
 type EngineCaps struct {
-	StorageDir bool `json:"storage_dir,omitempty"`
+	// ForceStop: a stop may skip the Android shutdown.
+	ForceStop bool `json:"force_stop"`
+	// WindowShow: the window of a running instance can be shown, or opened when it has none.
+	WindowShow bool `json:"window_show"`
+	// WindowDetach: the window can be closed while the instance runs on in the background.
+	WindowDetach bool `json:"window_detach"`
+	// WindowFPS: the window can draw the Android frame rate (show_window_fps).
+	WindowFPS bool `json:"window_fps"`
+	// AppRoot: apps can be granted superuser access. For an instance also its image counts.
+	AppRoot bool `json:"app_root"`
+	// DeviceProfile: the device model and the CPU and GPU names can be changed. Whether an instance is ready for it is
+	// DeviceOptions.ProfileAvailable.
+	DeviceProfile bool `json:"device_profile"`
+	// RenderModes: what next_render_mode in modavd.toml can be: hardware, software.
+	RenderModes []string `json:"render_modes,omitempty"`
+	// GraphicsBackends: what graphics_backend can be: vulkan, opengl. Omitted where there is no choice. Whether an
+	// instance has it is InstanceConfig.GraphicsBackend, whether it is ready for OpenGL DeviceOptions.OpenGLAvailable.
+	GraphicsBackends []string `json:"graphics_backends,omitempty"`
+	StorageDir       bool     `json:"storage_dir,omitempty"`
 	// Known: this version knows the engine and its value is an engine name.
 	// False for a value it does not know (engine.Unknown included): the page
 	// then offers nothing that would change the instance.
@@ -81,11 +99,16 @@ type RootInfo struct {
 	// ManualSDKAdvice replaces package repair and downloads on SDK-only hosts.
 	ManualSDKAdvice string `json:"manual_sdk_advice,omitempty"`
 
+	// Capabilities is what this build can do on this computer.
+	Capabilities root.HostCapabilities `json:"capabilities"`
+
 	KeymapSupported         bool `json:"keymap_supported,omitempty"`
 	RegionalSupported       bool `json:"regional_supported,omitempty"`
 	GameImportSupported     bool `json:"game_import_supported,omitempty"`
 	HomepageSupported       bool `json:"homepage_supported,omitempty"`
 	ArrangeWindowsSupported bool `json:"arrange_windows_supported,omitempty"`
+	// LiveLogcatSupported: the log endpoint reads the Android log and the crash records of a running instance on demand.
+	LiveLogcatSupported bool `json:"live_logcat_supported,omitempty"`
 
 	// InstanceArchiveSupported describes the Windows bundled Next archive implementation, not whether a particular archive is usable.
 	InstanceArchiveSupported bool `json:"instance_archive_supported,omitempty"`

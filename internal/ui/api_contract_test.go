@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"modavd/internal/buildinfo"
+	"modavd/internal/root"
+	"modavd/internal/testutil"
 )
 
 var (
@@ -57,8 +59,10 @@ func TestAPIDocClassifiesEveryRoute(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s: no heading %q", doc.file, strings.TrimSpace(doc.tiers[k]))
 			}
-			for _, m := range listedRE.FindAllStringSubmatch(table, -1) {
-				tiers[k] = append(tiers[k], m[1])
+			for _, row := range tableRows(table) {
+				for _, m := range listedRE.FindAllStringSubmatch(row[1], -1) {
+					tiers[k] = append(tiers[k], m[1])
+				}
 			}
 			all = append(all, tiers[k]...)
 			rest = before
@@ -76,6 +80,84 @@ func TestAPIDocClassifiesEveryRoute(t *testing.T) {
 			if !slices.Equal(tiers[k], first[k]) {
 				t.Errorf("%s: %s differs from API.md", doc.file, strings.TrimSpace(doc.tiers[k]))
 			}
+		}
+	}
+}
+
+// tableRows are the cells of the table rows in text, without the heading.
+func tableRows(text string) (rows [][]string) {
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "| ") || strings.HasPrefix(line, "| ---") {
+			continue
+		}
+		cells := strings.Split(strings.Trim(line, "|"), " | ")
+		for i := range cells {
+			cells[i] = strings.TrimSpace(cells[i])
+		}
+		rows = append(rows, cells)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return rows[1:]
+}
+
+// TestAPIDocSaysHowToDetect: every group of optional and experimental endpoints names the field or the endpoint that tells
+// whether it can be used here, and what is named exists. An endpoint cannot be added to these tables without one.
+func TestAPIDocSaysHowToDetect(t *testing.T) {
+	src, err := os.ReadFile("http.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := map[string]bool{}
+	for _, m := range routeRE.FindAllStringSubmatch(string(src), -1) {
+		known[m[1]] = true
+	}
+	for _, line := range apiContract() {
+		if name, _, ok := strings.Cut(line, " "); ok {
+			known[strings.TrimSuffix(name, "?")] = true
+		}
+	}
+	// a field as testdata/api-v1.txt names it (Info.window_start), or an endpoint
+	named := regexp.MustCompile("`([A-Z][A-Za-z]+(?:\\.[a-z][a-z0-9_]*)+|[A-Z]+ /api/[^`]+)`")
+	var first [][]string
+	for _, doc := range []struct {
+		file  string
+		tiers []string
+	}{
+		{"API.md", []string{"\n### 可选\n", "\n### 实验\n"}},
+		{"API.en.md", []string{"\n### Optional\n", "\n### Experimental\n"}},
+	} {
+		var detect [][]string
+		for _, tier := range doc.tiers {
+			rows := tableRows(docSection(t, doc.file, tier, "\n### "))
+			if len(rows) < 5 {
+				t.Fatalf("%s: %d rows under %s", doc.file, len(rows), strings.TrimSpace(tier))
+			}
+			for _, row := range rows {
+				if len(row) != 3 {
+					t.Errorf("%s: %q has %d cells, want the feature, its endpoints and what to look at", doc.file, row[0], len(row))
+					continue
+				}
+				var names []string
+				for _, m := range named.FindAllStringSubmatch(row[2], -1) {
+					names = append(names, m[1])
+					if !known[m[1]] {
+						t.Errorf("%s: %q looks at %s, which does not exist", doc.file, row[0], m[1])
+					}
+				}
+				if len(names) == 0 {
+					t.Errorf("%s: %q does not say how to tell whether it is available", doc.file, row[0])
+				}
+				slices.Sort(names)
+				detect = append(detect, names)
+			}
+		}
+		if first == nil {
+			first = detect
+		} else if !slices.EqualFunc(first, detect, slices.Equal[[]string]) {
+			t.Errorf("%s does not name the same fields as API.md\n%q\n%q", doc.file, detect, first)
 		}
 	}
 }
@@ -126,8 +208,12 @@ func without(a, b []string) []string {
 }
 
 func TestInfoReportsAPIVersion(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
 	w := httptest.NewRecorder()
-	(&server{mgr: &gameStartBackend{}}).handleInfo(w, httptest.NewRequest(http.MethodGet, "/api/info", nil))
+	(&server{root: r, mgr: &gameStartBackend{}}).handleInfo(w, httptest.NewRequest(http.MethodGet, "/api/info", nil))
 	var info struct {
 		Protocol   int `json:"protocol"`
 		APIVersion int `json:"api_version"`

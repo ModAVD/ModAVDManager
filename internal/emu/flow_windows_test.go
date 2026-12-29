@@ -1962,7 +1962,7 @@ func TestRecheckRenderer(t *testing.T) {
 	m.ADB.Exec = f.exec
 
 	// The record was made with the setting the instance starts with: nothing is read, the record stays.
-	m.guestTune().RecheckRenderer(ctx, inst)
+	m.guestTune().RecheckRenderer(ctx, inst, instsettings.Defaults())
 	if n := f.count("dumpsys SurfaceFlinger"); n != 0 {
 		t.Fatalf("the renderer was read with the setting unchanged: %d reads", n)
 	}
@@ -1987,7 +1987,7 @@ func TestRecheckRenderer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.guestTune().RecheckRenderer(ctx, changed)
+	m.guestTune().RecheckRenderer(ctx, changed, instsettings.Defaults())
 	if f.count("dumpsys SurfaceFlinger") != 1 {
 		t.Fatalf("the renderer was not read again after the setting changed: %q", f.cmds)
 	}
@@ -2012,7 +2012,7 @@ func TestRecheckRenderer(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.fail = []string{"dumpsys SurfaceFlinger"}
-	m.guestTune().RecheckRenderer(ctx, back)
+	m.guestTune().RecheckRenderer(ctx, back, instsettings.Defaults())
 	if f.count("dumpsys SurfaceFlinger") != 2 {
 		t.Fatalf("the changed setting was not read again: %q", f.cmds)
 	}
@@ -2027,7 +2027,7 @@ func TestRecheckRenderer(t *testing.T) {
 	// The read works again: the record follows the setting and what the guest now reports.
 	f.fail = nil
 	f.gles = nvidia
-	m.guestTune().RecheckRenderer(ctx, back)
+	m.guestTune().RecheckRenderer(ctx, back, instsettings.Defaults())
 	meta = r.InstanceMeta(i)
 	if got, _ := meta.Get("renderer").Str(); got != nvidia {
 		t.Errorf("renderer = %q, want %q", got, nvidia)
@@ -2048,7 +2048,7 @@ func TestRecheckRenderer(t *testing.T) {
 		t.Fatal(err)
 	}
 	reads := f.count("dumpsys SurfaceFlinger")
-	m.guestTune().RecheckRenderer(ctx, back)
+	m.guestTune().RecheckRenderer(ctx, back, instsettings.Defaults())
 	if f.count("dumpsys SurfaceFlinger") != reads+1 {
 		t.Errorf("a record without gpuMode was not read again: %q", f.cmds)
 	}
@@ -2101,7 +2101,7 @@ func TestRecheckRendererOnlyOnLaunchedBoot(t *testing.T) {
 			}
 			f := &nextBootFake{gles: lavapipe}
 			m.ADB.Exec = f.exec
-			m.afterBootNextChecks(ctx, changed, tc.mode, "", false)
+			m.afterBootNextChecks(ctx, changed, instsettings.Defaults(), tc.mode, "", false)
 			if n := f.count("dumpsys SurfaceFlinger"); n != tc.reads {
 				t.Errorf("dumpsys reads = %d, want %d: %q", n, tc.reads, f.cmds)
 			}
@@ -2673,7 +2673,7 @@ func TestClassicFirstBootNoNextDebloatPackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.firstBootInit(context.Background(), inst, "")
+	m.firstBootInit(context.Background(), inst, instsettings.Defaults(), "", "")
 	joined := strings.Join(commands, "\n")
 	for _, pkg := range []string{"com.google.android.apps.bard", "com.google.android.apps.safetyhub"} {
 		if strings.Contains(joined, pkg) {
@@ -6114,6 +6114,76 @@ func TestToggleBossKeyWindows(t *testing.T) {
 	}
 }
 
+// Polls take only a verified window target. A live PID with another creation
+// time must not be accepted as the recorded window.
+func TestBossKeyTargetsWindowsIdentity(t *testing.T) {
+	m, windows := bossKeyWindows(t, []int{1, 2}, 3)
+	rec, ok := m.readWindowRecord(1)
+	if !ok {
+		t.Fatal("missing window record")
+	}
+	check := func(first bool) {
+		t.Helper()
+		targets, err := m.BossKeyTargets(t.Context())
+		if err != nil || len(targets) != 3 {
+			t.Fatalf("targets: %+v, %v", targets, err)
+		}
+		want := []BossKeyTarget{
+			{Index: 1, BossKey: sharedBossKey},
+			{Index: 2, BossKey: sharedBossKey, Windowed: true, PID: windows[2].PID},
+			{Index: 3, BossKey: sharedBossKey},
+		}
+		if first {
+			want[0].Windowed, want[0].PID = true, windows[1].PID
+		}
+		if !slices.Equal(targets, want) {
+			t.Fatalf("targets: %+v, want %+v", targets, want)
+		}
+	}
+	check(true)
+	stale := rec
+	stale.Created++
+	if err := m.writeWindowRecord(1, stale); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := m.writeWindowRecord(1, rec); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+}
+
+// One operation is the background tray's poll, using the same real-process
+// fixture as the boss-key benchmark but without dispatching window operations.
+func BenchmarkBossKeyTargetsWindows(b *testing.B) {
+	for _, n := range []int{1, 5, 9} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			indexes := []int{0, 1, 2, 3, 4, 6, 7, 8, 9}[:n]
+			m, windows := bossKeyWindows(b, indexes)
+			synthetic := qemuScan
+			withVar(b, &qemuScan, func(ids []int) map[int]host.Process {
+				if _, err := listQemuProcesses(); err != nil {
+					b.Fatal(err)
+				}
+				return synthetic(ids)
+			})
+			b.ReportAllocs()
+			for b.Loop() {
+				targets, err := m.BossKeyTargets(b.Context())
+				if err != nil || len(targets) != n {
+					b.Fatalf("targets: %+v, %v", targets, err)
+				}
+				for _, target := range targets {
+					w := windows[target.Index]
+					if w == nil || !target.Windowed || target.PID != w.PID || target.BossKey != sharedBossKey {
+						b.Fatalf("target: %+v", target)
+					}
+				}
+			}
+		})
+	}
+}
+
 // One operation is one press, alternating hide and show. Discard the QEMU
 // snapshot's results, and time the window process lookups separately.
 func BenchmarkToggleBossKeyWindows(b *testing.B) {
@@ -7997,6 +8067,15 @@ func TestDetachWindowNext(t *testing.T) {
 	classic := New(managerTestRoot(t, 1), nil)
 	if _, err := classic.Detach(context.Background(), 1); errs.CodeOf(err) != errs.Unsupported {
 		t.Fatalf("Android 14: %v", err)
+	}
+	if err := classic.Root.EditInstanceMeta(1, func(meta *jsonord.Obj) error {
+		meta.Set("engine", jsonord.NewString("future"))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := classic.Detach(context.Background(), 1); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("an engine this version does not know: %+v %v", res, err)
 	}
 }
 

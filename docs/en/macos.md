@@ -4,6 +4,8 @@
 
 The macOS version is in development. There is no full ModAVD package to download yet, so you assemble one yourself. It runs on Apple Silicon only, with the Android 17 new engine (`next`, `arm64-v8a`).
 
+Only the back end is shipped here: the CLI, the HTTP API, MCP and the manager page, which opens in the browser. Desktop front ends come from the community. On macOS, use [ModAVD-Mac-UI](https://github.com/ModAVD/ModAVD-Mac-UI).
+
 ## Preparing the root folder
 
 Follow [Headless Next test package](https://github.com/ModAVD/ModAVD/blob/main/docs/macos/NextHeadless.en.md) in the ModAVD repository to build the CLI and assemble the root folder. The finished `sdk` contains:
@@ -26,6 +28,7 @@ Open `ModAVD.app`:
 
 - Inside the root folder it finds that root automatically. From elsewhere, pass `--root`.
 - It opens in the default browser. With `--chrome-window` it uses a separate Chrome window, or the default browser if Chrome is unavailable.
+- Without a [bound standalone window](#standalone-window), instances started from the page have no window and run in the background.
 - State and the Chrome profile are stored in `~/Library/Application Support/ModAVD`.
 - Launching it again for the same root only reopens the page. After you close the page, the manager exits once running tasks finish.
 
@@ -48,6 +51,8 @@ Run this in an isolated test root with index `0` free. Without `--index`, the ma
 - Native workspaces have no boot watcher. If the guest reboots on its own, run `start` again.
 - `stop` runs `sync`, then sends `emu kill`. Shutdown is complete once the launcher, QEMU, registration, locks and all three ports are released. If ownership cannot be verified, it reports an error and keeps the reservation. `--force` is not supported.
 - Do not delete run locks or lease files by hand.
+
+The `modavd.toml` template of an instance lists only the switches that work on macOS, currently just `captive_portal_https_url`. See [Advanced settings](advanced.md#modavdtoml). Existing files are not rewritten. `next_host_composer = "off"` in a file from another computer has no effect, and the start only logs a warning.
 
 ## Standalone window
 
@@ -114,11 +119,12 @@ In a compatible root folder, pass `--package ZIP --sha256 HEX` together when spe
 
 ## Not supported yet
 
-- Copying, exporting and importing instances.
-- `disk info`, `trim`, `compact` and `reclaim`.
-- Per-app proxy, app root access, key mapping and diagnostic mode.
-- Phone access, boss keys, the tray, and importing games from other emulators.
-- Software rendering. `hw.gpu.mode` in `config.ini` must be `host`.
+- Copying, exporting and importing instances, and choosing where an instance is stored.
+- The disk commands `trim`, `compact` and `reclaim`, and enlarging the data disk of an existing instance. `disk <i> info` works.
+- Per-app proxy, app keepalive, app root access, key mapping and diagnostic mode.
+- Device presets, custom CPU and GPU names, and setting an instance's language and time zone.
+- Phone access, boss keys, the tray and importing games.
+- Software rendering. `next_render_mode` in `modavd.toml` must be `"auto"` or `"hardware"`. With `"auto"`, `hw.gpu.mode` in `config.ini` must be `host`.
 
 ## How it works
 

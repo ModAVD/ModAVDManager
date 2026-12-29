@@ -9,21 +9,22 @@ import (
 )
 
 func TestReportHelpMentionsPlatformSupport(t *testing.T) {
-	reportCfg := entryOf(findCommand("report-config"))
+	windows := hostCapsOf(root.WindowsPlatform(), func() bool { return false })
+	reportCfg := commandHelp(findCommand("report-config"), windows)
 	if strings.Contains(reportCfg.Details, "目前只支持 Windows") {
 		t.Fatalf("report-config details still say Windows only: %s", reportCfg.Details)
 	}
-	for _, want := range []string{"Windows", "Apple Silicon macOS", "Linux 暂不支持"} {
+	for _, want := range []string{"Windows", "Apple Silicon macOS", "Linux x64"} {
 		if !strings.Contains(reportCfg.Details, want) {
 			t.Errorf("report-config details missing %q: %s", want, reportCfg.Details)
 		}
 	}
 
-	collectInfo := entryOf(findCommand("collect-info"))
+	collectInfo := commandHelp(findCommand("collect-info"), windows)
 	if strings.Contains(collectInfo.Details, "目前只支持 Windows") {
 		t.Fatalf("collect-info details still say Windows only: %s", collectInfo.Details)
 	}
-	for _, want := range []string{"Windows", "Apple Silicon macOS", "Linux 暂不支持", "--bugreport 仅支持 Windows", "Finder"} {
+	for _, want := range []string{"Windows", "Apple Silicon macOS", "Linux x64", "--bugreport 仅支持 Windows", "Finder"} {
 		if !strings.Contains(collectInfo.Details, want) {
 			t.Errorf("collect-info details missing %q: %s", want, collectInfo.Details)
 		}
@@ -75,21 +76,6 @@ func TestComponentsKernelSUHelp(t *testing.T) {
 		code := run(t.Context(), args, strings.NewReader(""), &stdout, &stderr, defaultDeps())
 		if code != 2 || !strings.Contains(stderr.String(), "--kernelsu 单独下载，不能与其他 fetch 选项一起使用") {
 			t.Errorf("%v: code=%d stderr=%q", args, code, stderr.String())
-		}
-	}
-}
-
-// The help projection can be checked without launching or binding NextDisplay.
-func TestStartMacWaitHelp(t *testing.T) {
-	for _, bound := range []bool{false, true} {
-		entry := HelpEntry{Name: "start", Options: []HelpOption{{Flag: "--window"}, {Flag: "--wait"}, {Flag: "--headless"}, {Flag: "--no-bridge"}}}
-		macDisplayHelp(&entry, bound)
-		wait := false
-		for _, opt := range entry.Options {
-			wait = wait || opt.Flag == "--wait"
-		}
-		if wait != bound || strings.Contains(entry.Usage, "--wait") != bound {
-			t.Fatalf("bound=%v wait=%v usage=%s", bound, wait, entry.Usage)
 		}
 	}
 }

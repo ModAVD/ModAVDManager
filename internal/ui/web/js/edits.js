@@ -28,7 +28,7 @@ export function saved(inst, key) {
     case 'dpi': return cfg.dpi_setting || DPI_OF.get(cfg.resolution || 1080);
     case 'orientation': return cfg.orientation || 'landscape';
     case 'sound': return SOUNDS.includes(cfg.sound) ? cfg.sound : 'off';
-    case 'next_translator': return cfg.next_translator;
+    case 'next_translator': case 'graphics_backend': return cfg[key];
     case 'host_gpu': return cfg.host_gpu || 'auto';
     case 'frame_generation': case 'super_resolution': return cfg[key] || 'off';
     case 'frame_multiplier': return cfg.frame_multiplier || 2;

@@ -462,6 +462,66 @@ func TestLinuxNextTranslatorSetting(t *testing.T) {
 	}
 }
 
+// TestLinuxNextGraphicsBackend: opengl needs the KernelSU files, vulkan never does, and neither the names nor a refused
+// request are lost on the way.
+func TestLinuxNextGraphicsBackend(t *testing.T) {
+	m := bootTestManager(t)
+	i := 1
+	if _, err := m.Create(t.Context(), CreateRequest{Index: &i, filesOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	opengl, vulkan, metal := engine.GraphicsOpenGL, engine.GraphicsVulkan, "metal"
+	in, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := func() InstanceInfo { return m.instanceInfo(t.Context(), in, nil, nil) }
+	if got := info(); got.Config.GraphicsBackend != vulkan || got.GpuMode != "host" {
+		t.Fatalf("default: %q, %q", got.Config.GraphicsBackend, got.GpuMode)
+	}
+	if opts, err := m.DeviceOptions(t.Context(), i); err != nil || opts.OpenGLAvailable {
+		t.Fatalf("without KernelSU: %+v %v", opts, err)
+	}
+	if _, err := m.Update(t.Context(), i, UpdateRequest{GraphicsBackend: &opengl}); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("opengl without KernelSU: %v", err)
+	}
+	if _, err := m.Update(t.Context(), i, UpdateRequest{GraphicsBackend: &metal}); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("unknown backend: %v", err)
+	}
+	// An instance of 0.61.x that has opengl shows it and can go back.
+	in.Config.Set("modavd.graphicsBackend", opengl)
+	if err := avd.WriteIni(avd.ConfigPath(m.Root, i), in.Config); err != nil {
+		t.Fatal(err)
+	}
+	// Its renderer was read before the choice was recorded, so it may be the one of Vulkan.
+	if err := writeInitMetaFixture(m.Root, i, true, "pixel", "GLES: x", false, "host", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := info(); got.Config.GraphicsBackend != opengl || !got.RendererStale {
+		t.Fatalf("0.61.x: %q, stale %t", got.Config.GraphicsBackend, got.RendererStale)
+	}
+	res, err := m.Update(t.Context(), i, UpdateRequest{GraphicsBackend: &vulkan})
+	if err != nil || res.Applied["graphics_backend"] != vulkan || res.Instance.Config.GraphicsBackend != vulkan {
+		t.Fatalf("back to vulkan: %+v %v", res, err)
+	}
+	if in, err = m.instance(i); err != nil {
+		t.Fatal(err)
+	}
+	if _, left := in.Config.Get("modavd.graphicsBackend"); left {
+		t.Fatal("the old key is still there")
+	}
+	// Software rendering has no choice, and refuses one.
+	if err := instsettings.Save(in.Dir, in.Engine, [][2]string{{instsettings.KeyNextRenderMode, "software"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := info(); got.Config.GraphicsBackend != "" || got.GpuMode != "software" {
+		t.Fatalf("software: %q, %q", got.Config.GraphicsBackend, got.GpuMode)
+	}
+	if _, err := m.Update(t.Context(), i, UpdateRequest{GraphicsBackend: &vulkan}); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("a backend with software rendering: %v", err)
+	}
+}
+
 func TestLinuxNextGPU(t *testing.T) {
 	in := &avd.Instance{Name: "mas_1", Engine: engine.Next, Config: avd.NewIni()}
 	for _, headless := range []bool{true, false} {

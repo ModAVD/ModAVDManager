@@ -254,3 +254,17 @@ test('the time left', () => {
   assert.equal(leftText(91), '剩余约 2 分钟');
   assert.equal(progressOf('create', { share: 0.5, name: 'boot', left: 0 }).left, '');
 });
+
+test('导出日志 and 打开文件夹 are on a card only where the manager can do that', () => {
+  const broken = inst({ started_at: '' });
+  job('start', { state: 'failed', error: { message: 'x' }, finished_at: '2026-01-02T00:00:00Z' });
+  S.list = { capabilities: { reports: true, open_folders: true } };
+  assert.deepEqual(does(see(broken)), ['start', 'log', 'failure']);
+  S.list = { capabilities: { reports: false, open_folders: false } };
+  assert.deepEqual(does(see(broken)), ['start', '', 'failure']);
+  S.jobs.clear();
+  const old = inst({ engine: 'next', legacy_next_image: true });
+  assert.deepEqual(does(see(old)), ['', 'delete', '']);
+  S.list = null;
+  assert.deepEqual(does(see(old)), ['folder', 'delete', '']);
+});

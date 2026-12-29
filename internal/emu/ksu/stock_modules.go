@@ -17,7 +17,7 @@ import (
 )
 
 // Profiles, custom names and linker aliases still require explicit opt-in.
-// Automatic KernelSU is limited to a verified Digitalis launch.
+// Automatic KernelSU is limited to a verified Digitalis launch and a chosen OpenGL backend.
 func stockKernelSUOptIn(in *avd.Instance, settings instsettings.Settings) bool {
 	return stockKernelSUAllowed(in, settings) && settings.Source(instsettings.KeyNextKernelSU) == instsettings.File
 }
@@ -29,13 +29,16 @@ func stockKernelSUAllowed(in *avd.Instance, settings instsettings.Settings) bool
 
 // StockModules is the set of optional modules selected for a Linux Next boot.
 type StockModules struct {
-	bundle                     *digitalisBundle
-	autoDigitalis              bool
-	Restarted                  bool // this start has already used its setup restart
-	Profile, Digitalis, Linker bool // Profile: the device model, the CPU and GPU names or both
+	bundle                             *digitalisBundle
+	autoDigitalis                      bool
+	Restarted                          bool // this start has already used its setup restart
+	Profile, Digitalis, Linker, OpenGL bool // Profile: the device model, the CPU and GPU names or both
 }
 
-func (m StockModules) Any() bool { return m.Profile || m.Digitalis || m.Linker }
+func (m StockModules) Any() bool { return m.chosen() || m.Digitalis }
+
+// chosen: a module that somebody asked for. Without one, a KernelSU that cannot load only costs the automatic translator.
+func (m StockModules) chosen() bool { return m.Profile || m.Linker || m.OpenGL }
 
 func (m StockModules) DigitalisDigest() string {
 	if m.bundle == nil {
@@ -51,9 +54,10 @@ func SelectStockModules(in *avd.Instance, settings instsettings.Settings) StockM
 	if !stockKernelSUAllowed(in, settings) {
 		return m
 	}
+	m.OpenGL = in.BootGraphics(settings) == engine.GraphicsOpenGL
 	if stockKernelSUOptIn(in, settings) {
 		_, profile := avd.LookupDeviceProfile(in.DeviceProfile())
-		m.Profile = profile || in.DeviceNames().HasValues()
+		m.Profile = profile || in.BootDeviceNames(settings).HasValues()
 		m.Linker = settings.NextLinkerAlias && !settings.Invalid(instsettings.KeyNextLinkerAlias) &&
 			settings.Source(instsettings.KeyNextLinkerAlias) == instsettings.File && guestfix.LinkerApplies(in)
 	}
@@ -92,7 +96,7 @@ func (s Service) PlanStockModules(in *avd.Instance, settings instsettings.Settin
 		return m, "", nil
 	}
 	ramdisk, err := s.NextRamdisk()
-	if err != nil && m.autoDigitalis && !m.Profile && !m.Linker {
+	if err != nil && m.autoDigitalis && !m.chosen() {
 		s.Log.Warnf("实例 %d 本次使用 Google 转译：%v", in.Index, err)
 		return StockModules{}, "", nil
 	}
@@ -101,13 +105,13 @@ func (s Service) PlanStockModules(in *avd.Instance, settings instsettings.Settin
 
 // PrepareStockModules stages selected modules together. An automatic
 // translator that did not check out gets one cold boot without its request.
-func (s Service) PrepareStockModules(ctx context.Context, in *avd.Instance, modules StockModules) (string, error) {
+func (s Service) PrepareStockModules(ctx context.Context, in *avd.Instance, settings instsettings.Settings, modules StockModules) (string, error) {
 	if err := contract.CtxErr(ctx); err != nil {
 		return "", err
 	}
 	profile, dir, err := s.NextKernelSU()
 	if err != nil {
-		if modules.autoDigitalis && !modules.Profile && !modules.Linker {
+		if modules.autoDigitalis && !modules.chosen() {
 			s.Log.Warnf("实例 %d 将重启并改用 Google 转译：%v", in.Index, err)
 			return StockFallbackReason, nil
 		}
@@ -162,17 +166,18 @@ func (s Service) PrepareStockModules(ctx context.Context, in *avd.Instance, modu
 			reason = linkerRestartReason
 		}
 	}
-	if !modules.Profile {
+	if !modules.Profile && !modules.OpenGL {
 		return reason, nil
 	}
 	selected, ok := avd.LookupDeviceProfile(in.DeviceProfile())
-	names := in.DeviceNames()
+	ok = ok && modules.Profile
+	names := in.BootDeviceNames(settings)
 	for _, module := range []struct {
 		enabled bool
 		ensure  func(GuestIO, kernelsu.Profile, string, Trace) (bool, error)
 	}{{ok, func(g GuestIO, p kernelsu.Profile, dir string, trace Trace) (bool, error) {
 		return EnsureStockProfile(g, p, dir, trace, selected.ID)
-	}}, {names.HasValues(), EnsureDeviceNames}} {
+	}}, {modules.Profile && names.HasValues(), EnsureDeviceNames}, {modules.OpenGL, EnsureOpenGL}} {
 		if !module.enabled {
 			continue
 		}
@@ -186,10 +191,10 @@ func (s Service) PrepareStockModules(ctx context.Context, in *avd.Instance, modu
 			reason = profileRestartReason
 		}
 	}
-	if reason != "" {
+	if reason != "" || !modules.Profile {
 		return reason, nil
 	}
-	if name := s.missingBootName(ctx, in); name != "" {
+	if name := s.missingBootName(ctx, in, settings); name != "" {
 		return "", errs.WithBootResult(errs.Newf(errs.LaunchFailed, "实例 %d 未应用 CPU 或 GPU 名称（%s），请检查 KernelSU 和 ANGLE，或清空名称后冷启动", in.Index, name), errs.BootResultKernelSUSetupFailed)
 	}
 	if ok && !s.bootModelMatches(ctx, in, selected) {

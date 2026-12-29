@@ -142,10 +142,27 @@ func (m *Manager) engineOptions() []EngineOption {
 	var out []EngineOption
 	for _, k := range []engine.Kind{engine.Next} {
 		if spec, ok := engine.For(k); ok && engine.Offered(spec) {
-			out = append(out, EngineOption{Kind: string(k), EngineCaps: engineCaps(k), DataEncryptionOption: avd.DataEncryptionConfigurable(k)})
+			out = append(out, EngineOption{Kind: string(k), EngineCaps: engineCaps(k), DataEncryptionOption: avd.DataEncryptionConfigurable(root.CurrentPlatform(), k)})
 		}
 	}
 	return out
+}
+
+// PlatformInfo is the part of RootInfo that platform p decides, the same for every root. The help of the command line
+// and the MCP tools read it too, so they offer what the API declares.
+func PlatformInfo(p root.Platform) RootInfo {
+	caps := p.Capabilities()
+	return RootInfo{
+		Capabilities:             caps,
+		RegionalSupported:        p.Windows(),
+		GameImportSupported:      p.Windows(),
+		KeymapSupported:          p.Windows(),
+		HomepageSupported:        caps.OpenFolders, // the same desktop opener
+		ArrangeWindowsSupported:  p.Windows(),
+		LiveLogcatSupported:      p.Linux(), // the manager keeps no logcat file there
+		ManualSDKAdvice:          p.ManualSDKAdvice(),
+		InstanceArchiveSupported: instanceArchiveSupported(p),
+	}
 }
 
 // RootInfo describes the root without asking any instance.
@@ -156,23 +173,15 @@ func (m *Manager) RootInfo() RootInfo {
 	if err != nil {
 		r = m.Root
 	}
-	info := RootInfo{
-		RegionalSupported:       root.CurrentPlatform().Windows(),
-		GameImportSupported:     root.CurrentPlatform().Windows(),
-		KeymapSupported:         root.CurrentPlatform().Windows(),
-		HomepageSupported:       root.CurrentPlatform().HomepageSupported(),
-		ArrangeWindowsSupported: root.CurrentPlatform().Windows(),
-		Root:                    r.Dir,
-		SDK:                     r.RuntimeSDK(),
-		LocalSDK:                r.LocalSDKRoot() != "",
-		AdbExe:                  r.AdbExe(),
-		AdbServerPort:           r.AdbServerPort(),
-		ScriptAdbServerPort:     r.ScriptAdbServerPort(),
-		PortBase:                r.Ports().Base,
-		Version:                 r.VersionText(),
-	}
-	info.ManualSDKAdvice = root.CurrentPlatform().ManualSDKAdvice()
-	info.InstanceArchiveSupported = InstanceArchiveSupported()
+	info := PlatformInfo(root.CurrentPlatform())
+	info.Root = r.Dir
+	info.SDK = r.RuntimeSDK()
+	info.LocalSDK = r.LocalSDKRoot() != ""
+	info.AdbExe = r.AdbExe()
+	info.AdbServerPort = r.AdbServerPort()
+	info.ScriptAdbServerPort = r.ScriptAdbServerPort()
+	info.PortBase = r.Ports().Base
+	info.Version = r.VersionText()
 	// The engines the create form may offer: the new engine is open, so this is
 	// every engine this host can run (none on macOS).
 	info.Engines = m.engineOptions()

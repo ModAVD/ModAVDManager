@@ -1,5 +1,8 @@
 {
   "无法确定安装位置所在的磁盘": "Could not identify the drive containing the installation",
   "找不到所选位置的磁盘": "Could not find the drive containing the selected location",
-  "无法查看安装位置所在磁盘的可用空间": "Could not check the free space on the installation drive"
+  "无法查看安装位置所在磁盘的可用空间": "Could not check the free space on the installation drive",
+  "诊断命令输出超过 1 MiB": "Diagnostic command output exceeds 1 MiB",
+  "诊断源不是预期的常规文件或目录": "The diagnostic source is not the expected regular file or folder",
+  "诊断路径不在所选目录内": "The diagnostic path is not inside the selected folder"
 }

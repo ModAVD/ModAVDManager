@@ -32,7 +32,7 @@ func TestHostRuntimeMatrix(t *testing.T) {
 			if tc.os == "macos" {
 				p = root.DarwinPlatform()
 			}
-			spec, ok := specFor(p, tc.kind)
+			spec, ok := ForPlatform(p, tc.kind)
 			if spec.Features.StorageDir != (tc.os == "win" && tc.kind == Next) {
 				t.Errorf("unexpected external storage capability: %+v", spec.Features)
 			}

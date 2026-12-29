@@ -5,15 +5,22 @@ package linux
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 )
 
 func TestParseProcStatus(t *testing.T) {
 	const status = "Name:\tqemu-system-x86\nUmask:\t0022\nState:\tS (sleeping)\nPid:\t42\nPPid:\t7\nTracerPid:\t0\nUid:\t1000\t1001\t1000\t1001\nGid:\t5\t5\t5\t5\n"
 	if p, ok := parseProcStatus(status); !ok || p != (procOwner{name: "qemu-system-x86", ppid: 7, euid: 1001}) {
 		t.Fatalf("%+v, %v", p, ok)
+	}
+	for threads, zombie := range map[string]bool{"1": true, "2": false} {
+		if p, ok := parseProcStatus("Name:\tx\nState:\tZ (zombie)\nPPid:\t1\nUid:\t1\t1\t1\t1\nThreads:\t" + threads + "\n"); !ok || p.zombie != zombie {
+			t.Errorf("%s threads: %+v, %v", threads, p, ok)
+		}
 	}
 	for _, bad := range []string{"", "Name:\tx\nPPid:\t1\n", "Name:\tx\nPPid:\t1\nUid:\t1 2\n", "Name:\tx\nPPid:\t?\nUid:\t1\t1\t1\t1\n", "PPid:\t1\nUid:\t1\t1\t1\t1\n"} {
 		if p, ok := parseProcStatus(bad); ok {
@@ -131,6 +138,30 @@ func TestOpenFilesOfThisSystem(t *testing.T) {
 		if busy, gone := open.InUse(name); !busy || gone {
 			t.Errorf("%s: busy %v gone %v", filepath.Base(name), busy, gone)
 		}
+	}
+}
+
+// An ended child that nobody has waited for yet hides its files from an ordinary user. It has none open.
+func TestEndedChildHoldsNothing(t *testing.T) {
+	cmd := exec.Command("true")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Wait()
+	status := fmt.Sprintf("/proc/%d/status", cmd.Process.Pid)
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		b, err := os.ReadFile(status)
+		if p, _ := parseProcStatus(string(b)); p.zombie {
+			break
+		}
+		if err != nil || time.Now().After(end) {
+			t.Fatalf("no zombie: %s %v", b, err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "a.log")
+	writeFixture(t, path, "log")
+	if busy, gone := ReadOpenFiles().InUse(path); busy || gone {
+		t.Errorf("busy %v gone %v", busy, gone)
 	}
 }
 

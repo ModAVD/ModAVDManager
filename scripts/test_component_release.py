@@ -179,7 +179,7 @@ class ReleaseTest(unittest.TestCase):
             prepare(self.repo, "1.0.0")
         self.assertEqual(other.read_bytes(), original)
 
-    def make_zip(self, base, plat, bad="", wrong=False):
+    def make_zip(self, base, plat, bad="", wrong=False, without=""):
         base.mkdir(parents=True, exist_ok=True)
         name = r.filename("1.0.0", plat)
         p = base / name
@@ -197,6 +197,7 @@ class ReleaseTest(unittest.TestCase):
                 files |= {"ModAVD.exe": b"gui", "tools/modavd.exe": b"cli"}
             else:
                 files |= {"modavd-gui": b"gui", "modavd": b"cli", "README.txt": b"readme"}
+                files.pop(without, None)
             files["LICENSES/Go-LICENSE.txt"] = b"go license"
             meta = dict(version=m, files={n: sha(v) for n, v in files.items()})
             if plat == "linux-x64":
@@ -245,6 +246,11 @@ class ReleaseTest(unittest.TestCase):
             extra = self.make_zip(dest, plat, bad="other-program")
             with self.assertRaises(ValueError):
                 r.check_zip(extra, plat, "1.0.0", self.head, "b" * 40)
+        for program in ("modavd", "modavd-gui"):
+            with self.assertRaisesRegex(ValueError, "incomplete Linux archive"):
+                r.check_zip(self.make_zip(dest, "linux-x64", without=program), "linux-x64", "1.0.0", self.head)
+        with self.assertRaisesRegex(ValueError, "unexpected Linux ZIP member"):
+            r.check_zip(self.make_zip(dest, "linux-x64", bad="modavd-gui-browser"), "linux-x64", "1.0.0", self.head)
 
     def test_assemble_and_publish_cli_with_fake_github_only(self):
         incoming, assets, notes = self.tmp / "incoming", self.tmp / "bundle/assets", self.tmp / "bundle/notes.md"
@@ -328,43 +334,6 @@ class ReleaseTest(unittest.TestCase):
             with check([candidate]), self.assertRaisesRegex(ValueError, "exact head"):
                 r.verify_preview_builder(pin)
 
-    def test_preview_window_only_nonblank_screenshot(self):
-        try:
-            from PIL import Image, ImageDraw
-        except ModuleNotFoundError:
-            self.skipTest("Pillow is only required by the PR window capture")
-        import io
-        import linux_component_screenshot as screen
-        img = Image.new("RGB", (600, 400), "white")
-        self.assertIsNone(screen.content_stamp(img))
-        draw = ImageDraw.Draw(img)
-        draw.rectangle((0, 0, 600, 10), fill="black")
-        draw.ellipse((290, 190, 310, 210), fill="grey")
-        self.assertIsNone(screen.content_stamp(img), "title border and spinner are not rendered content")
-        for y in range(50, 350, 50):
-            for x in range(30, 550, 80):
-                draw.rectangle((x, y, x + 24, y + 13), fill="#263d5a")
-        self.assertIsNotNone(screen.content_stamp(img))
-        png = io.BytesIO()
-        img.save(png, "PNG")
-        with tempfile.TemporaryDirectory() as d:
-            output = Path(d) / "manager-linux-gtk.png"
-            with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "push", "DISPLAY": ":99"}):
-                with self.assertRaisesRegex(RuntimeError, "PR preview"):
-                    screen.capture("123", output)
-            with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request", "DISPLAY": ":99"}), \
-                    patch.object(screen.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, png.getvalue())) as call, \
-                    patch.object(screen.time, "sleep"):
-                with self.assertRaisesRegex(RuntimeError, "numbered Manager window"):
-                    screen.capture("root", output)
-                screen.capture("123", output)
-                self.assertEqual(call.call_count, 2)
-                self.assertEqual(call.call_args.args[0][:4], ["/usr/bin/import", "-silent", "-window", "123"])
-            with Image.open(output) as saved:
-                self.assertEqual(saved.size, img.size)
-                self.assertEqual(saved.tobytes(), img.tobytes())
-                self.assertFalse(saved.info)
-
     def test_pr_scope(self):
         patterns = ci_scope.embed_patterns("HEAD")
         for paths, expected in [
@@ -391,6 +360,9 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual((flags["docs_only"], flags["skip_macos"], flags["tests_only"]), expected)
         self.assertIn("omitted from preview", r.platform_notes(dict.fromkeys(r.PLATFORMS, "skipped"), preview=True))
         self.assertIn("manual retry", r.platform_notes(dict.fromkeys(r.PLATFORMS, "skipped")))
+        notes = r.platform_notes(dict.fromkeys(r.PLATFORMS, "success"))
+        self.assertIn("Linux: 实验性管理器后端", notes)
+        self.assertNotIn("GTK", notes)
 
     def test_scope_follows_new_go_embed_directives(self):
         self.file("pkg/files.go", "package files\n//go:embed all:assets extras/*.md generated/*_test.go\n")
@@ -492,12 +464,13 @@ class ReleaseTest(unittest.TestCase):
         proof = before.split("PR only - consume the actual signed ZIP", 1)[1].split("      - id: mac_screenshot", 1)[0]
         self.assertEqual(proof.count("if: github.event_name == 'pull_request'"), 2)
         self.assertIn("macos_component_reuse.py", proof)
-        for platform, marker in (("macos", "mac_screenshot"), ("linux", "linux_screenshot")):
-            name = f"preview-{platform}-manager-screenshot"
-            screenshot = before.split(f"      - id: {marker}", 1)[1].split("# An accepted build", 1)[0]
-            self.assertIn("if: github.event_name == 'pull_request'", screenshot)
-            self.assertIn(f"name: {name}", screenshot)
-            self.assertNotIn(name, publish)
+        name = "preview-macos-manager-screenshot"
+        screenshot = before.split("      - id: mac_screenshot", 1)[1].split("# An accepted build", 1)[0]
+        self.assertIn("if: github.event_name == 'pull_request'", screenshot)
+        self.assertIn(f"name: {name}", screenshot)
+        self.assertNotIn(name, publish)
+        # Neither Linux program needs a library, so none is installed that could hide a new dependency.
+        self.assertNotIn("apt-get", before.split("\n  linux:\n")[1].split("\n  portable-macos:\n")[0])
         self.assertNotIn("pull_request_target", workflow)
         self.assertNotIn("workflow_run:", workflow)
         self.assertNotIn("run-id:", workflow)

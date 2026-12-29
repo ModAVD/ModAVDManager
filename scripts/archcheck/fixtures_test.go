@@ -16,7 +16,7 @@ const darwinList = `{"ImportPath":"modavd/internal/macos","Module":{"Main":true}
 "GoFiles":["generation_darwin.go","types_darwin.go"],"CgoFiles":["proc_darwin.go","other.go"],"Imports":["C"]}
 {"ImportPath":"modavd/internal/posix/generation","Module":{"Main":true},"GoFiles":["launcher.go","recovery.go","schema.go","store.go"]}
 {"ImportPath":"modavd/internal/posix","Module":{"Main":true},"GoFiles":["sync_darwin.go"]}
-{"ImportPath":"modavd/internal/adb","Module":{"Main":true},"GoFiles":["readonly_darwin.go"]}`
+{"ImportPath":"modavd/internal/adb","Module":{"Main":true},"GoFiles":["identity_posix.go"]}`
 
 func TestDarwinGraph(t *testing.T) {
 	for _, tc := range []struct {
@@ -31,7 +31,7 @@ func TestDarwinGraph(t *testing.T) {
 		{"ignored required source", func(g graph) {
 			p := g[internal+"adb"]
 			p.GoFiles, p.IgnoredGoFiles = nil, p.GoFiles
-		}, "readonly_darwin.go in GoFiles"},
+		}, "identity_posix.go in GoFiles"},
 		{"truncated graph", nil, "unexpected EOF"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

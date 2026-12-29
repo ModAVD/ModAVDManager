@@ -49,7 +49,7 @@ type Server struct {
 	log    *logx.Logger
 	exit   <-chan struct{} // Options.Exit
 	info   implementation
-	tools  []*Tool
+	tools  []*Tool // the listed ones
 	byName map[string]*Tool
 
 	shutdownWait time.Duration
@@ -105,7 +105,7 @@ func New(opt Options, defs []*Tool) (*Server, error) {
 	}
 	s := &Server{
 		log: opt.Log, exit: opt.Exit, info: implementation{Name: opt.Name, Title: opt.Title, Version: opt.Version},
-		tools: defs, instructions: opt.Instructions, exitMessage: opt.ExitMessage,
+		tools: []*Tool{}, instructions: opt.Instructions, exitMessage: opt.ExitMessage,
 		byName: map[string]*Tool{}, shutdownWait: opt.ShutdownWait, calls: map[string]*call{},
 	}
 	for _, t := range defs {
@@ -116,6 +116,9 @@ func New(opt Options, defs []*Tool) (*Server, error) {
 			return nil, fmt.Errorf("duplicate MCP tool %q", t.Name)
 		}
 		s.byName[t.Name] = t
+		if !t.Unlisted {
+			s.tools = append(s.tools, t)
+		}
 	}
 	return s, nil
 }

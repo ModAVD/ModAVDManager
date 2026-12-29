@@ -63,7 +63,7 @@ Windows 新引擎新建或复制时，可以在「实例存放位置」填入整
 
 - 未写入 `dataDiskMode` 的经典旧实例按 `auto` 处理，下次开机前扩至 256 GB 并在线扩文件系统。早期以 16 GB 及以下创建的磁盘，在线扩容可能受限于约 `30.375 GB`（并非所有盘的上限）；检测到限制后不会反复尝试扩容，如需重试请关机后重新执行 `set <i> --data-gb N` 或 `set <i> --data-gb auto`。
 - **Windows 新引擎（Android 17）**：须保留 KernelSU 开启并在关机后修改容量或模式。扩盘需要 NTFS 或 ReFS 及临时覆盖层空间；保存时与下次开机时均会预检。若仅扩容失败且原盘完好，实例按原容量正常开机并报告待扩容原因，可将目标改回实际容量（不会缩盘）。已有固定容量实例不会自动切回自动扩盘。
-- **Apple Silicon macOS / Linux x64**：Next 暂不支持 `disk info`、`compact`、`trim` 或 `reclaim`。
+- **Apple Silicon macOS / Linux x64**：Next 可以用 `disk info` 查看磁盘占用，暂不支持 `compact`、`trim` 或 `reclaim`。
 
 磁盘用量、回收和整理的区别见[命令行：磁盘管理](cli.md#磁盘管理)。
 
