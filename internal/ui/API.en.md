@@ -517,7 +517,7 @@ Some games require GLES 3.2 in their manifest, and the Play store judges ModAVD 
 
 | Field | What it covers | Windows | Linux | Apple Silicon macOS |
 | --- | --- | --- | --- | --- |
-| `reports` | Exporting a problem report, copying the configuration | yes | no | yes |
+| `reports` | Exporting a problem report, copying the configuration | yes | yes | yes |
 | `components_fetch` | Fetching components and their license | yes | no | yes |
 | `update` | Checking for updates, the update settings | yes | no | yes |
 | `open_folders` | Opening folders and web pages with `POST /api/open` | yes | with a desktop session and `xdg-open` | yes |

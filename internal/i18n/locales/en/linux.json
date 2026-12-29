@@ -1,4 +1,6 @@
 {
+  "复制到剪贴板需要桌面环境和 wl-copy 或 xclip": "Copying to the clipboard needs a desktop session and wl-copy or xclip",
+  "未能复制到剪贴板": "Copying to the clipboard failed",
   "请检查当前用户能否读取 /proc 中的进程信息": "Check that your account can read process information under /proc.",
   "无法读取本机端口的使用情况": "Cannot read local network port usage.",
   "端口 %d 正在使用，无法确认是哪个程序占用的": "Port %d is in use, but its owner could not be identified.",

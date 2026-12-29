@@ -26,11 +26,11 @@ func TestHostCapabilities(t *testing.T) {
 		want                   HostCapabilities
 	}{
 		{"windows", WindowsPlatform(), false, "", "", "", all},
-		{"linux desktop", LinuxPlatform(), false, ":1", "", dir, HostCapabilities{OpenFolders: true}},
-		{"linux wayland", LinuxPlatform(), false, "", "wayland-0", dir, HostCapabilities{OpenFolders: true}},
-		{"linux without xdg-open", LinuxPlatform(), false, ":1", "", "", HostCapabilities{}},
-		{"linux without display", LinuxPlatform(), false, "", "", dir, HostCapabilities{}},
-		{"linux is not a native Mac", LinuxPlatform(), true, ":1", "", dir, HostCapabilities{OpenFolders: true}},
+		{"linux desktop", LinuxPlatform(), false, ":1", "", dir, HostCapabilities{Reports: true, OpenFolders: true}},
+		{"linux wayland", LinuxPlatform(), false, "", "wayland-0", dir, HostCapabilities{Reports: true, OpenFolders: true}},
+		{"linux without xdg-open", LinuxPlatform(), false, ":1", "", "", HostCapabilities{Reports: true}},
+		{"linux without display", LinuxPlatform(), false, "", "", dir, HostCapabilities{Reports: true}},
+		{"linux is not a native Mac", LinuxPlatform(), true, ":1", "", dir, HostCapabilities{Reports: true, OpenFolders: true}},
 		{"macos", DarwinPlatform(), true, "", "", "", HostCapabilities{Reports: true, ComponentsFetch: true, Update: true, OpenFolders: true}},
 		{"macos without cgo", DarwinPlatform(), false, "", "", "", HostCapabilities{OpenFolders: true}},
 		{"unknown host", Platform{}, true, ":1", "wayland-0", dir, HostCapabilities{}},

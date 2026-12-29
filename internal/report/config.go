@@ -141,7 +141,7 @@ func engineNoteOf(k engine.Kind) string {
 // clipboard unless NoClipboard. Read-only; asks only adb servers that already listen (see the package comment).
 func BuildConfig(ctx context.Context, r *root.Root, opt ConfigOptions) (*ConfigResult, error) {
 	if !root.CurrentPlatform().Capabilities().Reports {
-		return nil, errs.New(errs.Unsupported, "复制配置信息目前只支持 Windows 和 Apple Silicon macOS")
+		return nil, errs.New(errs.Unsupported, "这台电脑不支持复制配置信息，需要 Windows、Linux x64 或 Apple Silicon macOS")
 	}
 	h := opt.Host
 	if h == nil {

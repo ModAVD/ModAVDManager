@@ -518,7 +518,7 @@ Apple Silicon macOS 的 Android 17 Google Play ARM64 镜像已含商店。`PlayS
 
 | 字段 | 管哪些接口 | Windows | Linux | Apple Silicon macOS |
 | --- | --- | --- | --- | --- |
-| `reports` | 导出问题包、复制配置信息 | 是 | 否 | 是 |
+| `reports` | 导出问题包、复制配置信息 | 是 | 是 | 是 |
 | `components_fetch` | 补全组件和它的许可协议 | 是 | 否 | 是 |
 | `update` | 检查更新、更新设置 | 是 | 否 | 是 |
 | `open_folders` | `POST /api/open` 打开目录和网页 | 是 | 有桌面环境和 `xdg-open` 时 | 是 |
