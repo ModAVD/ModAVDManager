@@ -68,6 +68,8 @@ func linuxTestRoot(t *testing.T) *root.Root {
 		"instances":{"1":{"engine":"next","memoryMb":4096}}}`)
 	writeConfigFile(t, r.Dir, "avd/mas_1.avd/config.ini", "avd.id=mas_1\navd.name=mas_1\navd.ini.displayname=PrivateTitle\n"+
 		"hw.ramSize=4096\nmodavd.gl_renderer=PrivateRenderer\nmodavd.soc_model=PrivateSoC\n")
+	writeConfigFile(t, r.Dir, "avd/mas_1.avd/modavd.toml", "# PrivateNote\n[emulator]\nnext_render_mode = \"software\"\n"+
+		"[guest]\nnext_gl_renderer = \"PrivateRenderer\"\nnext_soc_model = \"PrivateSoC\"\n")
 	return r
 }
 
@@ -140,7 +142,7 @@ func TestLinuxReportLeavesOutPrivateData(t *testing.T) {
 		"ModAVD Linux 问题信息", "系统：Ubuntu 26.04 LTS（内核 7.0.0-14-generic，", "CPU：Fake CPU 9（2 物理核，3 逻辑核）", "内存：32 GiB（可回收及空闲 16.0 GiB）",
 		"显卡：AMD 1002:744c（驱动 amdgpu）", "显卡：未知显卡（驱动未知）", "桌面会话：x11，ubuntu:GNOME，X11 显示有，Wayland 显示没有",
 		"硬件加速：KVM：当前用户可以使用；模拟器检查退出码 0：accel: 0 KVM (version 12) is installed and usable. accel",
-		"实例 1（4096 MiB）", "剩余 100.00 GB", "hw.ramSize=4096", "已收集本目录模拟器日志：3 份", "window keep-this-line",
+		"实例 1（4096 MiB）", "剩余 100.00 GB", "hw.ramSize=4096", `emulator.next_render_mode = 固定为 "software"`, "guest.next_soc_model = 固定为 已隐藏的名称", "已收集本目录模拟器日志：3 份", "window keep-this-line",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the report lacks %q", want)
