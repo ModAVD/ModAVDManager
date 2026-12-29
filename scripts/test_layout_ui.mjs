@@ -1335,3 +1335,65 @@ test('a long press on the enlarged headless preview sends one same-point swipe b
   assert.deepEqual(posts(), [hold, ['POST', '0/input', { type: 'tap', x: 640, y: 256, layout: 'preview' }]]);
   await release(waiting);
 });
+
+for (const mode of ['list', 'free']) test('a drawn preview folded into ' + mode + ' releases its unused full-size still', async () => {
+  adopt({ mode, sizes: { 0: 'S' } });
+  show(on(0));
+  assert.equal(sizes()[0], mode === 'list' ? 'R' : 'S');
+  zoomIn(0);
+  await picture(1280, 720);
+  const c = card(0), old = c.live;
+  assert.equal(old.state.drawn, true);
+  zoomOut();
+  assert.equal(sizes()[0], mode === 'list' ? 'R' : 'S');
+  assert.equal(c.still, null, mode + ' has no picture');
+  assert.ok(!c.screen.contains(old.el), 'the full-size canvas is detached');
+  zoomIn(0);
+  assert.notEqual(c.live, old);
+  assert.equal(c.live.el.hidden, true, 'wait for the new picture, not a stale canvas');
+  assert.equal(c.live.state.drawn, false);
+  await picture(720, 1280);
+  assert.deepEqual([c.live.state.drawn, c.live.el.width, c.live.el.height], [true, 720, 1280]);
+  zoomOut();
+  show();
+});
+
+test('picture-bearing cards retain their still between live and thumbnail; changing to list releases it', async () => {
+  adopt({ mode: 'free', sizes: { 0: 'M', 1: 'M' } });
+  show(on(0), on(1));
+  zoomIn(0);
+  await picture();
+  const first = card(0).live;
+  zoomIn(1);
+  assert.equal(sizes()[0], 'T');
+  assert.equal(card(0).still, first, 'a visible T card keeps the transition picture');
+  assert.equal(first.el.hidden, false);
+  await picture();
+  const second = card(1).live;
+  zoomOut();
+  assert.equal(sizes()[1], 'M');
+  assert.equal(card(1).still, second, 'a visible M card also keeps it until its thumbnail arrives');
+  adopt({ mode: 'list' });
+  renderGrid();
+  assert.equal(card(0).still, null);
+  assert.equal(card(1).still, null);
+  assert.ok(!card(0).screen.contains(first.el) && !card(1).screen.contains(second.el));
+});
+
+test('an ordinary picture card still drops its transition image when its instance stops', async () => {
+  adopt({ mode: 'free', sizes: { 0: 'M' } });
+  show(on(0));
+  zoomIn(0);
+  await picture();
+  const c = card(0), old = c.live;
+  zoomOut();
+  assert.equal(c.still, old);
+  show(inst(0));
+  assert.equal(c.still, null);
+  assert.ok(!c.screen.contains(old.el));
+  show(on(0));
+  zoomIn(0);
+  assert.equal(c.live.state.drawn, false);
+  await picture();
+  assert.equal(c.live.state.drawn, true);
+});
