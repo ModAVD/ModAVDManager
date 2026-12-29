@@ -107,23 +107,42 @@ func TestLinuxBrowserRequiresPrivateLocalState(t *testing.T) {
 func TestLinuxWindowModes(t *testing.T) {
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "wayland-test")
+	plain, withFlutter := &root.Root{Dir: t.TempDir()}, &root.Root{Dir: t.TempDir()}
+	exe := filepath.Join(withFlutter.Dir, "ui", "flutter", "modavd_fluent")
+	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if flutterUI(withFlutter) != "" {
+		t.Error("a FlutterUI that cannot be run")
+	}
+	if err := os.Chmod(exe, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if flutterUI(withFlutter) != exe || flutterUI(plain) != "" {
+		t.Error("FlutterUI of the package not found")
+	}
 	for _, tc := range []struct {
+		r       *root.Root
 		args    []string
 		desktop bool
 	}{
-		{nil, newDesktop != nil},
-		{[]string{"--browser"}, false},
-		{[]string{"--no-window"}, false},
-		{[]string{"--browser", "--no-window"}, false},
+		{plain, nil, newDesktop != nil},
+		{withFlutter, nil, true},
+		{withFlutter, []string{"--browser"}, false},
+		{withFlutter, []string{"--no-window"}, false},
+		{withFlutter, []string{"--browser", "--no-window"}, false},
 	} {
 		var out reported
 		a, _, ok := parseArgs(tc.args, out.report)
-		if !ok || useDesktop(a.noWindow, a.browser) != tc.desktop {
+		if !ok || useDesktop(tc.r, a.noWindow, a.browser) != tc.desktop {
 			t.Errorf("mode %v, parsed %+v, reports %v", tc.args, a, out.msgs)
 		}
 	}
 	t.Setenv("WAYLAND_DISPLAY", "")
-	if useDesktop(false, false) {
+	if useDesktop(withFlutter, false, false) {
 		t.Fatal("headless manager requested a desktop window")
 	}
 }
