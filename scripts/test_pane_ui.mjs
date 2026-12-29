@@ -1488,3 +1488,34 @@ test('host GPU: an empty list is not a failed probe, and a failed probe says why
   await click(button('保存'));
   assert.deepEqual(patches(), [[0, { host_gpu: 'auto' }]]);
 });
+
+test('graphics backend: there where it is declared and KernelSU is ready for OpenGL, and one that is set can be taken back', async () => {
+  S.info = {};
+  const linux = (config) => next(0, { engine_caps: { ...NEXT, graphics_backends: ['vulkan', 'opengl'] }, config });
+  const open = async (instance, options) => {
+    server.sent.length = 0;
+    server.answer['GET /api/instances/0/device-options'] = { profile_available: false, device_profiles: [], ...options };
+    closePane();
+    await show(instance);
+    openPane({ id: 0 });
+    await settle();
+  };
+  await open(next(0), { opengl_available: true });
+  assert.equal(line(T.set.gfx), undefined, 'not declared');
+  await open(linux({}), { opengl_available: true });
+  assert.equal(line(T.set.gfx), undefined, 'this instance has no choice');
+  await open(linux({ graphics_backend: 'vulkan' }), {});
+  assert.equal(line(T.set.gfx), undefined, 'only one to choose from');
+
+  await open(linux({ graphics_backend: 'vulkan' }), { opengl_available: true });
+  assert.deepEqual(values(control(T.set.gfx)), ['vulkan', 'opengl']);
+  await pick(T.set.gfx, 'opengl');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { graphics_backend: 'opengl' }]]);
+
+  await open(linux({ graphics_backend: 'opengl' }), {});
+  assert.equal(control(T.set.gfx).value, 'opengl');
+  await pick(T.set.gfx, 'vulkan');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { graphics_backend: 'vulkan' }]]);
+});
