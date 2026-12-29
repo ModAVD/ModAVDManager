@@ -131,9 +131,12 @@ func FetchFrameGen(ctx context.Context, r *root.Root, id string, o Options) (*Fr
 		return nil, errs.Wrap(errs.Internal, err, "无法创建组件下载文件夹").WithOutput(err.Error())
 	}
 	meter := newMeter(o.Progress, "downloading", rt.Name, total, 0)
-	var done int64
+	var done, received int64
 	for _, file := range rt.Files {
-		if err := f.frameGenFile(ctx, file, out, frameGenCachePath(cache, file), func(n int64) { meter.add(done + n) }); err != nil {
+		if err := f.frameGenFile(ctx, file, out, frameGenCachePath(cache, file), func(n, delta int64) {
+			received += delta
+			meter.addTransferred(done+n, received)
+		}); err != nil {
 			return nil, frameGenError(ctx, err, "下载 "+rt.Name+" 组件失败", file.Name)
 		}
 		if file.Packed > 0 {
@@ -142,7 +145,7 @@ func FetchFrameGen(ctx context.Context, r *root.Root, id string, o Options) (*Fr
 			done += file.Size
 		}
 	}
-	meter.finish(total)
+	meter.finishTransferred(total, received)
 	if err := rt.WriteVersion(out); err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "无法保存组件的版本信息").WithOutput(err.Error())
 	}
@@ -195,7 +198,7 @@ func FrameGenLicense(ctx context.Context, id string) (string, error) {
 func (f *fetcher) frameGenLicense(ctx context.Context, rt framegen.Runtime, dir string) (string, error) {
 	var texts []string
 	for _, file := range rt.Licenses {
-		err := f.frameGenFile(ctx, file, dir, "", func(int64) {})
+		err := f.frameGenFile(ctx, file, dir, "", func(int64, int64) {})
 		var b []byte
 		if err == nil {
 			b, err = os.ReadFile(filepath.Join(dir, file.Name))
@@ -289,7 +292,8 @@ func frameGenCachePath(cache string, file framegen.File) string {
 
 // frameGenFile downloads one file into dir and checks it. cache is empty for
 // licensing; runtime files may keep their pinned transfer after interruption.
-func (f *fetcher) frameGenFile(ctx context.Context, file framegen.File, dir, cache string, progress func(int64)) error {
+// Progress reports completed bytes and the newly received bytes since its last call.
+func (f *fetcher) frameGenFile(ctx context.Context, file framegen.File, dir, cache string, progress func(done, received int64)) error {
 	path := filepath.Join(dir, file.Name)
 	client := f.downloader()
 	dest := path
@@ -304,7 +308,15 @@ func (f *fetcher) frameGenFile(ctx context.Context, file framegen.File, dir, cac
 		if file.Packed > 0 {
 			err = unpackRemote(ctx, client, file, path, cache, progress)
 		} else {
-			err = client.File(ctx, download.FileOptions{URL: file.URL, Path: dest, Size: file.Size, Label: file.Name, Progress: progress})
+			var previous int64
+			err = client.File(ctx, download.FileOptions{URL: file.URL, Path: dest, Size: file.Size, Label: file.Name,
+				Start: func(offset int64, _ bool) { previous = offset },
+				Progress: func(n int64) {
+					delta := n - previous
+					previous = n
+					progress(n, delta)
+				},
+			})
 		}
 		var network *download.Error
 		if err == nil || ctx.Err() != nil || !errors.As(err, &network) {
@@ -331,9 +343,9 @@ func (f *fetcher) frameGenFile(ctx context.Context, file framegen.File, dir, cac
 	}
 	if cache != "" {
 		if file.Packed > 0 {
-			progress(file.Packed)
+			progress(file.Packed, 0)
 		} else {
-			progress(file.Size)
+			progress(file.Size, 0)
 		}
 	}
 	return nil
@@ -358,7 +370,7 @@ func copyFrameGen(ctx context.Context, from, to string, size int64) error {
 
 // unpackRemote takes one deflated entry out of a zip on the server without downloading the rest of it.
 // A runtime cache keeps the validated range prefix; a temporary license never does.
-func unpackRemote(ctx context.Context, client *download.Client, file framegen.File, path, packed string, progress func(int64)) error {
+func unpackRemote(ctx context.Context, client *download.Client, file framegen.File, path, packed string, progress func(done, received int64)) error {
 	flags := os.O_CREATE | os.O_RDWR
 	if packed == "" {
 		packed = path + ".part"
@@ -424,12 +436,12 @@ func unpackRemote(ctx context.Context, client *download.Client, file framegen.Fi
 type counted struct {
 	w      io.Writer
 	n      int64
-	report func(int64)
+	report func(int64, int64)
 }
 
 func (c *counted) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n += int64(n)
-	c.report(c.n)
+	c.report(c.n, int64(n))
 	return n, err
 }

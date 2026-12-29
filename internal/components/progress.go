@@ -13,7 +13,7 @@ type Progress struct {
 	Name    string  // the component (fetch-components.ps1 display name)
 	Done    int64   // bytes so far (a resumed download counts what was there)
 	Total   int64   // bytes in all
-	Speed   float64 // bytes per second: smoothed while downloading, the average in the final report; 0 for an unpack
+	Speed   float64 // newly downloaded bytes per second: smoothed while downloading, average in the final report; 0 for an unpack
 	Final   bool
 	Message string // the line fetch-components.ps1 shows for it
 }
@@ -42,16 +42,20 @@ func newMeter(report func(Progress), stage, name string, total, start int64) *me
 }
 
 // add is called after each chunk with the bytes done so far.
-func (m *meter) add(done int64) {
+func (m *meter) add(done int64) { m.addTransferred(done, done) }
+
+// addTransferred separates the displayed completed bytes from this transfer's
+// byte counter, so a frame generation cache hit cannot increase network speed.
+func (m *meter) addTransferred(done, transferred int64) {
 	if m.stage == "downloading" {
 		if t := time.Since(m.t0); t-m.sampleT >= time.Second {
-			inst := float64(done-m.sampleB) / (t - m.sampleT).Seconds()
+			inst := float64(transferred-m.sampleB) / (t - m.sampleT).Seconds()
 			if m.speed <= 0 {
 				m.speed = inst
 			} else {
 				m.speed = 0.7*m.speed + 0.3*inst
 			}
-			m.sampleT, m.sampleB = t, done
+			m.sampleT, m.sampleB = t, transferred
 		}
 	}
 	if m.report == nil || (!m.last.IsZero() && time.Since(m.last) < progressEvery) {
@@ -82,14 +86,16 @@ func (m *meter) verb() string {
 }
 
 // finish is the final report.
-func (m *meter) finish(done int64) {
+func (m *meter) finish(done int64) { m.finishTransferred(done, done) }
+
+func (m *meter) finishTransferred(done, transferred int64) {
 	if m.report == nil {
 		return
 	}
 	p := Progress{Stage: m.stage, Name: m.name, Done: done, Total: m.total, Final: true}
 	if m.stage == "downloading" {
 		if t := time.Since(m.t0).Seconds(); t > 0 {
-			p.Speed = float64(done-m.start) / t
+			p.Speed = float64(transferred-m.start) / t
 		}
 		p.Message = fmt.Sprintf("  %s  %5s%%  %s / %s  平均 %s/s", m.name, fixed(percent(done, m.total), 1),
 			formatSize(float64(done)), formatSize(float64(m.total)), formatSize(p.Speed))

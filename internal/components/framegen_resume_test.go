@@ -349,7 +349,7 @@ func TestFrameGenCachedRangeCancelAndBadResponse(t *testing.T) {
 			}
 			fetcher := &fetcher{}
 			mode.Store(1)
-			if err := fetcher.frameGenFile(context.Background(), f, out, cache, func(int64) {}); err == nil {
+			if err := fetcher.frameGenFile(context.Background(), f, out, cache, func(int64, int64) {}); err == nil {
 				t.Fatal("bad range accepted")
 			}
 			if b, err := os.ReadFile(cache); err != nil || !bytes.Equal(b, expected[:frameGenResumePrefix]) {
@@ -358,7 +358,7 @@ func TestFrameGenCachedRangeCancelAndBadResponse(t *testing.T) {
 			mode.Store(2)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			err := fetcher.frameGenFile(ctx, f, out, cache, func(n int64) {
+			err := fetcher.frameGenFile(ctx, f, out, cache, func(n, _ int64) {
 				if n > frameGenResumePrefix {
 					cancel()
 				}
@@ -372,7 +372,7 @@ func TestFrameGenCachedRangeCancelAndBadResponse(t *testing.T) {
 			}
 			t.Logf("canceled prefix retained %d bytes after starting at %d", len(b), frameGenResumePrefix)
 			mode.Store(3)
-			if err := fetcher.frameGenFile(context.Background(), f, out, cache, func(int64) {}); err != nil {
+			if err := fetcher.frameGenFile(context.Background(), f, out, cache, func(int64, int64) {}); err != nil {
 				t.Fatal(err)
 			}
 			if b, err := os.ReadFile(filepath.Join(out, f.Name)); err != nil || !bytes.Equal(b, data["/decoded"]) {
