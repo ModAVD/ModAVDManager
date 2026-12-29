@@ -603,7 +603,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	case "module-source":
 		// for the remote access module, which runs on Windows only
-		if !platform.Windows() {
+		if !caps.WindowsFeatures {
 			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持远程访问模块"))
 			return
 		}
@@ -615,7 +615,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	case "firewall":
 		// for a phone that cannot reach this computer (手机访问)
-		if !platform.Windows() {
+		if !caps.WindowsFeatures {
 			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持打开防火墙设置"))
 			return
 		}

@@ -8,7 +8,7 @@ type HostCapabilities struct {
 	ComponentsFetch bool `json:"components_fetch"` // the license and the download of the required components
 	Update          bool `json:"update"`           // check for updates and save the update settings
 	OpenFolders     bool `json:"open_folders"`     // open folders and web pages from the manager
-	WindowsFeatures bool `json:"windows_features"` // 启用或关闭 Windows 功能
+	WindowsFeatures bool `json:"windows_features"` // open 启用或关闭 Windows 功能, the firewall list and other places only Windows has
 	FrameGeneration bool `json:"frame_generation"` // added frames and super resolution of the window
 }
 

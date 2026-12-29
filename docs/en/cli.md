@@ -227,7 +227,7 @@ modavd stop --all [--force]
 
 | Command | Syntax | Description |
 | --- | --- | --- |
-| `window` | `modavd window <i> show\|hide\|detach` | Shows or hides the window of a windowed instance (Classic headless has none; Next starts the window program on `show`). `detach` closes the window of a Next instance, which keeps running headless. |
+| `window` | `modavd window <i> show\|hide\|detach` | Shows or hides the window of a windowed instance (Classic headless has none; Next starts the window program on `show`). `detach` closes the window of a Next instance, which keeps running headless. Linux has no `hide` and needs X11 or XWayland for the window. |
 | `install` | `modavd install <i> <apk>` | Runs `adb install -r` (up to `900` s timeout). |
 | `shell` | `modavd shell <i> [--timeout seconds] <cmd...>` | Runs a guest command over private ADB. Prefix commands starting with `-` using `--`. Without `--json`, returns the guest exit code. |
 | `adb` | `modavd adb <i> [--] <adb args...>` | Passthrough to `adb -P <private> -s <serial>` with raw stdio and exit code (no JSON envelope). |
@@ -274,7 +274,7 @@ Commands return UTF-8 JSON. `save`, native `import` and `replace` read JSON from
 ## Disk management
 
 > [!NOTE]
-> These disk commands are for Windows instances. Next on Apple Silicon macOS and Linux x64 does not expose these operations.
+> `disk info` works on every platform. `trim`, `compact` and `reclaim` are for Windows instances; Apple Silicon macOS and Linux x64 do not offer them.
 
 | Command | Syntax | Description |
 | --- | --- | --- |

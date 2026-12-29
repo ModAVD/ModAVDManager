@@ -227,7 +227,7 @@ modavd stop --all [--force]
 
 | 命令 | 语法 | 说明 |
 | --- | --- | --- |
-| `window` | `modavd window <i> show\|hide\|detach` | 显示或隐藏带窗口运行实例的窗口（无头经典实例无窗口；新引擎 `show` 会按需拉起窗口程序）。`detach` 关闭新引擎实例的窗口，实例不关机，继续无头运行。 |
+| `window` | `modavd window <i> show\|hide\|detach` | 显示或隐藏带窗口运行实例的窗口（无头经典实例无窗口；新引擎 `show` 会按需拉起窗口程序）。`detach` 关闭新引擎实例的窗口，实例不关机，继续无头运行。Linux 上没有 `hide`，打开窗口需要 X11 或 XWayland。 |
 | `install` | `modavd install <i> <apk>` | 执行 `adb install -r` 安装或覆盖更新 APK（最长等待 `900` 秒）。 |
 | `shell` | `modavd shell <i> [--timeout 秒] <命令...>` | 经私有 ADB 执行客体命令。命令以 `-` 开头时先写 `--`；不带 `--json` 时退出码透传客体命令。 |
 | `adb` | `modavd adb <i> [--] <adb 参数...>` | 直接透传 `adb -P <私有端口> -s <序列号>`，不输出 JSON 信封，stdin/stdout/stderr 与退出码均为 adb 自身。 |
@@ -274,7 +274,7 @@ modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation
 ## 磁盘管理
 
 > [!NOTE]
-> 以下磁盘命令仅适用于 Windows 实例。Apple Silicon macOS 和 Linux x64 的 Next 引擎未开放这些操作。
+> `disk info` 各平台都能用。`trim`、`compact` 和 `reclaim` 仅适用于 Windows 实例，Apple Silicon macOS 和 Linux x64 未开放。
 
 | 命令 | 语法 | 说明 |
 | --- | --- | --- |
