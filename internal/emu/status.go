@@ -323,7 +323,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		info.Renderer = metaText(meta.Get("renderer"))
 		info.SoftwareRenderer = metaTruthy(meta.Get("softwareRenderer"))
 		info.RendererStale = guesttune.RendererRecordStale(in.Engine, info.Renderer, info.SoftwareRenderer,
-			metaText(meta.Get("gpuMode")), info.GpuMode)
+			metaText(meta.Get("gpuMode")), info.GpuMode, metaText(meta.Get("graphicsBackend")), in.BootGraphics(fileSettings))
 		info.AppProxy = appProxySummary(meta)
 		store := playStoreRecord(meta)
 		info.PlayStore, info.PlayStorePartial = store == playStoreInstalled, store == playStorePartial

@@ -63,6 +63,20 @@ func (in *Instance) graphicsChoice(p engine.ProcessModel, s instsettings.Setting
 	return ""
 }
 
+// BootGraphics is GraphicsChoice as a boot applies it: without KernelSU a chosen OpenGL is left out, and the boot uses
+// the engine's default.
+func (in *Instance) BootGraphics(s instsettings.Settings) string {
+	return in.bootGraphics(in.Engine.Runtime().Process, s)
+}
+
+func (in *Instance) bootGraphics(p engine.ProcessModel, s instsettings.Settings) string {
+	choice := in.graphicsChoice(p, s)
+	if choice == engine.GraphicsOpenGL && (s.Unreadable() || s.Invalid(instsettings.KeyNextKernelSU) || s.NextKernelSU != "on") {
+		return ""
+	}
+	return choice
+}
+
 // hasGraphicsBackends: OpenGL needs the module loader of the Play image and the host's graphics card.
 func (in *Instance) hasGraphicsBackends(p engine.ProcessModel, s instsettings.Settings) bool {
 	return in.Engine == engine.Next && engine.GraphicsBackends(p) != nil && in.NextPlay() &&
