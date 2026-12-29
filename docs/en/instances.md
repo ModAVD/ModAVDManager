@@ -71,8 +71,8 @@ See [CLI: Disk management](cli.md#disk-management) for usage, trim and compactio
 
 Set with `set <i> --sound always|window|off`, effective at the next boot (enabling a sound card adds some CPU overhead):
 
-- `off` (default): No sound card.
-- `window`: Enabled only for windowed starts; headless starts (AUTO-MAS, scripts) omit the sound card.
+- `off`: No sound card. Instances created by older versions whose sound was never set also use this.
+- `window` (default for new instances): Enabled only for windowed starts; headless starts (AUTO-MAS, scripts) omit the sound card.
 - `always` (legacy alias `on`): Enabled for both windowed and headless starts.
 
 Stored in `mas-avd.json` under `instances.<i>.sound` (legacy booleans `true`/`false` read as `always`/`off`).

@@ -316,7 +316,7 @@ func toolDefs() []*toolDef {
 				{"sound", false, map[string]any{"type": "string", "enum": avd.SoundModes,
 					"description": "Sound from the next boot: always = host sound and a guest sound card in every boot, " +
 						"windowed or headless; window = only in a boot with the emulator window (a headless boot has no sound " +
-						"card); off = no sound (the default). A boot with a sound card costs some CPU. The boolean of older " +
+						"card), the default of new instances; off = no sound. A boot with a sound card costs some CPU. The boolean of older " +
 						"callers is still accepted: true = always, false = off."}},
 			},
 			func(ctx context.Context, b backend, a args, _ func(emu.Progress)) (any, error) {
