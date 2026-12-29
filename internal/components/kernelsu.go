@@ -327,7 +327,7 @@ func installKernelSUComponents(ctx context.Context, r *root.Root, files []Import
 		return nil, errs.New(errs.NotFound, "找不到 ModAVD 根目录")
 	}
 	profile := kernelSUProfile()
-	if len(files) == 0 {
+	if len(files) == 0 && from != KernelSUFromDownload {
 		return nil, errs.New(errs.Usage, "没有给要导入的 KernelSU 文件").
 			WithAdvice("给出 KernelSU 组件文件：" + strings.Join(kernelSUNames(profile), "、"))
 	}
@@ -372,6 +372,23 @@ func installKernelSUComponents(ctx context.Context, r *root.Root, files []Import
 	wantKernel := ExpectedKernelVersion(r)
 	if wantKernel != profile.KernelRelease {
 		return nil, importRejected(ImportReasonMismatch, "KernelSU 不支持完整版本为 %s 的内核", wantKernel)
+	}
+	if from == KernelSUFromDownload {
+		dir := filepath.Join(r.Dir, "downloads", "kernelsu")
+		// Another successful fetch may have finished before our lock was acquired.
+		if st := KernelSUState(r); st.Ready && st.LKMVerification == KernelSUVerifiedOfficial {
+			clearKernelSUDownloads(dir, profile)
+			return &KernelSUImportResult{Root: r.Dir, From: from, Skipped: true, Used: []string{}, Kept: []string{}, Status: st}, nil
+		}
+		files, err = f.downloadKernelSUFiles(ctx, dir, profile)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if err == nil {
+				clearKernelSUDownloads(dir, profile)
+			}
+		}()
 	}
 	items, err := classifyKernelSUImport(files, profile, wantKernel, strings.ToLower(strings.TrimSpace(o.KernelSULKMSHA256)), o.KernelSUFromPage)
 	if err != nil {
