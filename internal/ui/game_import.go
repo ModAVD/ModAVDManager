@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"modavd/internal/emu"
 	"modavd/internal/errs"
@@ -243,7 +244,12 @@ func (s *server) handleGameBrowseEnd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if source, valid := s.selection(b); valid {
-		s.mgr.EndSourceBrowse(r.Context(), source)
+		// The page may close while this release is in progress. Once accepted,
+		// finish the owned boot cleanup within the same bound as an import's
+		// cleanup, rather than canceling it when the page disconnects.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Minute)
+		defer cancel()
+		s.mgr.EndSourceBrowse(cleanup, source)
 	}
 	writeJSON(w, http.StatusOK, struct{}{})
 }
