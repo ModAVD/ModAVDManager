@@ -190,7 +190,7 @@ func packageRoot(t *testing.T, oldManager, newManager string) *root.Root {
 	}
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "")
-	r, err := root.New(filepath.Join(t.TempDir(), "root"))
+	r, err := root.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
