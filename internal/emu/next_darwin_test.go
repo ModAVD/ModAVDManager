@@ -274,6 +274,19 @@ func TestStoredNextWithoutPreview(t *testing.T) {
 	if len(list.Engines) != 1 || list.Engines[0].Kind != string(engine.Next) || len(list.Instances) != 1 || list.Instances[0].Engine != string(engine.Next) {
 		t.Fatalf("creation options %v, instances %+v", list.Engines, list.Instances)
 	}
+	row := list.Instances[0]
+	if row.CreatedAt != "" || row.EngineCaps == nil || !row.EngineCaps.WindowHide {
+		t.Fatalf("missing timestamp or window capability: %+v", row)
+	}
+	for _, created := range []string{"2026-12-28T12:00:01", "2026-12-28T12:00:02"} {
+		if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{"createdAt": jsonord.NewString(created)}); err != nil {
+			t.Fatal(err)
+		}
+		updated, err := m.List(t.Context())
+		if err != nil || len(updated.Instances) != 1 || updated.Instances[0].CreatedAt != created {
+			t.Fatalf("did not pick up slot replacement: %+v, %v", updated, err)
+		}
+	}
 	if d, err := m.readDiagnosticPolicy(i); err != nil || !d.Enabled {
 		t.Fatalf("diagnostic policy %+v, %v", d, err)
 	}

@@ -208,6 +208,7 @@ EngineOption.proxy_next_boot? bool
 EngineOption.resume bool
 EngineOption.smart_memory_optimization? bool
 EngineOption.storage_dir? bool
+EngineOption.window_hide? bool
 Error.advice string
 Error.code string
 Error.details? {string}
@@ -326,6 +327,7 @@ InstanceInfo.config.width number
 InstanceInfo.create_eta.end_ms number
 InstanceInfo.create_eta.total_ms number
 InstanceInfo.create_eta? object
+InstanceInfo.created_at? string
 InstanceInfo.creation string
 InstanceInfo.creation_error string
 InstanceInfo.creation_log string
@@ -387,6 +389,7 @@ InstanceInfo.engine_caps.proxy_next_boot? bool
 InstanceInfo.engine_caps.resume bool
 InstanceInfo.engine_caps.smart_memory_optimization? bool
 InstanceInfo.engine_caps.storage_dir? bool
+InstanceInfo.engine_caps.window_hide? bool
 InstanceInfo.engine_caps? object
 InstanceInfo.gles32 bool
 InstanceInfo.gpu_mode string

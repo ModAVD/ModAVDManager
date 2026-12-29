@@ -148,6 +148,7 @@ func engineCaps(k engine.Kind) EngineCaps {
 		return EngineCaps{}
 	}
 	caps := EngineCaps{
+		WindowHide:      hostOK && k.Runtime().UsesDisplaySession(),
 		StorageDir:      hostOK && spec.Features.StorageDir,
 		Known:           true,
 		Clone:           spec.Features.Clone,

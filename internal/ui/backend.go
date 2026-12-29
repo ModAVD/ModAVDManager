@@ -101,6 +101,7 @@ type backend interface {
 	ArrangeWindows(ctx context.Context) (int, error)
 	// RaiseWindow brings an instance's emulator window to the front; a running headless instance of the new engine gets one.
 	RaiseWindow(ctx context.Context, i int) (*emu.WindowResult, error)
+	SetWindowVisible(ctx context.Context, i int, visible bool) (*emu.WindowResult, error)
 	// Detach closes the window of a running instance of the new engine, which runs on in the background.
 	Detach(ctx context.Context, i int) (*emu.WindowResult, error)
 }

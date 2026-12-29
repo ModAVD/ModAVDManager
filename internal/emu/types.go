@@ -84,9 +84,12 @@ type InstanceConfig struct {
 }
 
 type InstanceInfo struct {
-	StorageUnavailable bool `json:"storage_unavailable,omitempty"`
-	StorageRootMoved   bool `json:"storage_root_moved,omitempty"`
-	StorageRemoving    bool `json:"storage_removing,omitempty"`
+	// CreatedAt is the stored creation marker of a Next instance, if known.
+	// A client must not reuse a saved slot binding after this changes.
+	CreatedAt          string `json:"created_at,omitempty"`
+	StorageUnavailable bool   `json:"storage_unavailable,omitempty"`
+	StorageRootMoved   bool   `json:"storage_root_moved,omitempty"`
+	StorageRemoving    bool   `json:"storage_removing,omitempty"`
 	// Translator is what the last cold boot ran ARM64 code with, Windows Next Play only.
 	Translator *TranslatorStatus `json:"translator,omitempty"`
 	Regional   *RegionalConfig   `json:"regional,omitempty"`
