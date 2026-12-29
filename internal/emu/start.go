@@ -581,6 +581,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			bootReport = plan.bootReport
 			nextIntent = plan.nextServices
 			stock = plan.stock
+			if stock.Withheld {
+				// Only this boot, which then does not look for what KernelSU would have set up.
+				settings.NextKernelSU = "off"
+			}
 			stock.Restarted = opt.nextRestarted
 			// written before qemu shows up (a cancel may come first): until then it names qemu by its parent
 			// emulator.exe, and the deadline counts from the launch (qemu starts right after it; onQemu moves it to
