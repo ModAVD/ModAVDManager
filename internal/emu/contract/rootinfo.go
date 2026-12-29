@@ -8,7 +8,7 @@ import "modavd/internal/root"
 // (InstanceInfo.EngineCaps, RootInfo.Engines). It comes from engine.Spec, the
 // back end's description of the engine, never from a table of engine names.
 type EngineCaps struct {
-	// WindowHide allows hiding the attached display without releasing it.
+	// WindowHide allows hiding an existing window without stopping the instance.
 	WindowHide bool `json:"window_hide,omitempty"`
 	StorageDir bool `json:"storage_dir,omitempty"`
 	// Known: this version knows the engine and its value is an engine name.

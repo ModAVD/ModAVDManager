@@ -289,12 +289,17 @@ func TestEngineCaps(t *testing.T) {
 	classic := engineCaps(engine.Classic)
 	next := engineCaps(engine.Next)
 	for _, kind := range []engine.Kind{engine.Classic, engine.Next, engine.Unknown, "bogus"} {
-		want := root.CurrentPlatform().Windows() && (kind == engine.Classic || kind == engine.Next)
-		if got := engineCaps(kind).KeymapManage; got != want {
-			t.Errorf("engineCaps(%q).KeymapManage = %v, want %v", kind, got, want)
+		caps := engineCaps(kind)
+		windows := root.CurrentPlatform().Windows() && (kind == engine.Classic || kind == engine.Next)
+		if got := caps.KeymapManage; got != windows {
+			t.Errorf("engineCaps(%q).KeymapManage = %v, want %v", kind, got, windows)
 		}
 		spec, ok := engine.For(kind)
-		if got := engineCaps(kind).StorageDir; got != (ok && spec.Features.StorageDir) {
+		wantHide := windows || (kind == engine.Next && root.CurrentPlatform().MirrorOS == "macos")
+		if got := caps.WindowHide; got != wantHide {
+			t.Errorf("engineCaps(%q).WindowHide = %v, want %v", kind, got, wantHide)
+		}
+		if got := caps.StorageDir; got != (ok && spec.Features.StorageDir) {
 			t.Errorf("engineCaps(%q).StorageDir = %v, inconsistent with engine support", kind, got)
 		}
 	}

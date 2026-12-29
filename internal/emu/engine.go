@@ -147,8 +147,9 @@ func engineCaps(k engine.Kind) EngineCaps {
 	if spec.Kind == "" {
 		return EngineCaps{}
 	}
+	windows := root.CurrentPlatform().Windows()
 	caps := EngineCaps{
-		WindowHide:      hostOK && k.Runtime().UsesDisplaySession(),
+		WindowHide:      hostOK && (windows || k.Runtime().UsesDisplaySession()),
 		StorageDir:      hostOK && spec.Features.StorageDir,
 		Known:           true,
 		Clone:           spec.Features.Clone,
@@ -171,7 +172,7 @@ func engineCaps(k engine.Kind) EngineCaps {
 			Grow:         spec.Disk.Grow,
 		},
 		Keymap:          spec.Features.Keymap,
-		KeymapManage:    hostOK && root.CurrentPlatform().Windows() && (spec.Features.Keymap || k == engine.Next),
+		KeymapManage:    hostOK && windows && (spec.Features.Keymap || k == engine.Next),
 		MemoryChoices:   spec.MemoryChoices,
 		DefaultMemoryMB: spec.DefaultMemoryMB,
 	}

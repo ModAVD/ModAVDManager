@@ -190,9 +190,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		info.Path = ""
 		return info
 	}
-	if in.Engine == engine.Next {
-		info.CreatedAt, _ = meta.Get("createdAt").Str()
-	}
+	info.CreatedAt, _ = meta.Get("createdAt").Str()
 	if ksu.WindowsTranslator(in) {
 		info.Translator = LastTranslatorStatus(in.Dir)
 	}
