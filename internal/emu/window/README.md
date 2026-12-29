@@ -47,15 +47,15 @@ go test ./internal/emu -run '^$' -bench '^BenchmarkToggleBossKeyWindows$' -bench
 
 ### macOS Next v1 回放
 
-[离线样例与摘要清单](testdata/protocol/v1/)逐字节取自 [Core 的窗口契约](https://github.com/ModAVD/ModAVD/tree/9d77404da6c85aac025ef840b5484664e48a317a/tests/contracts/window/v1)。[回放测试](replay_darwin_test.go)固定清单的 SHA-256，由清单固定样例、原始 proto 和描述符摘要。Manager 只读取 JSON，不生成 gRPC 代码。升级时先从评审过的 Core 提交用 `git show <commit>:tests/contracts/window/v1/<file>` 分别导出两份文件，逐字节比较并复核两个协议摘要和预期，再一起更新这里的链接、测试里的提交和清单摘要。
+[离线样例与摘要清单](testdata/protocol/v1/)逐字节取自 [Core 的窗口契约](https://github.com/ModAVD/ModAVD/tree/9d77404da6c85aac025ef840b5484664e48a317a/tests/contracts/window/v1)。[跨包回放测试](../../macos/window_replay_darwin_test.go)固定清单的 SHA-256，再按清单中的 `fixture_sha256` 验证回放文件。原始 proto 和描述符摘要随清单固定，由 Core 对照实际文件验证。Manager 只读取 JSON，不生成 gRPC 代码。升级时先从评审过的 Core 提交用 `git show <commit>:tests/contracts/window/v1/<file>` 分别导出两份文件，逐字节比较并复核两个协议摘要和预期，再一起更新这里的链接、测试里的提交和清单摘要。
 
 | 事件 | Manager v1 的预期 |
 | --- | --- |
 | 控制客户端断开 | 已激活的窗口按原授权查询并激活，不重复挂接 |
-| 旧窗口输入或关闭 | 模拟对端返回 `stale_session`，保留当前授权。公开错误为 `launch_failed`，原因是 `stale_session`。根包另测迟到的清理不能删除替换后的窗口记录 |
-| 1,999 / 2,000 毫秒无首帧 | 用假时钟区分等待和一次 `frame_timeout`。窗口侧的计时不撤销当前授权，也不产生控制操作超时 |
+| 旧窗口输入或关闭 | 将对端 `Rejected / stale_session` 帧送入实际回执解码和授权流程，保留当前授权。公开错误为 `launch_failed`，原因是 `stale_session`。根包另测迟到的清理不能删除替换后的窗口记录 |
+| 1,999 / 2,000 毫秒无首帧 | Manager 不持有首帧计时器。用假时钟让 `DisplayGrant.Run` 跨过两个时点，验证它仍在轮询，收到 `Active` 后在操作截止前恢复原授权 |
 | 客体重新启动 | 即使 QEMU 身份未变，原窗口记录也不能沿用 |
-| v1 回执 | 只在握手阶段接受质询。拒绝回执必须带非空错误。未知状态、字段冲突和非法编码使控制失败 |
+| v1 回执 | 只在握手阶段接受质询。拒绝回执的 `error` 是非空 ASCII 枚举码。未知状态、字段冲突和非法编码使控制失败 |
 
 ```sh
 CGO_ENABLED=1 go test -count=1 ./internal/macos ./internal/emu/window ./internal/emu -run 'TestWindowV1|TestW1|TestW2'

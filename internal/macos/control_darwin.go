@@ -192,6 +192,7 @@ func sendOffer(c *net.UnixConn, r displayRequest, offer *DisplayOffer, verify fu
 // a struct accepts duplicate keys and an attacker-controlled final value.
 func decodeReply(data []byte, reply *displayReply) bool {
 	// The v1 peer uses a flat ASCII vocabulary without JSON escapes.
+	// Rejected.error is an ASCII enum code, never a localized message.
 	// DecodeFields alone normalizes escaped names and accepts null strings.
 	for _, b := range data {
 		if b == '\\' || b >= 0x7f {

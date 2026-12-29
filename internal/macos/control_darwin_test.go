@@ -361,3 +361,12 @@ func TestWindowV1ReplyStates(t *testing.T) {
 		}
 	}
 }
+
+// ReplayDisplayReply is a test-only peer. Run real length framing, field
+// decoding and session checks from the external integration test, without
+// exporting the transport or importing the window package in production.
+func ReplayDisplayReply(target DisplayTarget, request, command, state, issue string) (string, error) {
+	r := displayRequest{target, 1, command, request, DisplayID(), DisplayID()}
+	reply, err := readDisplayReply(replyPacket(displayReply{r, state, issue}), r, false)
+	return reply.State, err
+}
