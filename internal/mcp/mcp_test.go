@@ -1786,7 +1786,7 @@ func TestKeptTools(t *testing.T) {
 }
 
 func TestStartDescriptionTellsWhatCancelDoes(t *testing.T) {
-	for _, tool := range toolDefs(hostToolCaps()) {
+	for _, tool := range toolDefs(toolCapsOf(root.WindowsPlatform(), nil)) {
 		if tool.Name != "start_instance" {
 			continue
 		}
