@@ -12,9 +12,11 @@ const (
 	maxTimes = 200  // presses of one key in one Op
 )
 
-// Op is one step: text to put in, or a key by its name (KeyCode), pressed Times times (0 is once).
+// Op is one step: text to put in, Back units (UTF-16) to take away before the cursor, or a key by its name (KeyCode),
+// pressed Times times (0 is once).
 type Op struct {
 	Text  string `json:"text,omitempty"`
+	Back  int    `json:"back,omitempty"`
 	Key   string `json:"key,omitempty"`
 	Times int    `json:"times,omitempty"`
 }
@@ -39,6 +41,9 @@ func Check(ops []Op) error {
 	for _, op := range ops {
 		_, key := keys[op.Key]
 		switch {
+		case op.Back > 0 && op.Back <= maxText && op.Text == "" && op.Key == "" && op.Times == 0:
+		case op.Back != 0:
+			return errors.New("bad step")
 		case op.Text != "" && op.Key == "" && op.Times == 0 && clean(op.Text):
 			characters += utf8.RuneCountInString(op.Text)
 		case op.Text == "" && key && op.Times >= 0 && op.Times <= maxTimes:

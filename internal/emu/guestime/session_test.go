@@ -167,7 +167,7 @@ func TestSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	cancel() // the request that opened it is over
-	for _, ops := range [][]typing.Op{text(typed), {{Key: "backspace", Times: 2}, {Text: "a"}, {Key: "enter"}}} {
+	for _, ops := range [][]typing.Op{text(typed), {{Key: "backspace", Times: 2}, {Text: "a"}, {Key: "enter"}}, {{Back: 3}, {Text: "b"}}} {
 		if err := s.Send(t.Context(), ops); err != nil {
 			t.Fatal(err)
 		}
@@ -184,11 +184,52 @@ func TestSession(t *testing.T) {
 		t.Error("alive after Close")
 	}
 	del, enter := "|K\x43\x00\x00\x00\x00\x00\x00\x00\x02", "|K\x42\x00\x00\x00\x00\x00\x00\x00\x02"
-	if s := all(got); s != "|V\x01\x00\x00\x00|C"+typed+del+del+"|Ca"+enter {
+	if s := all(got); s != "|V\x01\x00\x00\x00|C"+typed+del+del+"|Ca"+enter+"|D\x03\x00\x00\x00\x00\x00\x00\x00|Cb" {
 		t.Fatalf("%q", s)
 	}
 	if len(g.services) != 4 || g.services[0] != "host:transport:emulator-21030" || g.services[1] != "localabstract:modavd_ime" {
 		t.Fatalf("one connection, checked once: %q", g.services)
+	}
+}
+
+// Text behind a key waits until the cursor has moved and come to rest, or for keyWait when nothing is reported.
+func TestSessionTextAfterKeys(t *testing.T) {
+	for name, reports := range map[string]bool{"reported": true, "silent": false} {
+		t.Run(name, func(t *testing.T) {
+			at := make(chan time.Time, 4) // when the key, the last report and the text were there
+			g := &guest{owners: goodOwners, ime: func(c net.Conn) {
+				c.Write(hello)
+				readFrame(c)
+				c.Write(focused)
+				readFrame(c)
+				at <- time.Now()
+				for range 3 {
+					if reports {
+						time.Sleep(keyQuiet / 3)
+						c.Write(imeFrame('R', make([]byte, 16)))
+					}
+				}
+				at <- time.Now()
+				readFrame(c)
+				at <- time.Now()
+				io.Copy(io.Discard, c)
+			}}
+			s, err := Open(t.Context(), g.serve(t), "emulator-21030")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Send(t.Context(), []typing.Op{{Key: "left"}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Send(t.Context(), text("a")); err != nil {
+				t.Fatal(err)
+			}
+			key, last, got := <-at, <-at, <-at
+			if reports && (got.Sub(last) < keyQuiet/2 || got.Sub(key) >= keyWait) || !reports && got.Sub(key) < keyWait*9/10 {
+				t.Errorf("text %v after the key, %v after the last report", got.Sub(key), got.Sub(last))
+			}
+			s.Close()
+		})
 	}
 }
 

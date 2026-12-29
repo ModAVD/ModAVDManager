@@ -16,8 +16,9 @@ function field({ answer = async () => {} } = {}) {
     send: (ops) => {
       f.asked.push(structuredClone(ops));
       return answer(ops).then(() => {
-        for (const { text, key, times } of ops) {
+        for (const { text, back, key, times } of ops) {
           if (text) f.text += text;
+          else if (back) f.text = f.text.slice(0, Math.max(0, f.text.length - back));
           else if (key === 'backspace') f.text = [...f.text].slice(0, Math.max(0, [...f.text].length - times)).join('');
           else f.text += `<${key}${times > 1 ? times : ''}>`;
         }
@@ -78,8 +79,18 @@ test('the keyboard corrects a word: only what differs is taken back', async () =
   f.raw = PAD + 'I saw the ';
   f.keys.input();
   await settled();
-  assert.deepEqual(f.asked.at(-1), [{ key: 'backspace', times: 2 }, { text: 'he ' }]);
+  assert.deepEqual(f.asked.at(-1), [{ back: 2 }, { text: 'he ' }]);
   assert.equal(f.text, 'I saw the ');
+});
+
+test('an emoji that is replaced is taken back whole', async () => {
+  const f = field();
+  f.type('ok 👨‍👩‍👧');
+  await settled();
+  f.raw = PAD + 'ok 👍';
+  f.keys.input();
+  await settled();
+  assert.deepEqual([f.asked.at(-1), f.text], [[{ back: 8 }, { text: '👍' }], 'ok 👍']);
 });
 
 test('a word that is composed goes when it is chosen', async () => {

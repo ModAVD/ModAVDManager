@@ -20,7 +20,7 @@ const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u;
 const presses = (parts) => parts.reduce((n, s) => n + (EMOJI.test(s) ? 1 : [...s].length), 0);
 
 // makeTyping: value() and put(text) read and write the field, put with the cursor at the end. send(ops) sends steps
-// ({text} or {key, times}) and returns a promise; what fails is not sent again, for a part of it may have arrived, and
+// ({text}, {back: UTF-16 units before the cursor} or {key, times}) and returns a promise; what fails is not sent again, for a part of it may have arrived, and
 // failed(error) says so. commit() makes the keyboard finish the word it is at; wait runs a function a moment later, for
 // keyboards that never say the word is finished; rest the same between two requests. over(): the typing has ended and everything has been sent.
 export function makeTyping({ value, put, send, failed, commit = () => {}, over = () => {}, wait = (f) => setTimeout(f, 250), rest = (f) => setTimeout(f, PAUSE) }) {
@@ -41,6 +41,7 @@ export function makeTyping({ value, put, send, failed, commit = () => {}, over =
   };
   const press = (key, times = 1) => { for (let n = times; n > 0; n -= TIMES) add({ key, times: Math.min(n, TIMES) }); };
   const write = (text) => { const all = [...text]; for (let i = 0; i < all.length; i += PIECE) add({ text: all.slice(i, i + PIECE).join('') }); };
+  const back = (units) => { for (let n = units; n > 0; n -= 2 * PIECE) add({ back: Math.min(n, 2 * PIECE) }); };
   const reset = () => { typed = ''; if (!composing) put(PAD); };
 
   // one request after the other: what is typed meanwhile goes together in the next one
@@ -79,7 +80,10 @@ export function makeTyping({ value, put, send, failed, commit = () => {}, over =
     const gone = presses(was.slice(same));
     const text = is.slice(same).join('').replace(/\r\n?/g, '\n').replace(/[\0-\x08\x0b-\x1f\x7f]/g, '');
     const pads = raw.length - now.length;
-    if (gone) press('backspace', gone);
+    // A correction takes back exactly what was typed. A backspace of the user's is a key, for it can mean more than that:
+    // it takes away a selection, or what the app has filled in by itself.
+    if (was.length > same && text) back(was.slice(same).join('').length);
+    else if (gone) press('backspace', gone);
     else if (!text && pads < PAD.length) press('backspace');
     if (text === '\n') press('enter');
     else if (text) write(text);
