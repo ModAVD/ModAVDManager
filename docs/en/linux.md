@@ -114,7 +114,7 @@ Reopening a window does not apply pending changes. Actual frame rates depend on 
 
 With the instance off, set `hw.gpu.mode=host` (default) or `hw.gpu.mode=software` in its `config.ini`. Both windowed and headless launches use this setting. Run `info 0` after a cold boot to check the detected renderer.
 
-See the [CLI reference](cli.md#play) for launching a game and waiting for it to exit with `modavd play`.
+See the [CLI reference](cli.md#start) for starting a game and waiting for it to exit with `modavd start <i> --window --launch <package> --wait`.
 
 ## Device profiles and ARM64 translation
 

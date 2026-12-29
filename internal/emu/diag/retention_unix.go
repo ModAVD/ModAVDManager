@@ -1,4 +1,4 @@
-//go:build darwin && arm64 && cgo
+//go:build (darwin && arm64 && cgo) || (linux && amd64)
 
 package diag
 
@@ -27,3 +27,5 @@ func unlinkRetained(candidate LogFile, log *logx.Logger) UnlinkResult {
 func holdDiagnosticDirectory(string, fs.FileInfo) (*os.File, error) { return nil, os.ErrPermission }
 
 func platformFileInUse(path string) (bool, bool) { return host.FileInUse(path) }
+
+func inUseCheck() func(string) (bool, bool) { return host.InUseCheck() }

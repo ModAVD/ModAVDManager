@@ -403,7 +403,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 
 	tail := []func(){tune, shot, diskLog, dataSpace, writeback, balloon, cpuinfo, persistent, installSources, ime,
 		network, idlepoll, logs, firstBoot, keepalive, orient, trim, dlDisk, resWatch, vkMode, bake, clock}
-	// The stock Linux emulator only needs unprivileged setup steps.
+	// The stock image has no root: its setup steps are plain adb shell commands.
 	stock := setupMode == engine.SetupStock
 	if stock {
 		refresh := func() {
@@ -424,6 +424,12 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			}
 		}
 		steps, tail = nil, []func(){firstBoot, orient, refresh}
+		if inst.Engine.Runtime().Process == engine.LinuxNextProcess {
+			// The optional settings of every completed boot, as on Windows (afterBootNextHostIme). macOS keeps the
+			// guest as it comes.
+			adbAuth := func() { m.disableNextADBAuthExpiry(ctx, i) }
+			tail = append(tail, persistent, adbAuth, installSources)
+		}
 		if settings.CaptivePortalHTTPSURL != "" {
 			steps = []func(){httpsProbe}
 		}

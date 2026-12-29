@@ -1,4 +1,4 @@
-//go:build !darwin || !arm64 || !cgo
+//go:build (!darwin || !arm64 || !cgo) && (!linux || !amd64)
 
 package diag
 
@@ -21,3 +21,5 @@ func platformFileInUse(path string) (busy, vanished bool) {
 	}
 	return true, false
 }
+
+func inUseCheck() func(string) (bool, bool) { return platformFileInUse }

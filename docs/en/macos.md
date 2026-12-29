@@ -101,7 +101,7 @@ Later commands need the same manifest. Once all windows are closed, delete it an
 | `start <i> --headless` | Starts headlessly and leaves an open window alone. |
 | `status <i>`, `list` | Read `data.window` or `data.instances[].window`. The value stays true while the window is hidden or reconnecting its picture, as long as the grant and heartbeat are valid. |
 | `window <i> show\|hide\|detach` | Shows or opens, temporarily hides, or closes the window. Hiding or closing it does not shut down the instance. |
-| `start <i> --window --launch <package>`, `play <i> <package> [--wait]` | Opens the app once the window is ready. See [`play`](cli.md#play) in the CLI reference. |
+| `start <i> --window --launch <package> [--wait]` | Opens the app once the window is ready. See [`start`](cli.md#start) in the CLI reference. |
 | `stop <i>` | Revokes the window's grant, then syncs and shuts down. |
 
 ## Updates
