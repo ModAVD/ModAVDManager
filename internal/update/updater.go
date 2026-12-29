@@ -50,7 +50,7 @@ type Options struct {
 	// AutoMASVersion is the calling AUTO-MAS's version; a release that needs a newer one is not installed. "" (a
 	// person, the manager) skips that check.
 	AutoMASVersion string
-	// PackagePath and PackageSHA256 select an explicit local macOS update ZIP.
+	// PackagePath and PackageSHA256 select an explicit local update ZIP (Windows and macOS).
 	// The caller must obtain the digest from a trusted source independently.
 	PackagePath, PackageSHA256 string
 	// Progress, when set, is told about each step.
@@ -439,7 +439,7 @@ func (u *Updater) Recover(ctx context.Context) (*Status, error) {
 
 // Prepare downloads, verifies and stages the latest version (instances may keep running).
 func (u *Updater) Prepare(ctx context.Context) (*Status, error) {
-	if u.nativeUpdates() || u.Opt.PackagePath != "" || u.Opt.PackageSHA256 != "" {
+	if u.nativeUpdates() || u.localPackage() && platform != windowsPackage {
 		return u.nativeUpdate(ctx, false)
 	}
 	if err := unsupportedUpdatePlatform(); err != nil {
@@ -476,6 +476,9 @@ func (u *Updater) prepare(ctx context.Context, st *Status) error {
 	}
 	if v, ok := u.l.stagedVersion(); ok && !u.onChannel(v) {
 		u.l.abortStaging("准备好的是预览版，这个根目录现在只用正式版")
+	}
+	if u.localPackage() {
+		return u.prepareLocal(ctx, st)
 	}
 	u, err := u.forNetwork()
 	if err != nil {
@@ -781,7 +784,7 @@ func (u *Updater) checkCopyDiskSpace(extra int64) error {
 // (range.go: only the changed files); when that does not work the reason goes into st's notices and the whole
 // package is downloaded.
 func (u *Updater) stage(ctx context.Context, r *release, st *Status) (err error) {
-	if r.assetName == "" || r.url == "" {
+	if r.assetName == "" || r.url == "" && r.localPath == "" {
 		return sourceError("%s 没有能下载的包", r.version.Display())
 	}
 	target := r.target()
@@ -804,7 +807,7 @@ func (u *Updater) stage(ctx context.Context, r *release, st *Status) (err error)
 	}()
 	var files int
 	var verified, mode string
-	if u.rangeAllowed(r) {
+	if r.localPath == "" && u.rangeAllowed(r) {
 		files, verified, err = u.stageByRange(ctx, r)
 		var ru *rangeUnavailable
 		switch {
@@ -824,15 +827,20 @@ func (u *Updater) stage(ctx context.Context, r *release, st *Status) (err error)
 		}
 	}
 	if mode == "" {
-		if archive, err = u.download(ctx, r); err != nil {
-			return err
+		// archive is the downloaded copy, removed when rejected; the caller's own file never is.
+		source := r.localPath
+		if source == "" {
+			if archive, err = u.download(ctx, r); err != nil {
+				return err
+			}
+			source = archive
 		}
 		if r.incremental {
 			u.step("extracting", "正在按增量包拼新版")
-			files, err = u.l.buildPatchedPackage(u.Root, archive, r.base)
+			files, err = u.l.buildPatchedPackage(u.Root, source, r.base)
 		} else {
 			u.step("extracting", "正在解包")
-			files, err = u.l.extractPackage(archive, r.topDir, nil)
+			files, err = u.l.extractPackage(source, r.topDir, nil)
 		}
 		if err != nil {
 			return err
@@ -872,7 +880,7 @@ func (u *Updater) InstallHandoff(ctx context.Context) (*Status, error) {
 }
 
 func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
-	if u.nativeUpdates() || u.Opt.PackagePath != "" || u.Opt.PackageSHA256 != "" {
+	if u.nativeUpdates() || u.localPackage() && platform != windowsPackage {
 		return u.nativeUpdate(ctx, true)
 	}
 	if err := unsupportedUpdatePlatform(); err != nil {
@@ -897,7 +905,8 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 		perr = u.prepare(ctx, st)
 	}
 	staged, haveStaged = u.l.stagedVersion()
-	if perr != nil && !haveStaged {
+	// A refused local package must not install something staged earlier instead.
+	if perr != nil && (!haveStaged || u.localPackage()) {
 		return u.finish(st), perr
 	}
 	if !haveStaged {
