@@ -21,7 +21,7 @@ const (
 
 	// Ordinary log retention defaults shared across logs and diagnostics cleanup.
 	LogKeepPerInstance = 10
-	LogsDirMaxBytes    = 1 << 30
+	LogsDirMaxBytes    = 512 << 20
 )
 
 // BootRecord is the content of .mas_<i>.boot (and .mas_<i>.stopped): the qemu

@@ -1298,7 +1298,7 @@ func TestFetchRetryRules(t *testing.T) {
 }
 
 // TestFetchChecksAnswerBeforePart: a 200 of the wrong length (a captive portal), a 206 from the wrong offset or of the
-// wrong total never touch the .part; the next mirror resumes it from where it was.
+// wrong total or length never touch the .part; the next mirror resumes it from where it was.
 func TestFetchChecksAnswerBeforePart(t *testing.T) {
 	pt := ptZip(t, adbBody)
 	half := len(pt) / 2
@@ -1320,6 +1320,12 @@ func TestFetchChecksAnswerBeforePart(t *testing.T) {
 			w.WriteHeader(http.StatusPartialContent)
 			w.Write(pt[half:])
 		}, 1, "Content-Range:"},
+		{"wrong length", func(w http.ResponseWriter) {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", half, len(pt)-1, len(pt)))
+			w.Header().Set("Content-Length", "1")
+			w.WriteHeader(http.StatusPartialContent)
+			w.Write([]byte{pt[half] ^ 0xff})
+		}, 1, fmt.Sprintf("actual=1 bytes; expected=%d bytes", len(pt)-half)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a := newMirror(t, map[string][]byte{"pt.zip": pt})

@@ -60,6 +60,7 @@ type fakeManager struct {
 	appPartial     bool // the listed app has unreadable files and directories
 
 	freeIndexes    func(n int) ([]int, error)
+	indexStorage   string
 	reserveIndexes func(context.Context, []int) ([]*emu.CreateReservation, error)
 	space          func() error
 	running        func(ctx context.Context) ([]int, error)
@@ -131,9 +132,10 @@ func (f *fakeManager) Create(ctx context.Context, req emu.CreateRequest) (*emu.I
 	return &in, nil
 }
 
-// FreeIndexes is 1, 2, 3 … (n of them) unless the hook says otherwise.
-func (f *fakeManager) FreeIndexes(n int) ([]int, error) {
+// FreeIndexesAt is 1, 2, 3 … (n of them) unless the hook says otherwise.
+func (f *fakeManager) FreeIndexesAt(n int, storageDir string) ([]int, error) {
 	f.record("free-indexes " + itoa(n))
+	f.indexStorage = storageDir
 	if f.freeIndexes != nil {
 		return f.freeIndexes(n)
 	}

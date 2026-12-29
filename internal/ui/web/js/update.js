@@ -7,7 +7,7 @@ import { api } from './api.js';
 import { activeJob, latestJob, startJob } from './diagnostics.js';
 
 const ver = (v) => (v ? v.replace(/^v/, '') : '');
-let pending = null; // {kind: check | install | settings, source} while a request is on its way
+let pending = null; // {kind: check | install | settings | proxy | github_mirror, source} while a request is on its way
 let refused = null; // {kind, error}: the last one was refused
 let handoffResult = null;
 
@@ -70,15 +70,17 @@ export const checkUpdate = () => run({ kind: 'check' }, () => api.post('/api/upd
 // confirmed: the running instances the user agreed to have shut down. One that was started since is not among them: the server
 // shuts down nothing then
 export const installUpdate = (confirmed) => (installable(S.update) ? run({ kind: 'install' }, () => startJob(api.post('/api/update/apply', { confirmed }))) : false);
-// what the source before, or without this credential, has answered says nothing any more: it is asked again
-async function save(body, source) {
-  const done = await run({ kind: 'settings', source }, () => api.post('/api/update/settings', body).then(onUpdate));
-  if (done) void checkUpdate();
+async function save(body, kind = 'settings') {
+  const done = await run({ kind, source: body.source }, () => api.post('/api/update/settings', body).then(onUpdate));
+  // A version check never contacts the GitHub download mirror.
+  if (done && kind !== 'github_mirror') void checkUpdate();
   return done;
 }
-export const setSource = (source) => save({ source }, source);
+export const setSource = (source) => save({ source });
 // the credential of the source that is chosen; empty: cleared
 export const setKey = (value) => save({ [sourceNow().mirror ? 'cdk' : 'github_token']: value });
+export const setUpdateAddress = (field, value) => save({ [field]: value }, field);
+export const addressError = (field) => refused?.kind === field ? refused.error : null;
 
 const installable = (v) => !!(v?.can_install && v.updatable && !v.updater_upgrade_required && (v.update_available || v.prepared_update));
 

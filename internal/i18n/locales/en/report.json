@@ -557,6 +557,11 @@
   "组件版本读不到": null,
   "缺失": null,
   "脚本 adb server": null,
+  "电脑的 DNS": "This PC's DNS servers",
+  "电脑的 DNS（生成问题包时检查的；开机时用了哪个见管理器日志）": null,
+  "没有回应": null,
+  "模拟器用不了（要带网卡编号的 IPv6 地址）": null,
+  "%d. %s：%s  网卡：%s": null,
   "虚拟化功能": "Virtualization features",
   "虚拟化相关 Windows 功能（InstallState 1=已开 2=未开 3=缺失；仅供参考，能不能用看下一节 accel-check）": null,
   "补全组件日志（fetch-components.log）：复制失败：%v": null,
@@ -636,5 +641,5 @@
   "  app-proxy：无法识别实例引擎，未读取代理文件。": "  app-proxy: The instance engine is unknown; proxy files were not read.",
   "代理类型：%s": null,
   "%s：上次冷启动的 ARM64 转译层：%s": null,
-  "随包 Digitalis 组件：version=%s patches=%s": "Bundled Digitalis component: version=%s patches=%s"
+  "随包 Digitalis 组件：version=%s": "Bundled Digitalis component: version=%s"
 }

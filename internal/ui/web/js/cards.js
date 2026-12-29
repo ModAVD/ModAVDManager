@@ -232,7 +232,8 @@ function run(c, act) {
     case 'gate': return openBootGate(inst);
     case 'folder': return A.openFolder('instance', i);
     case 'delete': return deletion.openDelete(i);
-    case 'forget-storage': return deletion.openForgetStorage(i);
+    case 'resume-delete':
+    case 'forget-storage': return deletion.openStorageAction(i, act);
     case 'log': return A.exportLogs(i);
     case 'view': return desktop ? desktop.openViewer(i) : zoomIn(i);
     case 'swap': return zoomIn(i);

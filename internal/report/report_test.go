@@ -32,7 +32,9 @@ func TestDigitalisManifestInSummary(t *testing.T) {
 		want           bool
 	}{
 		{"old", "branch: android17\n", false},
-		{"release", "build-username: private-name\n" + fields, true},
+		{"version only", "modavd-version:         1.2.3\n", true},
+		{"trailing suffix", "modavd-version: 1.2.3-suffix\n", false},
+		{"legacy release", "build-username: private-name\n" + fields, true},
 		{"crlf", strings.ReplaceAll(fields, "\n", "\r\n"), true},
 		{"invalid", strings.Replace(fields, "1.2.3", "private-name", 1), false},
 		{"oversize", fields + strings.Repeat("x", 16<<10), false},
@@ -46,8 +48,8 @@ func TestDigitalisManifestInSummary(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := strings.Join(c.lines, "\n")
-			if strings.Contains(got, "随包 Digitalis 组件：version=1.2.3 patches=27") != test.want ||
-				strings.Contains(got, "private-name") || (!test.want && strings.Contains(got, "随包 Digitalis")) {
+			if strings.Contains(got, "随包 Digitalis 组件：version=1.2.3") != test.want ||
+				strings.Contains(got, "patches=27") || strings.Contains(got, "private-name") || (!test.want && strings.Contains(got, "随包 Digitalis")) {
 				t.Fatalf("unexpected component summary: %s", got)
 			}
 		})

@@ -69,7 +69,8 @@ func (m *Manager) Shell(ctx context.Context, i int, command string, timeout time
 	} else if !ok {
 		return nil, errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有在运行", i)
 	}
-	res := m.shell(ctx, i, command, timeout)
+	// User-supplied shell output must never trigger a daemon retry.
+	res := m.ADB.Run(ctx, adb.RunOptions{Serial: m.Root.Ports().Serial(i), Timeout: shellTimeout(timeout), Reregister: true}, "shell", command)
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
@@ -210,11 +211,15 @@ func (m *Manager) bootProbe(ctx context.Context, i int, timeout time.Duration, r
 
 // ---- guest commands ----------------------------------------------------------------------------------------------
 
-func (m *Manager) shell(ctx context.Context, i int, command string, timeout time.Duration) adb.Result {
+func shellTimeout(timeout time.Duration) time.Duration {
 	if timeout == 0 {
-		timeout = 30 * time.Second
+		return 30 * time.Second
 	}
-	return m.ADB.Shell(ctx, m.Root.Ports().Serial(i), command, timeout)
+	return timeout
+}
+
+func (m *Manager) shell(ctx context.Context, i int, command string, timeout time.Duration) adb.Result {
+	return m.ADB.Shell(ctx, m.Root.Ports().Serial(i), command, shellTimeout(timeout))
 }
 
 // su runs a guest script as root on userdebug images and on Play images with KernelSU.

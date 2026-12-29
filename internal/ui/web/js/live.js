@@ -13,6 +13,7 @@ import { displayTap, paintFrame } from './display.js';
 
 const FPS = 15;
 const SLOP = 10; // a move of this many CSS pixels is a swipe, as on the phone
+const HOLD = 450; // ms, as on the phone
 const FPS_ASIDE = 5; // the window is not the one being used
 const TIMEOUT_MS = 8000;
 
@@ -218,7 +219,13 @@ export function livePicture(i, changed) {
       const to = displayTap(box, down.width, down.height, e.clientX, e.clientY, swipe);
       if (!to) return null;
       if (raw && !layout) { waiting?.(); return null; }
-      const point = swipe ? { ...down.from, type: 'swipe', to_x: to.x, to_y: to.y, ms: Math.round(Math.max(60, Math.min(3000, e.timeStamp - down.at))) } : to;
+      const ms = e.timeStamp - down.at;
+      // As on the phone, Android receives a long press as a swipe that stays at its starting point.
+      const point = swipe
+        ? { ...down.from, type: 'swipe', to_x: to.x, to_y: to.y, ms: Math.round(Math.max(60, Math.min(3000, ms))) }
+        : ms >= HOLD
+          ? { ...down.from, type: 'swipe', to_x: down.from.x, to_y: down.from.y, ms: Math.round(Math.max(600, Math.min(3000, ms))) }
+          : to;
       return raw ? { ...point, layout } : point;
     },
     cancel(e) { if (pressed?.id === e.pointerId) pressed = null; },

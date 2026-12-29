@@ -22,7 +22,9 @@ function hardwareNames(ctx) {
   const fields = Object.entries(T.model.fields).map(([key, label]) => {
     const input = h('input', { class: 'input', 'aria-label': label, placeholder: T.model.original, maxlength: '63',
       autocomplete: 'off', spellcheck: 'false', oninput: () => change(ctx.inst(), key, input.value) });
-    return { key, input, row: line(label, input) };
+    const row = line(label, input);
+    row.el.classList.add('is-stacked');
+    return { key, input, row };
   });
   let preset;
   const setNames = (values) => {

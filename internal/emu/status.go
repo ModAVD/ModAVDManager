@@ -177,7 +177,15 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		info.Engine = string(in.Engine)
 		info.StorageUnavailable = true
 		info.StorageRootMoved = in.StorageRootMoved
+		info.StorageRemoving = in.StorageRemoving
 		info.Status = StatusOffline
+		if p != nil {
+			info.Running, info.PID, info.Status = true, int(p.PID), StatusStarting
+		}
+		info.Busy = emuboot.BusyOf(m.stopping(i), m.lockHeld(i, "start"), m.lockHeld(i, "bridge"))
+		if m.lockHeld(i, "create") {
+			info.Creation, info.Status = creationCreating, StatusCreating
+		}
 		info.EngineCaps = &EngineCaps{}
 		info.Path = ""
 		return info

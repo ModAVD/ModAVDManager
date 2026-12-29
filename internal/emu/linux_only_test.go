@@ -444,6 +444,24 @@ func TestLinuxNextSettings(t *testing.T) {
 	}
 }
 
+func TestLinuxNextTranslatorSetting(t *testing.T) {
+	m := bootTestManager(t)
+	i := 1
+	if _, err := m.Create(t.Context(), CreateRequest{Index: &i, filesOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"google", "digitalis", "auto"} {
+		res, err := m.Update(t.Context(), i, UpdateRequest{NextTranslator: &value})
+		if err != nil || res.Applied["next_translator"] != value || res.Instance.Config.NextTranslator != value || res.Instance.Translator != nil {
+			t.Fatalf("setting %q: %+v, %v", value, res, err)
+		}
+	}
+	bad := "other"
+	if _, err := m.Update(t.Context(), i, UpdateRequest{NextTranslator: &bad}); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatal(err)
+	}
+}
+
 func TestLinuxNextGPU(t *testing.T) {
 	in := &avd.Instance{Name: "mas_1", Engine: engine.Next, Config: avd.NewIni()}
 	for _, headless := range []bool{true, false} {

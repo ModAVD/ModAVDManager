@@ -49,7 +49,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--case", choices=["scaled-deadline", "overflow", "lost-cancel", "lost-growth", "lost-skip", "measure-after-flush"])
     args = parser.parse_args()
-    src = Path(__file__).resolve().parent.parent
+    src = Path(__file__).resolve().parents[2]
     target = src / "internal/emu/disk/compact_policy.go"
     original = target.read_text(encoding="utf-8")
     args.out = args.out.resolve()

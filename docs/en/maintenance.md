@@ -36,13 +36,42 @@ On Windows, when a package includes `qemu-img.exe.manifest`, the manager ensures
 ### Sources and credentials
 
 - **Checking**: Asks MirrorChyan (without the CDK) and GitHub at once, whichever source is chosen. MirrorChyan's answer counts; GitHub's is used when that fails or has no package for this platform. A higher version on GitHub is reported in `github_newer` and `notices`. `--source github` asks only GitHub. Downloads still use the chosen source.
-- **GitHub**: Uses the highest version with this platform's package among the latest 30 final `ModAVD/ModAVD` releases, with HTTP Range delta downloads. Falls back to the full package (explaining why in `notices`) when ranges are unsupported, changes exceed 40% or 3,000 files, or verification fails. Accepts an optional GitHub token.
+- **GitHub**: Public updates require no GitHub token. The manager selects the highest version with a package for this platform among the latest 30 stable `ModAVD/ModAVD` releases. If an anonymous request returns HTTP 403 or 429, it tries the official asset list and release notes for the version GitHub marks as Latest. It proceeds only if the package size, digest and upgrade requirements are available for this platform.
+  - Official downloads prefer HTTP Range delta downloads and fall back to the full package when ranges are unsupported, changes exceed 40% or 3,000 files, or verification fails. With mirrors enabled and an official digest available, this switch is silent.
 - **MirrorChyan**: Requires a CDK. Windows requests a delta package when the local manifest is valid. macOS always requests a full package. If the download URL request fails, the updater falls back to GitHub and records a notice in `notices`.
 - **Secret storage**:
   - **Windows**: CDK and GitHub token are encrypted with Windows DPAPI in `%LOCALAPPDATA%\ModAVD\update-settings.json`.
   - **macOS**: Encrypted with AES-GCM in `~/Library/Application Support/ModAVD/update-settings.json`, with the wrapping key kept in the user's Keychain. If the Keychain is locked or access is denied, saving new credentials fails and the original file stays intact.
   - Switching the update source keeps the saved CDK and GitHub token even if they cannot be decrypted at the time. If the settings file is unreadable, malformed or contains unknown fields, the manager reports a save error and leaves the file intact.
 - **Per-run overrides**: `status`, `check`, `prepare` and `install` accept `--source github|mirrorchyan` and `--cdk-dpapi <base64>` (never saved, logged or returned; `""` disables any saved CDK for this run). `--automas-version <V>` enforces minimum AUTO-MAS compatibility.
+
+### Update proxy
+
+In the manager, open **Settings** → **Update** → **Update proxy**, enter the proxy address and save it. Include the port and omit any username or password. An address such as `127.0.0.1:7890` defaults to HTTP. You can also specify `http://`, `https://` or `socks5://`. Clear the address to restore automatic selection. The manager checks for updates again after you save or clear the address.
+
+The manager and `modavd update` share this setting for the current user. By default, the updater checks `HTTPS_PROXY` and `HTTP_PROXY` first, then uses the system's static proxy if neither is set and one is available. Automatic selection respects `NO_PROXY` and does not run PAC scripts.
+
+An explicit proxy applies to GitHub and MirrorChyan update checks and downloads, including redirects, range requests and retries. Requests to loopback addresses go directly to the destination. If the proxy is unreachable, the updater won't fall back to a direct connection. This setting leaves component downloads, app proxies inside instances and other programs unchanged.
+
+### GitHub download mirror
+
+Choose the download order in **Settings** → **Update** → **GitHub download mirror**. The manager and `modavd update` share this setting and can also use the update proxy.
+
+| Mode | Download order for GitHub update packages |
+| --- | --- |
+| Automatic (default) | Try GitHub first, retaining HTTP Range delta updates. On failure, try `gh-proxy.org`, `ghproxy.net` and `gh-proxy.com` in order |
+| Off | Use only official GitHub links |
+| Custom | Try the custom mirror, then GitHub, then the built-in mirrors, skipping duplicate addresses |
+
+Mirror downloads always use the full package, support resumption and require verification against the official digest. If either the official link or the digest is missing, the updater uses only official sources. It switches automatically on download failure and reports an error only after all sources fail. Cancellation or a disk error stops the download immediately.
+
+Mirrors can see the public download URL and the outgoing IP address. The updater sends them no GitHub token or CDK. Version checks, MirrorChyan requests and component downloads bypass these mirrors. If MirrorChyan falls back to a GitHub download, the order above applies. Neither saving the setting nor checking for updates verifies mirror availability.
+
+The custom HTTPS prefix can include a subpath and an optional trailing `/`. Omit credentials, query strings and fragments. With `https://mirror.example/proxy/` as the prefix, the manager appends the full GitHub package URL as shown below.
+
+```text
+https://mirror.example/proxy/https://github.com/ModAVD/ModAVD/releases/download/v0.60.1/ModAVD-0.60.1-win-x64.zip
+```
 
 ### Progress output (`--json`)
 

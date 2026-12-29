@@ -1,5 +1,6 @@
 """Stamp only a disposable copy of the manager sources; no Git refs or protocol changes."""
 import argparse
+import os
 from pathlib import Path
 import re
 
@@ -25,6 +26,12 @@ def prepare(source, version):
     if len(re.findall(rb"(?m)^\s*var\s+Version\b", old)) != 1 or len(re.findall(pat, old)) != 1:
         raise ValueError("expected exactly one canonical var Version in buildinfo.go")
     new = re.sub(pat, b'var Version = "' + version.encode("ascii") + b'"', old)
+    # Preview packages also carry a normal version. Only tag builds and release retries are production.
+    marker = rb"(?m)^const ReleaseBuild = false(?=\r?$)"
+    if len(re.findall(marker, old)) != 1:
+        raise ValueError("expected one development build marker in buildinfo.go")
+    if os.environ.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch"):
+        new = re.sub(marker, b"const ReleaseBuild = true", new)
     target.write_bytes(new)
     if target.read_bytes() != new or re.findall(pat, new) != [version.encode("ascii")]:
         raise ValueError("version injection did not persist")

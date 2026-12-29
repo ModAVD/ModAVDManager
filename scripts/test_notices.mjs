@@ -590,6 +590,8 @@ test('a shutdown is worth a word only when it was not a normal one', () => {
   assert.equal(end('stop', 1, { result: { method: 'graceful' } }), null);
   assert.deepEqual(brief(end('stop', 1, { result: { method: 'force+terminate' } })), ['ok', '「主号」已强制关机', '', []]);
   assert.deepEqual(brief(end('stop', 1, { result: { method: 'sync_kill' } })), ['warn', '「主号」已强制关机', '安卓系统未能正常关机，数据已保存', ['查看详情']]);
+  assert.deepEqual(brief(end('stop', 1, { result: { method: 'sync_kill', synced: true } }))[2], '安卓系统未能正常关机，数据已保存');
+  assert.match(end('stop', 1, { result: { method: 'sync_kill', synced: false } }).text, /可能丢失/);
   assert.match(end('stop', 1, { result: { method: 'console_kill' } }).text, /可能丢失/);
 });
 

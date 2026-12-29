@@ -208,6 +208,23 @@ func (s *Service) EffectiveDiagnosticPolicy(i int, in *avd.Instance, q *host.Pro
 
 // ApplyDiagnosticGuestRuntime applies logd buffer sizing inside the running guest.
 func (s *Service) ApplyDiagnosticGuestRuntime(ctx context.Context, i int) (bool, error) {
+	return s.applyBuffer(ctx, i, nil)
+}
+
+// PrepareBootLogcat keeps the buffer and the new reader on the same runtime
+// snapshot. A failed buffer setup still allows the helper to retry.
+func (s *Service) PrepareBootLogcat(ctx context.Context, i int) (func() string, error) {
+	r, err := s.Root.SnapshotRuntime()
+	if err != nil {
+		return func() string { return s.EnsureLogcat(ctx, i) }, err
+	}
+	svc := s.withRuntime(r)
+	var applied *bufferReceipt
+	_, err = svc.applyBuffer(ctx, i, &applied)
+	return func() string { return svc.EnsureLogcatRuntime(ctx, i, applied) }, err
+}
+
+func (s *Service) applyBuffer(ctx context.Context, i int, applied **bufferReceipt) (bool, error) {
 	l, err := s.Root.LockInstanceConfig(i)
 	if err != nil {
 		return false, err
@@ -217,7 +234,7 @@ func (s *Service) ApplyDiagnosticGuestRuntime(ctx context.Context, i int) (bool,
 	if err != nil {
 		return false, err
 	}
-	policy := s.DiagnosticPolicy(i)
+	policy, policyErr := s.ReadDiagnosticPolicy(i)
 	q, running, err := s.QemuOf(i)
 	if err != nil || !running {
 		return running, err
@@ -237,6 +254,9 @@ func (s *Service) ApplyDiagnosticGuestRuntime(ctx context.Context, i int) (bool,
 		output := fmt.Sprintf("exit %d: %s", res.Code, contract.Tail(res.Out, 400))
 		s.log().Infof("logcat (instance %d): %s", i, output)
 		return true, errs.New(errs.Internal, "无法调整安卓日志的存储空间").WithOutput(output)
+	}
+	if applied != nil && policyErr == nil && in.Engine == engine.Next && in.Engine.Runtime().Process == engine.WindowsNextProcess {
+		*applied = &bufferReceipt{Index: i, PID: q.PID, Created: q.Created, Enabled: policy.Enabled, Since: policy.Since}
 	}
 	return true, nil
 }

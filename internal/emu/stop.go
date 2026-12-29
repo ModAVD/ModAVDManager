@@ -149,6 +149,7 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		opt.BeforeShutdown()
 	}
 
+	started := time.Now()
 	fx := shutdown.StopEffects{
 		Find:           func() (host.Process, bool, error) { return mm.qemuOf(i) },
 		Starting:       func() bool { return mm.lockHeld(i, "start") },
@@ -168,13 +169,18 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 			mm.settleWindowProgram(i, p, wait, verified)
 		}
 	}
+	policy := shutdownPolicy()
+	policy.EndRefused = creating || opt.creating
 	result, err := shutdown.Execute(ctx, mm.Log, shutdown.StopRequest{
 		Index: i, Force: opt.Force, Expected: opt.expect, Exact: opt.exactExpect,
 		StartWait: startingQemuWait, StartPoll: startingQemuPoll, WindowWait: windowProgramExitWait,
-		LogsDir: mm.Root.LogsDir(), Origin: shutdownOrigin(opt, creating), Policy: shutdownPolicy(),
+		LogsDir: mm.Root.LogsDir(), Origin: shutdownOrigin(opt, creating), Policy: policy,
 	}, fx)
 	if err != nil {
 		return nil, err
+	}
+	if result.Method != "kept" && !opt.restarting && !opt.creating && !creating && (task == nil || task.i != i) {
+		mm.cleanupIdleAdb(ctx, time.Until(started.Add(stopBudget)))
 	}
 	return &StopResult{
 		Index: i, Name: in.Name, InterruptedCreate: creating, Method: result.Method,

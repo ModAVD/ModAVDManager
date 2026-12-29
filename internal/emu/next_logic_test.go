@@ -5,6 +5,7 @@ package emu
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -18,7 +19,11 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/guestpatch"
+	"modavd/internal/hostdns"
+	"modavd/internal/instsettings"
+	"modavd/internal/logx"
 	"modavd/internal/root"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -258,5 +263,56 @@ func TestE25R2PendingProxyStatus(t *testing.T) {
 	s.Enabled = false
 	if !nextProxyPending(s, guest) || nextProxyPending(s, nil) {
 		t.Fatal("off with old daemon should remain pending until it stops")
+	}
+}
+
+func TestNextDNSArgs(t *testing.T) {
+	server := func(addr string, ok bool) hostdns.Result {
+		return hostdns.Result{Server: hostdns.Server{Addr: netip.MustParseAddr(addr)}, OK: ok}
+	}
+	ip := netip.MustParseAddr
+	old := chooseDNS
+	t.Cleanup(func() { chooseDNS = old })
+	windows := engine.Next.Runtime().Process == engine.WindowsNextProcess
+	for _, tc := range []struct {
+		name, setting string
+		plan          hostdns.Plan
+		err           error
+		want          []string
+		asked         bool
+	}{
+		{"all answer", "auto", hostdns.Plan{System: []hostdns.Result{server("192.168.1.1", true)}}, nil, nil, true},
+		{"first is dead", "auto", hostdns.Plan{Source: hostdns.System, Servers: []netip.Addr{ip("192.168.1.1"), ip("10.0.0.1")},
+			System: []hostdns.Result{server("10.9.9.9", false), server("192.168.1.1", true), server("10.0.0.1", true)}}, nil, []string{"-dns-server", "192.168.1.1,10.0.0.1"}, true},
+		{"public", "auto", hostdns.Plan{Source: hostdns.Public, Servers: []netip.Addr{ip("8.8.8.8")},
+			System: []hostdns.Result{server("10.9.9.9", false)}}, nil, []string{"-dns-server", "8.8.8.8"}, true},
+		{"nothing answers", "auto", hostdns.Plan{System: []hostdns.Result{server("10.9.9.9", false)}}, nil, nil, true},
+		{"list unreadable", "auto", hostdns.Plan{}, errors.New("no list"), nil, true},
+		{"off", "off", hostdns.Plan{}, nil, nil, false},
+		{"pinned", "1.1.1.1,8.8.8.8", hostdns.Plan{}, nil, []string{"-dns-server", "1.1.1.1,8.8.8.8"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			asked := false
+			chooseDNS = func(context.Context) (hostdns.Plan, error) { asked = true; return tc.plan, tc.err }
+			m := &Manager{Log: logx.Nop()}
+			settings := instsettings.Defaults()
+			settings.NextDNS = tc.setting
+			checked, stop := m.beginNextDNS(t.Context(), engine.WindowsNextProcess, settings)
+			defer stop()
+			got := m.nextDNSArgs(0, settings, checked)
+			want := tc.want
+			if !tc.asked && !windows {
+				want = nil
+			}
+			if !slices.Equal(got, want) || asked != tc.asked {
+				t.Errorf("args %q, asked %t; want %q, %t", got, asked, want, tc.asked)
+			}
+		})
+	}
+	settings := instsettings.Defaults()
+	for _, p := range []engine.ProcessModel{engine.LinuxNextProcess, engine.DarwinNextProcess} {
+		if checked, _ := (&Manager{Log: logx.Nop()}).beginNextDNS(t.Context(), p, settings); checked != nil {
+			t.Errorf("process %v asks the DNS servers", p)
+		}
 	}
 }

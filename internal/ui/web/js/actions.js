@@ -271,6 +271,11 @@ export async function remove(i) {
   dropCard(i);
 }
 
+export async function resumeStorageDelete(i) {
+  await api.del(`/api/instances/${i}?confirm=1&resume_storage=1`);
+  dropCard(i);
+}
+
 export async function forgetStorage(i) {
   await api.post(`/api/instances/${i}/forget-storage`, { confirm_forget_storage: true });
   dropCard(i);
@@ -429,8 +434,11 @@ export async function copy(text) {
 }
 
 export async function loadInstances() {
+  const initial = !S.list;
   try {
-    S.list = await api.get('/api/instances');
+    const list = await api.get('/api/instances');
+    if (initial && S.list) return; // keep the first live snapshot, but always apply explicit refreshes
+    S.list = list;
     S.loadError = null;
   } catch (e) {
     if (!S.list) S.loadError = e;

@@ -33,6 +33,7 @@ import (
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 	"modavd/internal/win"
+	"modavd/internal/win/wintest"
 	"modavd/internal/windowrec"
 	"os"
 	"os/exec"
@@ -2903,6 +2904,60 @@ func TestLineHelpers(t *testing.T) {
 }
 
 // ==================== boot_trace_windows_test.go ====================
+func TestBootTimingRegistrationSummary(t *testing.T) {
+	for _, outcome := range []string{"answered", "canceled", "adopted"} {
+		t.Run(outcome, func(t *testing.T) {
+			m, _ := opsTestManager(t)
+			const i = 1
+			if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{root.InstanceEngineKey: jsonord.NewString(root.NextEngineName)}); err != nil {
+				t.Fatal(err)
+			}
+			// Disable the ADB tracker and all subprocess calls for this fixture.
+			m.ADB.Exec = func(context.Context, []string, io.Writer, io.Writer) int {
+				t.Fatal("unexpected ADB request")
+				return 1
+			}
+			q := host.Process{PID: 42, Created: 73}
+			withVar(t, &waitBootUnauthorized, func(context.Context, *Manager, int) bool { return false })
+			withVar(t, &waitBootFindQemu, func(*Manager, int) (host.Process, bool, error) {
+				return q, true, nil
+			})
+			trace := newBootTrace(time.Now(), "fixture", i)
+			trace.EnterRound()
+			ctx, cancel := context.WithCancel(context.WithValue(t.Context(), bootTraceKey{}, trace))
+			defer cancel()
+			probes := 0
+			withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) {
+				probes++
+				if outcome == "canceled" {
+					cancel()
+					return false, false
+				}
+				return true, true
+			})
+			var launched, adopted *host.Process
+			if outcome == "adopted" {
+				adopted = &q
+			} else {
+				launched = &q
+			}
+			_, err := m.waitBoot(ctx, i, time.Minute, launched, adopted, "", nil, nil, nil, nil)
+			if (err != nil) != (outcome == "canceled") || probes != 1 {
+				t.Fatalf("probes=%d err=%v", probes, err)
+			}
+			log := trace.Text()
+			expect := 1
+			if outcome == "adopted" {
+				expect = 0
+			}
+			if strings.Count(log, "round=1 phase=adb-transport observed ") != expect || strings.Contains(log, "registration-sent") ||
+				outcome == "answered" && strings.Index(log, "phase=adb-first-answer") < strings.Index(log, "phase=adb-transport") {
+				t.Fatalf("unexpected timing log: %s", log)
+			}
+		})
+	}
+}
+
 func TestBootTimingNextStart(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
@@ -4479,6 +4534,38 @@ func TestStartCancelledMidSetupDoesNotStickAtStarting(t *testing.T) {
 	}
 }
 
+// If cleanup won the race, a start can publish its lock but must not
+// adopt or launch against the server which is about to go away.
+func TestStartWaitsForPrivateADBCleanup(t *testing.T) {
+	s := newStartRun(t)
+	gate, err := s.m.adbIdleLock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(gate.Unlock)
+	defer release()
+	var advanced atomic.Bool
+	find := startFindQemu
+	withVar(t, &startFindQemu, func(m *Manager, i int) (host.Process, bool, error) {
+		advanced.Store(true)
+		return find(m, i)
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.start(t.Context(), nil)
+		done <- err
+	}()
+	eventually(t, "start waiting for private adb cleanup", 2*time.Second, func() bool {
+		return s.m.lockHeld(s.i, "start") || advanced.Load()
+	})
+	time.Sleep(150 * time.Millisecond)
+	early := advanced.Load()
+	release()
+	if err := <-done; err != nil || early || !advanced.Load() {
+		t.Fatalf("start crossed cleanup: early=%v advanced=%v err=%v", early, advanced.Load(), err)
+	}
+}
+
 func TestStartInterruptedByStop(t *testing.T) {
 	t.Run("manager stop during boot probe", func(t *testing.T) {
 		s := newStartRun(t)
@@ -4655,6 +4742,8 @@ type unauthFakes struct {
 	restarts   atomic.Int32
 	registers  atomic.Int32
 	onRegister func() bool
+	allows     []bool // the "first" of every press of Allow
+	onAllow    func() error
 }
 
 func newUnauthFakes(t *testing.T, q win.Process) *unauthFakes {
@@ -4673,6 +4762,16 @@ func newUnauthFakes(t *testing.T, q win.Process) *unauthFakes {
 	withVar(t, &waitBootUnauthorized, func(context.Context, *Manager, int) bool {
 		f.asks.Add(1)
 		return !f.authorized.Load()
+	})
+	withVar(t, &allowUSBDebugging, func(_ context.Context, _ *Manager, _ int, first bool) error {
+		if f.restarts.Load() != 0 {
+			t.Error("pressed Allow after the restart: that dialog belongs to a connection that is gone")
+		}
+		f.allows = append(f.allows, first)
+		if f.onAllow != nil {
+			return f.onAllow()
+		}
+		return nil
 	})
 	withVar(t, &restartPrivateAdb, func(context.Context, *Manager) (bool, error) {
 		f.restarts.Add(1)
@@ -4732,7 +4831,7 @@ func TestWaitBootNextUnauthorizedAfterRestart(t *testing.T) {
 			t.Errorf("misplaced or missing detail %q: %v / %q", detail, err, errs.OutputOf(err))
 		}
 	}
-	for _, want := range []string{"安卓已开机", "拒绝管理器连接", "正常关闭该实例", "重新开机"} {
+	for _, want := range []string{"安卓已开机", "拒绝管理器连接", "实例还开着", "允许 USB 调试", "再启动一次"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q: %v", want, err)
 		}
@@ -4740,7 +4839,7 @@ func TestWaitBootNextUnauthorizedAfterRestart(t *testing.T) {
 	if strings.Contains(err.Error(), "。。") || strings.Contains(err.Error(), "。；") {
 		t.Errorf("error has doubled or mixed punctuation at its join: %v", err)
 	}
-	if !errors.Is(err, errADBAuthExpired) || strings.Contains(err.Error(), "多半是环境变量") {
+	if !errors.Is(err, contract.ErrADBRefused) || strings.Contains(err.Error(), "多半是环境变量") {
 		t.Errorf("error must carry the expiry cause without claiming the environment is the likely culprit: %v", err)
 	}
 	if strings.Contains(errs.OutputOf(err), "ANDROID_PREFS_ROOT=") {
@@ -4749,11 +4848,64 @@ func TestWaitBootNextUnauthorizedAfterRestart(t *testing.T) {
 	if d := time.Since(t0); d > time.Minute {
 		t.Errorf("waited %v", d)
 	}
-	if f.restarts.Load() != 1 {
-		t.Errorf("%d restarts, want exactly one", f.restarts.Load())
+	if f.restarts.Load() != 1 || len(f.allows) != 2 {
+		t.Errorf("%d restarts and %d presses of Allow, want one and two", f.restarts.Load(), len(f.allows))
 	}
 	if f.registers.Load() < 1 {
 		t.Error("the instance was never registered with the restarted server")
+	}
+}
+
+// An instance whose authorization expired (ModAVD/ModAVD#866) asks on its screen: the boot wait presses Allow, and the
+// private server is not restarted, which would make the answer worthless.
+func TestWaitBootNextAllowsUSBDebugging(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		on   int // the press that helps
+		err  error
+		want []bool
+	}{
+		{"the first press", 1, nil, []bool{true}},
+		{"the second press", 2, nil, []bool{true, false}},
+		{"after a console error", 2, errs.New(errs.Internal, "控制台 20020 没有就绪"), []bool{true, false}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, logs := opsTestManager(t)
+			i := nextInstance(t, m)
+			q, _ := startSleeper(t)
+			f := newUnauthFakes(t, q)
+			f.onAllow = func() error {
+				if len(f.allows) == c.on {
+					f.authorized.Store(true)
+					return nil
+				}
+				return c.err
+			}
+			if _, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil); err != nil {
+				t.Fatalf("waitBoot: %v", err)
+			}
+			if !slices.Equal(f.allows, c.want) || f.restarts.Load() != 0 {
+				t.Errorf("pressed %v, %d restarts; want %v and none", f.allows, f.restarts.Load(), c.want)
+			}
+			if got := strings.Contains(strings.Join(logs.Messages(), "\n"), "没能自动点"); got != (c.err != nil) {
+				t.Errorf("console error in the log: %v", got)
+			}
+		})
+	}
+}
+
+// Somebody may be using an instance that was already running: no keys are sent to it.
+func TestWaitBootNextDoesNotPressKeysOnAdopted(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	q, _ := startSleeper(t)
+	f := newUnauthFakes(t, q)
+	f.onRegister = func() bool { f.authorized.Store(true); return true }
+	if _, err := m.waitBoot(context.Background(), i, time.Hour, nil, &q, "", &progressor{}, nil, nil, nil); err != nil {
+		t.Fatalf("waitBoot: %v", err)
+	}
+	if len(f.allows) != 0 || f.restarts.Load() != 1 {
+		t.Errorf("pressed %v, %d restarts; want none and one", f.allows, f.restarts.Load())
 	}
 }
 
@@ -4872,8 +5024,8 @@ func TestWaitBootNextUnauthorizedOtherInstanceOnline(t *testing.T) {
 	if errs.CodeOf(err) != errs.Timeout {
 		t.Fatalf("err %v", err)
 	}
-	if !errors.Is(err, errADBAuthExpired) {
-		t.Errorf("with another instance online an expired authorization must still qualify for the one automatic restart: %v", err)
+	if !errors.Is(err, contract.ErrADBRefused) {
+		t.Errorf("with another instance online the error must still say that adb was refused: %v", err)
 	}
 	for _, want := range []string{"拒绝管理器连接", "其他在线实例", "未重启连接服务"} {
 		if !strings.Contains(err.Error(), want) {
@@ -5829,6 +5981,164 @@ func TestToggleBossKey(t *testing.T) {
 	}
 	if !slices.Equal(targets, want) {
 		t.Fatalf("targets %+v", targets)
+	}
+}
+
+const sharedBossKey = "Ctrl+Alt+Shift+9"
+
+// The engine scan and fishtank launch identities are synthetic. Each window record,
+// process lifetime, Qt-shaped window and ShowWindowAsync call is real.
+func bossKeyWindows(t testing.TB, windowed []int, headless ...int) (*Manager, map[int]*wintest.Emulator) {
+	t.Helper()
+	indexes := append(slices.Clone(windowed), headless...)
+	r := managerTestRoot(t, indexes...)
+	m := New(r, nil)
+	procs := make(map[int]host.Process)
+	windows := make(map[int]*wintest.Emulator)
+	owners := make(map[uint32]int)
+	for _, i := range indexes {
+		if err := r.UpdateInstanceMeta(i, map[string]*jsonord.Value{
+			root.InstanceEngineKey: jsonord.NewString(string(engine.Next)),
+			"bossKey":              jsonord.NewString(sharedBossKey),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		q := fakeProcessAt(uint32(10000+i), time.Now().Add(-time.Minute))
+		procs[i] = q
+		if !slices.Contains(windowed, i) {
+			continue
+		}
+		w := wintest.Start(t)
+		wp, ok := host.FindProcess(w.PID)
+		if !ok {
+			t.Fatalf("missing window process for instance %d", i)
+		}
+		windows[i], owners[w.PID] = w, i
+		if err := m.writeWindowRecord(i, windowRecord{PID: wp.PID, Created: wp.Created,
+			Engine: string(engine.Next), QemuPID: q.PID, QemuCreated: q.Created}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	withVar(t, &qemuScan, func(ids []int) map[int]host.Process {
+		found := make(map[int]host.Process, len(ids))
+		for _, i := range ids {
+			if p, ok := procs[i]; ok {
+				found[i] = p
+			}
+		}
+		return found
+	})
+	withVar(t, &windowProgramImagePath, func(p host.Process) (string, error) {
+		if _, ok := owners[p.PID]; !ok {
+			return "", fmt.Errorf("unexpected window process %d", p.PID)
+		}
+		return emuwindow.Exe(r), nil
+	})
+	withVar(t, &windowProgramCommandLine, func(p host.Process) ([]string, error) {
+		i, ok := owners[p.PID]
+		if !ok {
+			return nil, fmt.Errorf("unexpected window process %d", p.PID)
+		}
+		return []string{"@" + root.AvdName(i), "-fishtank", strconv.Itoa(r.Ports().Console(i))}, nil
+	})
+	return m, windows
+}
+
+// Observe the original HWNDs instead of inferring success from ToggleBossKey's result:
+// ShowWindowAsync can return before the owning thread has processed the request.
+func waitBossKeyWindows(t testing.TB, windows map[int]*wintest.Emulator, indexes []int, visible bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for _, i := range indexes {
+		w := windows[i]
+		for {
+			g := win.GeometryOf(w.Main)
+			if !g.Exists || win.WindowProcessID(w.Main) != w.PID {
+				t.Fatalf("instance %d lost its original window", i)
+			}
+			if g.Visible == visible {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("instance %d did not reach visible=%v", i, visible)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+func TestToggleBossKeyWindows(t *testing.T) {
+	shared := []int{1, 2}
+	m, windows := bossKeyWindows(t, []int{1, 2, 4}, 3) // 3 runs without a window
+	if err := m.setBossKey(4, "Ctrl+Alt+Shift+4"); err != nil {
+		t.Fatal(err)
+	}
+	windows[1].Hide() // mixed state: the second window still makes this a hide
+	waitBossKeyWindows(t, windows, []int{1}, false)
+	for _, visible := range []bool{false, true, false, true} {
+		res, err := m.ToggleBossKey(t.Context(), sharedBossKey)
+		if err != nil || res.Visible != visible || !slices.Equal(res.Instances, shared) {
+			t.Fatalf("toggle: %+v %v, want visible=%v on %v", res, err, visible, shared)
+		}
+		waitBossKeyWindows(t, windows, shared, visible)
+		for i, w := range windows {
+			helper := win.GeometryOf(w.Helper)
+			if !win.GeometryOf(w.Tool).Visible || !helper.Exists || helper.Visible {
+				t.Fatalf("instance %d changed a tool or helper window", i)
+			}
+		}
+		if !win.GeometryOf(windows[4].Main).Visible {
+			t.Fatal("hid another key's window")
+		}
+	}
+}
+
+// One operation is one press, alternating hide and show. Discard the QEMU
+// snapshot's results, and time the window process lookups separately.
+func BenchmarkToggleBossKeyWindows(b *testing.B) {
+	for _, n := range []int{1, 5, 9} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			indexes := []int{0, 1, 2, 3, 4, 6, 7, 8, 9}[:n]
+			m, windows := bossKeyWindows(b, indexes)
+			synthetic := qemuScan
+			var scans, finds int
+			var scanTime, findTime, dispatch, settled time.Duration
+			withVar(b, &qemuScan, func(ids []int) map[int]host.Process {
+				start := time.Now()
+				if _, err := listQemuProcesses(); err != nil {
+					b.Fatal(err)
+				}
+				scans++
+				scanTime += time.Since(start)
+				return synthetic(ids)
+			})
+			find := windowProgramFind
+			withVar(b, &windowProgramFind, func(pid uint32) (host.Process, bool) {
+				start := time.Now()
+				p, ok := find(pid)
+				finds++
+				findTime += time.Since(start)
+				return p, ok
+			})
+			visible := true
+			for b.Loop() {
+				visible = !visible
+				start := time.Now()
+				res, err := m.ToggleBossKey(b.Context(), sharedBossKey)
+				dispatch += time.Since(start)
+				if err != nil || res.Visible != visible || !slices.Equal(res.Instances, indexes) {
+					b.Fatalf("toggle: %+v %v, want visible=%v on %v", res, err, visible, indexes)
+				}
+				waitBossKeyWindows(b, windows, indexes, visible)
+				settled += time.Since(start)
+			}
+			b.ReportMetric(float64(scans)/float64(b.N), "qemu-scans/op")
+			b.ReportMetric(float64(scanTime)/float64(b.N), "qemu-scan-ns/op")
+			b.ReportMetric(float64(finds)/float64(b.N), "window-finds/op")
+			b.ReportMetric(float64(findTime)/float64(b.N), "window-find-ns/op")
+			b.ReportMetric(float64(dispatch)/float64(b.N), "dispatch-ns/op")
+			b.ReportMetric(float64(settled)/float64(b.N), "settled-ns/op")
+		})
 	}
 }
 
@@ -8382,5 +8692,34 @@ func TestSetWindowVisibleHostErrors(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A start that adb refused leaves the instance running: HOME, sync and the shutdown command would be refused as well,
+// so ending it, for a restart too, is a power cut for a running Android (ModAVD/ModAVD#990).
+func TestStartRefusedByADBLeavesTheInstanceRunning(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	q := fakeProcessAt(5101, time.Now().Add(-time.Minute))
+	withVar(t, &startInstanceStep, func(*Manager, context.Context, *avd.Instance, StartOptions, time.Time) (*StartResult, error) {
+		return &StartResult{Launched: true, qemu: q}, m.adbUnauthorizedError(i, 30*time.Second)
+	})
+	withVar(t, &stopOpsOf, func(*Manager, context.Context, int, host.Process) stopOps {
+		t.Error("the refused start stopped the instance")
+		return (&stopFake{syncOK: true}).ops()
+	})
+	withVar(t, &bridgeStart, func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		t.Error("the refused start booted the instance again")
+		return nil, errors.New("unexpected start")
+	})
+	res, err := m.Start(t.Context(), i, StartOptions{NoBridge: true})
+	if !errors.Is(err, contract.ErrADBRefused) || errs.CodeOf(err) != errs.Timeout {
+		t.Fatalf("err %v, want the refusal", err)
+	}
+	if res == nil || !res.Launched || res.qemu != q {
+		t.Fatalf("result %+v, want the running instance", res)
+	}
+	if advice := errs.As(err).Advice; !strings.Contains(advice, "实例还开着") || !strings.Contains(advice, "允许") {
+		t.Errorf("advice %q does not say that it is running and what to click", advice)
 	}
 }

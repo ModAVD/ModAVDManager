@@ -435,6 +435,9 @@ internal/hostproxy/guest.go	GuestSuggestion	os.Getenv(dynamic)	2	2	2
 internal/hostproxy/hostproxy.go	envSet	os.Getenv(dynamic)	1	1	1
 
 [adapter] Platform process, desktop and filesystem implementations behind the host API.
+internal/host/host.go	WaitProcessExit	macos.Process.Wait	1	0	0
+internal/host/host.go	WaitProcessExit	linux.Process.Wait	0	1	0
+internal/host/host.go	WaitProcessExit	win.Process.Wait	0	0	1
 internal/host/bound_other.go	RunBound	os/exec.Cmd.Run	0	1	0
 internal/host/bound_other.go	RunBound	os/exec.CommandContext	0	1	0
 internal/host/darwin.go	FindProcess	macos.FindProcess	1	0	0
@@ -455,6 +458,8 @@ internal/host/settings.go	UserSettingsDir	runtime.GOOS	1	1	1
 internal/host/windows.go	EmulatorWindowState	win.EmulatorWindowState	0	0	1
 internal/host/windows.go	EmulatorWindowsShown	win.EmulatorWindowsShown	0	0	1
 internal/host/windows.go	FindProcess	win.FindProcess	0	0	1
+internal/host/windows.go	ProcessIdentity	win.ProcessIdentity	0	0	1
+internal/host/windows.go	waitExitOrCancel	win.Process.WaitExitOrCancel	0	0	1
 internal/host/windows.go	GetConsoleWindow	win.GetConsoleWindow	0	0	1
 internal/host/windows.go	KillTree	win.KillTree	0	0	1
 internal/host/windows.go	ListProcesses	win.ListProcesses	0	0	1

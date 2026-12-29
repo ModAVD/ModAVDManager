@@ -64,7 +64,7 @@ func LoadPlayDigitalis(r *root.Root) (*PlayDigitalis, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("the Digitalis component is not a directory")
 	}
-	bundle, err := loadDigitalis(r, dir)
+	bundle, err := loadDigitalis(r, dir, false)
 	if err != nil {
 		return nil, err
 	}

@@ -94,3 +94,20 @@ func TestRemoveStorageBusyFile(t *testing.T) {
 		})
 	}
 }
+
+func TestPublishStorageRecord(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".mas_1.storage.json")
+	if err := writeStorageRecord(path, []byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeStorageRecord(path, []byte("second")); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("conflicting record: %v", err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "first" {
+		t.Fatalf("overwrote record: %q, %v", data, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("left temporary file: %v, %v", entries, err)
+	}
+}

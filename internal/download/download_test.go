@@ -52,6 +52,10 @@ func TestFileProtocol(t *testing.T) {
 		ok, fresh          bool
 	}{
 		{"resume", 206, "bytes 3-5/6", "", "def", true, false},
+		{"chunked resume", 206, "bytes 3-5/6", "", "def", true, false},
+		{"empty resume", 206, "bytes 3-5/6", "", "", false, false},
+		{"short resume", 206, "bytes 3-5/6", "", "X", false, false},
+		{"long resume", 206, "bytes 3-5/6", "", "defg", false, false},
 		{"restart", 200, "", "", "abcdef", true, false},
 		{"fresh", 200, "", "", "abcdef", true, true},
 		{"wrong start", 206, "bytes 2-5/6", "", "cdef", false, false},
@@ -72,8 +76,13 @@ func TestFileProtocol(t *testing.T) {
 				}
 				w.Header().Set("Content-Range", tc.cr)
 				w.Header().Set("Content-Encoding", tc.encoding)
-				w.Header().Set("Content-Length", fmt.Sprint(len(tc.body)))
-				w.WriteHeader(tc.status)
+				if tc.name == "chunked resume" {
+					w.WriteHeader(tc.status)
+					w.(http.Flusher).Flush()
+				} else {
+					w.Header().Set("Content-Length", fmt.Sprint(len(tc.body)))
+					w.WriteHeader(tc.status)
+				}
 				io.WriteString(w, tc.body)
 			}))
 			defer srv.Close()
@@ -86,7 +95,15 @@ func TestFileProtocol(t *testing.T) {
 			var start int64 = -1
 			var restarted bool
 			err := d.File(context.Background(), FileOptions{URL: srv.URL, Path: part, Size: 6, Fresh: tc.fresh,
-				Start: func(n int64, reset bool) { start, restarted = n, reset }, Progress: func(n int64) { counts = append(counts, n) }})
+				BeforeWrite: func() error {
+					if !tc.ok {
+						t.Error("BeforeWrite called for rejected response")
+					}
+					return nil
+				},
+				Start:    func(n int64, reset bool) { start, restarted = n, reset },
+				Progress: func(n int64) { counts = append(counts, n) },
+			})
 			got, _ := os.ReadFile(part)
 			if tc.ok {
 				if err != nil || string(got) != "abcdef" || len(counts) == 0 || counts[len(counts)-1] != 6 {

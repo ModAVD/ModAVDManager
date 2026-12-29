@@ -1,4 +1,7 @@
 {
+  "实例存放目录所在卷是 %s，请选择 NTFS 或 ReFS 卷上的文件夹": "The selected volume uses %s. Choose a folder on an NTFS or ReFS volume.",
+  "实例 %d 删除未完成，请关闭占用实例文件夹的程序后继续删除": "Deletion of instance %d is incomplete. Close any programs using the instance folder, then continue deleting it.",
+  "实例 %d 的登记已改变，请刷新列表后重试": "The registration for instance %d has changed. Refresh the list and try again.",
   "已取消": "Canceled",
   "实例 %d 的整包路径已改变，请从原路径打开 ModAVD": "The installation path for instance %d has changed. Open ModAVD at its original path",
   "只能移除已登记且存放位置不可用的外部实例，未移除实例 %d": "Only a registered external instance with unavailable storage can be unregistered. Instance %d is still registered",

@@ -285,7 +285,7 @@ var (
 	readOperationalDiagnostics = diagnostics.Read
 	captureServerProcess       = (*Manager).privateServerProcess
 	copyDiagnosticDump         = emudiag.CopyDiagnosticDump
-	logcatListProcesses        = host.ListProcesses
+	logcatListProcesses        = host.ListProcessesMatching
 	removeRetainedLog          = removeLog
 	diagnosticDiskFree         = host.DiskFree
 	bootDiagSelfProcess        = emudiag.BootDiagSelfProcess
@@ -304,7 +304,7 @@ func init() {
 		}
 		return copyDiagnosticDump(ctx, out, in, size)
 	}
-	emudiag.LogcatListProcesses = func() ([]host.Process, error) { return logcatListProcesses() }
+	emudiag.LogcatListProcesses = func(match func(string) bool) ([]host.Process, error) { return logcatListProcesses(match) }
 	emudiag.RemoveRetainedLog = func(f logFile, log *logx.Logger) unlinkResult { return removeRetainedLog(f, log) }
 	emudiag.DiagnosticDiskFree = func(path string) (uint64, error) { return diagnosticDiskFree(path) }
 	emudiag.BootDiagSelfProcess = func() (host.Process, bool) {
@@ -1323,7 +1323,7 @@ func (m *Manager) creationAttempt() provision.Attempt {
 		LockStop: func(ctx context.Context, i int) (*host.FileLock, error) {
 			return m.lock(ctx, i, "stop", stopLockWait, "正在关机")
 		},
-		TryCreate: func(i int) (*host.FileLock, error) { return m.tryInstanceLock(i, "create", "正在新建") },
+		TryCreate: m.takeCreateLock,
 	}
 }
 func (m *Manager) allocator() provision.Allocator {
@@ -1334,7 +1334,10 @@ func (m *Manager) allocator() provision.Allocator {
 	}}
 }
 func (m *Manager) FreeIndex() (int, error)          { return m.allocator().FreeIndex() }
-func (m *Manager) FreeIndexes(n int) ([]int, error) { return m.allocator().FreeIndexes(n) }
+func (m *Manager) FreeIndexes(n int) ([]int, error) { return m.FreeIndexesAt(n, "") }
+func (m *Manager) FreeIndexesAt(n int, storageDir string) ([]int, error) {
+	return m.allocator().FreeIndexesAt(n, storageDir)
+}
 func (m *Manager) CreateSpaceError(storageDir string) error {
 	return m.allocator().CreateSpaceError(storageDir)
 }
@@ -3475,8 +3478,13 @@ func FormatAppTarget(t AppTarget) string { return t.String() }
 var appGuestOf = (*Manager).appGuest
 
 func (m *Manager) appGuest(i int) appGuest {
+	k, known := instanceEngine(m.Root, i)
+	direct := known && k.Runtime().Process == engine.WindowsNextProcess
 	return appGuest{
 		Shell: func(ctx context.Context, command string, timeout time.Duration) adb.Result {
+			if direct {
+				ctx = adb.WithSetupShell(ctx)
+			}
 			return m.shell(ctx, i, command, timeout)
 		},
 		Timeout: AppLaunchTimeout,

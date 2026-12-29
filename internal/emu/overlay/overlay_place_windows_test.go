@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/host"
 	"modavd/internal/win"
 )
 
@@ -208,5 +209,26 @@ func TestOverlayDoesNotShowDetachedCoverWithoutDesktop(t *testing.T) {
 	}})
 	if err != nil || shown {
 		t.Fatalf("detached cover with unknown virtual desktop: shown %v, error %v", shown, err)
+	}
+}
+
+func TestFinishOnInputOnlyForManagedReadyWindow(t *testing.T) {
+	r := &Runner{}
+	ready := Out{Done: true, Release: true, Stage: "ready"}
+	if r.finishOnInput(ready) {
+		t.Fatal("classic window must keep its final animation")
+	}
+	r.coverProgram = func(q host.Process) (host.Process, bool) { return q, true }
+	for _, out := range []Out{{}, {Restarting: true}, {Release: true, Note: "sdcard"}, {Done: true}} {
+		if r.finishOnInput(out) {
+			t.Fatalf("premature release: %+v", out)
+		}
+	}
+	if !r.finishOnInput(ready) {
+		t.Fatal("managed window must finish on input release")
+	}
+	r.Fixed.Store(&ready)
+	if r.finishOnInput(ready) {
+		t.Fatal("the preview must keep its animation")
 	}
 }

@@ -11,4 +11,8 @@ func TestCreateStorageDir(t *testing.T) {
 	if _, err := buildCreateRequest(mustParse(t, "create", "--resume", "1", "--storage-dir", p)); err == nil {
 		t.Fatal("changed storage during resume")
 	}
+	h := newHarness()
+	if out := h.run(t, nil, "create", "--count", "2", "--storage-dir", p); out.code != 0 || h.fake.indexStorage != p {
+		t.Fatalf("batch selected indexes for %q, exit %d: %s", h.fake.indexStorage, out.code, out.stderr)
+	}
 }

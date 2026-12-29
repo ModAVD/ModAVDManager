@@ -57,14 +57,46 @@ func (m *Manager) tryOperationLock(i int, kind string) (*host.FileLock, bool, er
 
 const (
 	// how long a start waits for an earlier start / stop of the same instance
-	startLockWait = DefaultBootTimeout + 300*time.Second
-	stopLockWait  = 60 * time.Second
+	startLockWait     = DefaultBootTimeout + 300*time.Second
+	stopLockWait      = 60 * time.Second
+	adbCleanupTimeout = 2 * time.Second
+	adbAdmissionWait  = adbCleanupTimeout + time.Second
 )
 
 // lockPath is <root>\avd\.mas_<i>.<kind>.lock, kind "start" (held for a whole start), "boot" (from launch until
 // Android booted: no re-registration then), "stop", "watch" (watch/), or "logcat" (the capture writer's life).
 func (m *Manager) lockPath(i int, kind string) string {
 	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+"."+kind+".lock")
+}
+
+// Serialize the final idle check and kill-server with admission, not with
+// whole boots. While holding this root lock cleanup only probes instance
+// locks, never waits for them. Starts and creates keep their own locks.
+func (m *Manager) adbIdleLock(ctx context.Context) (*host.FileLock, error) {
+	path := filepath.Join(m.Root.AvdHome(), ".adb-idle.lock")
+	deadline := time.Now().Add(adbAdmissionWait)
+	for {
+		// Like lock, try once before checking cancellation. A canceled
+		// resume still needs to enter setup to run its shutdown cleanup.
+		if lock, ok, err := host.TryLock(path); err != nil || ok {
+			return lock, err
+		}
+		if time.Now().After(deadline) {
+			return nil, errs.New(errs.Busy, "正在结束私有 adb server，请稍后重试")
+		}
+		if !sleepOrDone(ctx, 50*time.Millisecond) {
+			return nil, ctxErr(ctx)
+		}
+	}
+}
+
+func (m *Manager) takeCreateLock(ctx context.Context, i int) (*host.FileLock, error) {
+	gate, err := m.adbIdleLock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer gate.Unlock()
+	return m.tryInstanceLock(i, "create", "正在新建")
 }
 
 func (m *Manager) lock(ctx context.Context, i int, kind string, wait time.Duration, what string) (*host.FileLock, error) {

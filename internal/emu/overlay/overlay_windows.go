@@ -252,7 +252,16 @@ func (r *Runner) Run() int {
 		case <-ctx.Done():
 		}
 	}()
-	go r.poll(ctx, om, quit)
+	// A posted call is serviced ahead of low-priority WM_TIMER painting.
+	// The regular tick still handles readiness before the first Wake.
+	go r.poll(ctx, om, quit, func() {
+		oMu.Lock()
+		ov := o
+		oMu.Unlock()
+		if ov != nil {
+			ov.Post(func() { r.tick(ov) })
+		}
+	})
 	go r.trackDesktop(ctx)
 
 	defer r.keeper.Close("exit", 3*time.Second)
@@ -331,7 +340,7 @@ func (r *Runner) probeLoop(ctx context.Context, s *overlaySnap) {
 	}
 }
 
-func (r *Runner) poll(ctx context.Context, om *Machine, quit func()) {
+func (r *Runner) poll(ctx context.Context, om *Machine, quit, wakeReady func()) {
 	snap := &overlaySnap{}
 	go r.probeLoop(ctx, snap)
 	starter := make(chan struct{}, 1)
@@ -392,6 +401,11 @@ func (r *Runner) poll(ctx context.Context, om *Machine, quit func()) {
 		if out.Release && in.Setup.Ready {
 			snap.stop.Store(true)
 		}
+		if wakeReady != nil && r.finishOnInput(out) && !out.Exit {
+			r.keeper.Release()
+			wakeReady()
+			wakeReady = nil
+		}
 		if out.Exit {
 			r.Log.Infof("实例 %d 开机遮罩该结束了: %s", r.i, out.Reason)
 			quit()
@@ -414,6 +428,12 @@ func (r *Runner) roundTracked() bool {
 	return ok && round == r.round
 }
 
+// Only the managed Next window skips the final animation. The machine
+// still owns unfinished setup, bridge restarts and the bounded fallback.
+func (r *Runner) finishOnInput(out Out) bool {
+	return r.coverProgram != nil && out.Done && out.Release && r.Fixed.Load() == nil
+}
+
 func (r *Runner) tick(o *win.Overlay) {
 	if r.QuitReq.Load() {
 		o.Quit()
@@ -429,6 +449,11 @@ func (r *Runner) tick(o *win.Overlay) {
 	}
 	if out.Release && !r.released {
 		r.release(o)
+	}
+	if r.finishOnInput(*out) && r.coverSeen && o.BootInputReleased() {
+		r.QuitReq.Store(true)
+		o.Quit()
+		return
 	}
 	if now.Sub(r.lastWindow) >= 100*time.Millisecond {
 		r.Maintain(o, now)

@@ -46,6 +46,7 @@ import (
 
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/hostdns"
 )
 
 // FileName is the file in the instance's folder.
@@ -67,6 +68,7 @@ const (
 	KeyNextCPUInvTSC     = "emulator.next_cpu_invariant_tsc"
 	KeyNextGPULowLat     = "emulator.next_gpu_low_latency"
 	KeyNextWindowGPU     = "emulator.next_window_gpu"
+	KeyNextDNS           = "emulator.next_dns"
 	KeySyncIO            = "emulator.sync_io"
 	KeyQoSBoost          = "host.qos_boost"
 	KeyDataPrefetch      = "host.data_prefetch"
@@ -179,6 +181,9 @@ type Settings struct {
 	// on | off, passed to the engine or its window (nextEnv)
 	NextCPUXSave, NextCPUInvariantTSC, NextGPULowLatency, NextWindowGPU string
 	NextAppRoot                                                         bool
+	// NextDNS is where Android's names are looked up: auto (hostdns decides at each start) | off (the engine reads the
+	// computer's list itself) | up to 4 addresses separated by commas
+	NextDNS string
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
 	BakeLibPatches bool
 	// CaptivePortalHTTPSURL is an explicitly pinned URL; "" (auto) leaves the probe to the manager: the guest's own
@@ -226,6 +231,8 @@ type option struct {
 	values []string // the allowed values of a string switch (AutoValue among them)
 	// privateHTTPSURL is file-only: its pinned value is not emitted by Origin, Fixed, or Summary.
 	privateHTTPSURL bool
+	// dnsServers: besides values, the switch takes DNS server addresses separated by commas (hostdns.ParseList).
+	dnsServers bool
 	// list: a list of package names, written in the file as an array of strings and kept here as one string, the names
 	// joined by commas ("" for none); the variable holds them separated by commas, 0 for none
 	list bool
@@ -266,7 +273,7 @@ var translatorAuto = translatorAutoFor(engine.Next.Runtime().Process)
 type platformAuto struct{ value, name string }
 
 func translatorAutoFor(p engine.ProcessModel) platformAuto {
-	if p == engine.WindowsNextProcess {
+	if p == engine.WindowsNextProcess || p == engine.LinuxNextProcess {
 		return platformAuto{"digitalis", "Digitalis"}
 	}
 	return platformAuto{"google", "Google"}
@@ -445,6 +452,16 @@ var options = []option{
 		field: func(s *Settings) any { return &s.NextWindowGPU },
 	},
 	{
+		key: KeyNextDNS, values: []string{AutoValue, "off"}, auto: AutoValue, dnsServers: true,
+		autoZh: "开机前检查，优先用电脑自带的 DNS", autoEn: "checked before each start, the computer's own DNS first",
+		zh: "安卓解析域名用的 DNS（只在 Windows 上）。auto：开机前检查电脑自带的 DNS，跳过没有回应的，全都没有回应时改用常用的公共 DNS。" +
+			"off：不检查，由模拟器直接用电脑的第一个 DNS。安卓里打不开网页、电脑却能上网时，可以固定写一个 DNS 试试。",
+		en: "The DNS servers Android looks names up with (Windows only). auto: check the computer's DNS servers before each " +
+			"start, skip those that do not answer, and use a common public one when none does. off: no check, the emulator uses " +
+			"the computer's first DNS server. If pages do not open in Android while the computer is online, try a fixed server.",
+		field: func(s *Settings) any { return &s.NextDNS },
+	},
+	{
 		key: KeyNextKernelSU, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
 		zh:    "新引擎 Google Play 镜像开机加载 KernelSU，允许 adb shell 使用 root，默认不给应用。改成 off 可用原版系统，跳过需要 root 的开机步骤。",
 		en:    "Load KernelSU on the next engine's Google Play image. The adb shell gets root access. Apps get none by default. Set off to boot the stock system and skip steps that require root.",
@@ -459,11 +476,8 @@ var options = []option{
 	{
 		key: KeyNextTranslator, values: []string{AutoValue, "google", "digitalis"},
 		auto: translatorAuto.value, autoZh: translatorAuto.name, autoEn: translatorAuto.name,
-		zh: "新引擎 Google Play 实例的 ARM64 转译层，冷启动后生效。Windows 上 Digitalis 用不了时自动改用 Google，装了执行桥的实例继续用执行桥。" +
-			"Linux 上用 Digitalis 还需安装组件并显式设置 next_kernelsu = \"on\"，这会允许 adb shell 使用 root。",
-		en: "The ARM64 translator of the next engine's Google Play instances. Takes effect on the next cold boot. On Windows, " +
-			"Google is used when Digitalis is unavailable, and an instance with the execution bridge keeps the bridge. On Linux, " +
-			"Digitalis also needs its files installed and next_kernelsu = \"on\" set explicitly, which gives adb shell root access.",
+		zh:    `新引擎 Google Play 实例的 ARM64 转译层，冷启动后生效。自动模式优先使用 Digitalis，用不了时改用 Google。Linux 上会为通过校验的 Digitalis 自动加载 KernelSU，允许 adb shell 使用 root。设为 google 可使用原生转译，设 next_kernelsu = "off" 可关闭 KernelSU。Windows 上装了执行桥的实例继续用执行桥。`,
+		en:    `ARM64 translator for Google Play instances on the new engine. Auto prefers Digitalis and falls back to Google. On Linux, verified Digitalis loads KernelSU automatically, giving adb shell root access. Set google for stock translation or next_kernelsu = "off" to disable KernelSU. Changes take effect on the next cold boot. Windows instances with the execution bridge keep using it.`,
 		field: func(s *Settings) any { return &s.NextTranslator },
 	},
 	{
@@ -1130,6 +1144,10 @@ func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
 		return "", false, false
 	}
 	s := strings.ToLower(strings.TrimSpace(string(v.Data)))
+	if o.dnsServers && !slices.Contains(o.values, s) {
+		s, ok := hostdns.ParseList(s)
+		return s, false, ok
+	}
 	return s, false, slices.Contains(o.values, s)
 }
 
@@ -1146,6 +1164,9 @@ func allowed(o option) string {
 	q := make([]string, len(o.values))
 	for k, v := range o.values {
 		q[k] = strconv.Quote(v)
+	}
+	if o.dnsServers {
+		q = append(q, `英文双引号括起来的 DNS 地址，比如 "8.8.8.8"，多个用英文逗号隔开，最多 4 个`)
 	}
 	return strings.Join(q, " / ")
 }
@@ -1196,7 +1217,7 @@ func inTemplate(o option, k engine.Kind) bool {
 	switch o.key {
 	case KeyNextLinkerAlias:
 		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
-	case KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU:
+	case KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU, KeyNextDNS:
 		return k == engine.Next && k.Runtime().Process == engine.WindowsNextProcess
 	case KeyNextTranslator, KeyNextSystemGPUMem, KeyNextGPUCheck:
 		return k == engine.Next && k.Runtime().Process != engine.DarwinNextProcess
@@ -1240,6 +1261,10 @@ func (o option) pinHint() (zh, en string) {
 		return fmt.Sprintf("auto 现在是：%s。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 或 false 表示一个都不要，写 true 表示跟随推荐。", o.autoText()),
 			fmt.Sprintf("auto is now: %s. To pin it, write a list of package names, such as [\"com.hypergryph.arknights\"], "+
 				"which replaces the recommended list as a whole; [] or false means none, true follows the recommendation.", o.autoTextEn())
+	case o.dnsServers:
+		return fmt.Sprintf("auto 现在是：%s。想固定就写 DNS 地址，比如 \"8.8.8.8\"，多个用英文逗号隔开，最多 4 个；写 \"off\" 不检查。", o.autoText()),
+			fmt.Sprintf("auto is now: %s. To pin it, write DNS server addresses such as \"8.8.8.8\", up to 4, separated by "+
+				"commas; \"off\" turns the check off.", o.autoTextEn())
 	case o.values != nil:
 		var fixed []string
 		for _, v := range o.values {

@@ -59,7 +59,14 @@ var (
 
 // setupNew binds the guest and current instance to one provisioning transaction.
 func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateRequest, lock *host.FileLock) (info *InstanceInfo, retErr error) {
-	defer lock.Unlock()
+	defer func() {
+		lock.Unlock()
+		// The setup's own stops never retire adb between boots. Only
+		// recheck after the final shutdown and release of the slot.
+		if retErr == nil {
+			m.cleanupIdleAdb(ctx, adbCleanupTimeout)
+		}
+	}()
 	defer func() {
 		if retErr != nil {
 			retErr = m.withCreateErrorState(i, retErr, true)

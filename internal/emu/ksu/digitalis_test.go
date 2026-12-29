@@ -46,12 +46,12 @@ func TestDigitalisArchive(t *testing.T) {
 		t.Fatalf("digest %q, err %v", got, err)
 	}
 	write("SHA256SUMS", manifest+"broken line\n")
-	if _, err := loadDigitalis(r, dir); err == nil {
+	if _, err := loadDigitalis(r, dir, true); err == nil {
 		t.Fatal("accepted malformed manifest")
 	}
 	write("SHA256SUMS", manifest)
 	write(digitalisLibrary, "modified")
-	if _, err := loadDigitalis(r, dir); err == nil {
+	if _, err := loadDigitalis(r, dir, true); err == nil {
 		t.Fatal("accepted a changed file")
 	}
 	data, err := stock.bundle.archive()

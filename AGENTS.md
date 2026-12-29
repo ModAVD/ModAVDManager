@@ -11,6 +11,7 @@
 - 根目录的 `main.go` 是命令行和 MCP 服务 `modavd.exe` 的入口，`cmd/modavd-gui/` 是图形管理器 `ModAVD.exe` 的入口，`cmd/modavd-proxyd/` 是装进实例里的按应用代理（客体一侧，Linux），`cmd/modavd-preinit/` 是安卓 17 开机时最先跑的小程序（客体一侧，Linux）。`internal/` 是它们的实现，一个文件夹一个包：主要的包各管什么见[开发指南的包说明表](docs/zh/development.md#主要内部包internal)，表里没有的用 `go doc ./internal/<包名>` 看。
 - 新增、移动或审查 `internal/emu` 代码和测试时，按[模拟器目录维护流程](.AGENT/skills/maintain-emu-layout/SKILL.md)选择功能包，核对根包职责、索引与依赖。
 - `build.ps1` 负责构建（输出 `out\tools\modavd.exe`、`out\ModAVD.exe`），`changelog.d/` 保存发版条目（见 `changelog.d/README.md`），`scripts/` 放页面脚本的 Node 测试、仓库检查和测量脚本。
+- `tests/verify/` 放 Windows 磁盘整理的验证脚本和配套离线测试，运行方法见[磁盘整理契约](docs/protocols/COMPACT.md)。
 - 使用和开发说明放 `docs/zh/` 和 `docs/en/`，只讲一个包的写在那个包的 README。设计文档和[管理器图标的使用限制](docs/architecture/ui-assets.md)放 `docs/architecture/`。`docs/` 根下已有的几份（翻译指南、界面文案、组件发版）留在原处。
 - 协议、文件格式这类几处代码都要守的契约放 `docs/protocols/`。[macOS 更新包约定](docs/macos/MACOS.md)放 `docs/macos/`，HTTP 接口写在 `internal/ui/API.md` 和 `API.en.md`。
 - Wails v3 单独升级，不并入每月的 Go 模块依赖更新；升级后按[升级 Wails 后核对](docs/zh/development.md#升级-wails-后核对)重新验证。

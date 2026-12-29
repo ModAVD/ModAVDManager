@@ -2,6 +2,7 @@ package bootcount
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,12 +15,15 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/buildinfo"
 	"modavd/internal/errs"
 )
 
 // fixture points the package at an own settings folder, a fixed day and a local server; it returns the bodies got.
 func fixture(t *testing.T, status int) (string, *[][]byte) {
 	t.Helper()
+	t.Setenv("MODAVD_REGRESS_MANAGER", "")
+	t.Setenv("MODAVD_E2E_INSTANCES", "")
 	d := t.TempDir()
 	var got [][]byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -61,7 +65,7 @@ func TestOnlyTheDocumentedFieldsAreSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys := slices.Sorted(maps.Keys(event))
-	if want := []string{"event_id", "fingerprint", "level", "message", "platform", "release", "sdk", "tags", "user"}; !slices.Equal(keys, want) {
+	if want := []string{"environment", "event_id", "fingerprint", "level", "message", "platform", "release", "sdk", "tags", "user"}; !slices.Equal(keys, want) {
 		t.Fatalf("event has %v", keys)
 	}
 	tags := event["tags"].(map[string]any)
@@ -69,11 +73,137 @@ func TestOnlyTheDocumentedFieldsAreSent(t *testing.T) {
 	if want := []string{"android", "arch", "encrypted", "gpu", "result", "system"}; !slices.Equal(keys, want) {
 		t.Fatalf("tags are %v", keys)
 	}
-	if !bytes.Contains(lines[2], []byte(`"user":{"geo":{"country_code":"ZZ"}}`)) || !bytes.Contains(lines[2], []byte(`"infer_ip":"never"`)) {
+	user := event["user"].(map[string]any)
+	id, err := hex.DecodeString(user["id"].(string))
+	wantEnv := development
+	if buildinfo.ReleaseBuild {
+		wantEnv = production
+	}
+	if err != nil || len(id) != 16 || len(user) != 2 || user["id"] == event["event_id"] || event["environment"] != wantEnv {
+		t.Fatalf("unexpected identity or environment: %v", event)
+	}
+	if !bytes.Contains(lines[2], []byte(`"geo":{"country_code":"ZZ"}`)) || !bytes.Contains(lines[2], []byte(`"infer_ip":"never"`)) {
 		t.Fatalf("Sentry would look up the sender: %s", lines[2])
 	}
 	if event["release"] != "modavd@0.55.2" || tags["android"] != "17" || tags["encrypted"] != "no" || tags["gpu"] != "nvidia" || tags["result"] != "ok" {
 		t.Fatalf("event %v", event)
+	}
+}
+
+func TestIdentityAcrossVersionsAndOptOut(t *testing.T) {
+	d, got := fixture(t, 200)
+	next := sample
+	next.DevelopmentRoot = true
+	boot(next)
+	next.Version = "1.0.0"
+	now = func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) }
+	boot(next)
+	t.Setenv("MODAVD_REGRESS_MANAGER", "private-path")
+	boot(next)
+	boot(next)
+	if len(*got) != 3 {
+		t.Fatalf("got %d reports", len(*got))
+	}
+	id := func(i int, env string) string {
+		t.Helper()
+		var event struct {
+			Environment string
+			User        struct{ ID string }
+		}
+		body := (*got)[i]
+		if err := json.Unmarshal(bytes.Split(body, []byte("\n"))[2], &event); err != nil ||
+			event.Environment != env || event.User.ID == "" || bytes.Contains(body, []byte("private-path")) {
+			t.Fatalf("unexpected event: %s", body)
+		}
+		return event.User.ID
+	}
+	first := id(0, development)
+	if id(1, development) != first || id(2, testEnvironment) == first {
+		t.Fatal("IDs should persist within an environment only")
+	}
+	if err := SetEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	for _, env := range []string{development, testEnvironment} {
+		if _, err := os.Stat(idPath(d, env)); !os.IsNotExist(err) {
+			t.Fatal("ID remained after opt-out", env, err)
+		}
+	}
+	t.Setenv("MODAVD_REGRESS_MANAGER", "")
+	next.Result = errs.Timeout
+	boot(next)
+	if _, err := os.Stat(idPath(d, development)); !os.IsNotExist(err) {
+		t.Fatal("ID recreated while off")
+	}
+	if err := SetEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	boot(next)
+	if len(*got) != 4 || id(3, development) == first {
+		t.Fatal("expected a fresh ID after opt-in")
+	}
+}
+
+func TestEnvironmentAndConcurrentClaims(t *testing.T) {
+	d, _ := fixture(t, 200)
+	if environment(true, false) != production || environment(false, false) != development || environment(true, true) != development {
+		t.Fatal("wrong release or development environment")
+	}
+	t.Setenv("MODAVD_E2E_INSTANCES", "private-path")
+	if environment(true, false) != testEnvironment || environment(false, true) != testEnvironment {
+		t.Fatal("regression runs must take precedence")
+	}
+	ids := make(chan string, 2)
+	for _, result := range []string{OK, errs.Timeout} {
+		go func() {
+			b := sample
+			b.Result = result
+			id, err := claim(b, production)
+			if err != nil {
+				t.Error(err)
+			}
+			ids <- id
+		}()
+	}
+	first, second := <-ids, <-ids
+	if first == "" || first != second {
+		t.Fatal("concurrent first claims did not share an ID")
+	}
+	if _, err := os.Stat(filepath.Join(d, sentDir, "2026-12-21", "android17-encrypted-no-ok")); err != nil {
+		t.Fatal("production must retain the old daily marker", err)
+	}
+	if other, err := claim(sample, development); err != nil || other == first {
+		t.Fatal("development and production should be independent", err)
+	}
+}
+
+func TestDamagedIDIsNeverSent(t *testing.T) {
+	d, got := fixture(t, 200)
+	if err := os.WriteFile(idPath(d, development), bytes.Repeat([]byte("X"), 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := sample
+	b.DevelopmentRoot = true
+	boot(b)
+	if len(*got) != 0 {
+		t.Fatal("reported with invalid stored identity")
+	}
+}
+
+func TestOptOutDuringCollection(t *testing.T) {
+	d, got := fixture(t, 200)
+	Go(func() (Boot, bool) {
+		if err := SetEnabled(false); err != nil {
+			t.Error(err)
+		}
+		return sample, true
+	})
+	pending.Wait()
+	if len(*got) != 0 {
+		t.Fatal("reported after opt-out")
+	}
+	if ids, err := filepath.Glob(filepath.Join(d, "boot-count-*.id")); err != nil || len(ids) != 0 {
+		t.Fatal("unexpected IDs after opt-out", ids, err)
 	}
 }
 

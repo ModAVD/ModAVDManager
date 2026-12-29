@@ -2,7 +2,7 @@
 
 python scripts/test_resolution_guards.py --go <go.exe> --out <result.json>
 All named tests must pass without overlays first. Each variant must then
-compile and fail only its named behavior test.
+compile and fail its named behavior test at the expected assertions.
 """
 from __future__ import annotations
 
@@ -97,6 +97,94 @@ def check_baseline(go: str) -> None:
         print(f"baseline: {package} ({len(tests)} tests)", flush=True)
 
 
+# Several mutations fail the same test, sometimes with the same message.
+# Check each failing subtest and its diagnostic, ignoring line numbers, addresses
+# and the order in which Go iterates over the orientation cases.
+PRESETS = [f"/{preset}/portrait={portrait}" for preset in (0, 1080, 720) for portrait in ("false", "true")]
+
+
+def density_failure(subtest: str) -> str:
+    size = "1080 1920" if subtest.endswith("true") else "1920 1080"
+    return re.escape(f"display = [{size} 240], want [{size} 280]")
+
+
+def missing_resolution(prefix: str, suffix: str = ""):
+    # For "update requests" only the first request should have a resolution.
+    return [("", re.escape(prefix) + r"\{(?:(?!\} \{).)*\bResolution:<nil>(?=[ }]).*\}" + suffix)]
+
+
+def rejected_tap(x: int, y: int, size: str) -> str:
+    return (r'POST /api/instances/3/input: status 400, want 200; body .*"code":"invalid_argument".*'
+            + re.escape(f"({x}, {y})") + ".*" + size + ".*")
+
+
+# Source of the assertion and (subtest suffix, expected message) pairs.
+FAILURES = {
+    "new default": ("resolution", [(s, "resolution = 720") for s in PRESETS if s.startswith("/0/")]),
+    "1080 density": ("resolution", [(s, density_failure(s)) for s in PRESETS]),
+    "portrait recognition": ("resolution", [
+        ("/portrait_1080", re.escape("display = [720 1280 240], want [1080 1920 280]")),
+    ]),
+    "orientation fallback": ("resolution", [
+        ("", re.escape(r'"hw.lcd.width=720\nhw.lcd.height=1280\n": landscape')),
+        ("", re.escape(r'"hw.initialOrientation=natural\nhw.lcd.width=720\nhw.lcd.height=1280\n": landscape')),
+    ]),
+    "portrait canvas": ("resolution", [
+        (s, re.escape("display = [1280 720 240], want [720 1280 240]" if s.startswith("/720/")
+                      else "display = [1920 1080 280], want [1080 1920 280]"))
+        for s in PRESETS if s.endswith("true")
+    ]),
+    "update persistence": ("resolution", [
+        (s, "resolution = 720" if s.startswith("/720/") else "resolution = 1080") for s in PRESETS
+    ]),
+    "pre-boot preset": ("resolution", [(s, "resolution = 720") for s in PRESETS]),
+    "pre-boot dpi": ("resolution", [("", r'hw\.lcd\.density = "280"')]),
+    "orientation key": ("resolution", [("", "create: 320 landscape")]),
+    "CLI create wiring": ("args", missing_resolution("all options: ")),
+    # Dropping the only option makes the CLI reject the empty request.
+    "CLI update wiring": ("args", missing_resolution("resolution alone: ", r" 没有要改的内容：.*--resolution.*")),
+    "MCP create wiring": ("mcp", missing_resolution("create request ")),
+    "MCP update wiring": ("mcp", missing_resolution("update request ")),
+    "HTTP create wiring": ("http", missing_resolution("create request ")),
+    "HTTP update wiring": ("http", missing_resolution("update requests [", r"\]")),
+    "live display bounds": ("device", [
+        ("/[1920_1080]", rejected_tap(1919, 1079, "720×1280")),
+        ("/[1280_720]", r"POST /api/instances/3/input: status 200, want 400; body \{\}"),
+        ("/[1080_1920]", rejected_tap(1079, 1919, "720×1280")),
+        ("/[720_1280]", rejected_tap(719, 1279, "1920×1080")),
+    ]),
+}
+
+
+def caught(name, test, run, verdicts) -> bool:
+    if run.returncode != 1 or verdicts != [("FAIL", test)]:
+        return False
+    failures = ("[build failed]", "[setup failed]", "panic:", "fatal error:", "signal: ", "Exception 0x", "--- SKIP:")
+    if any(msg in run.stdout for msg in failures):
+        return False
+    source, expected = FAILURES[name]
+    failed = re.findall(r"^[ \t]*--- FAIL: (\S+) \(", run.stdout, re.MULTILINE)
+    if sorted(failed) != sorted({test} | {test + suffix for suffix, _ in expected}):
+        return False
+    pending = expected.copy()
+    current = None
+    for line in run.stdout.splitlines():
+        if line.startswith(("go: failed ", "go: error ", "exit status ", "*** Test killed")):
+            return False
+        if heading := re.match(r"=== (?:RUN|CONT|NAME)\s+(\S+)", line):
+            current = heading[1]
+        elif log := re.match(r"\s+(\S+\.go):\d+: (.*)", line):
+            if log[1] != source + "_test.go":
+                return False
+            for suffix, pattern in pending:
+                if current == test + suffix and re.fullmatch(pattern, log[2]):
+                    pending.remove((suffix, pattern))
+                    break
+            else:
+                return False
+    return not pending
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--go", default="go")
@@ -114,11 +202,9 @@ def main() -> int:
             overlay = scratch / "overlay.json"
             overlay.write_text(json.dumps({"Replace": {str(original): str(changed)}}), "utf-8")
             run, verdicts = run_tests(args.go, package, [test], overlay)
-            failures = ("[build failed]", "[setup failed]", "panic:", "fatal error:", "signal: ", "Exception 0x")
-            caught = (run.returncode == 1 and verdicts == [("FAIL", test)]
-                      and not any(msg in run.stdout for msg in failures))
-            results.append({"variant": name, "test": test, "caught": caught, "output": run.stdout})
-            print(f"{'caught' if caught else 'MISSED'}: {name}", flush=True)
+            ok = caught(name, test, run, verdicts)
+            results.append({"variant": name, "test": test, "caught": ok, "output": run.stdout})
+            print(f"{'caught' if ok else 'MISSED'}: {name}", flush=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", "utf-8")
     return 0 if all(r["caught"] for r in results) else 1

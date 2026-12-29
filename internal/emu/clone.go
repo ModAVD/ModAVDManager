@@ -206,7 +206,7 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	for _, x := range insts {
 		existing[x.Index] = true
 	}
-	dst, err := m.allocator().NextIndex(existing)
+	dst, err := m.allocator().NextIndexAt(existing, req.StorageDir)
 	if err != nil {
 		return nil, err
 	}

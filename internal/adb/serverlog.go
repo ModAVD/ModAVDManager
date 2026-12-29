@@ -1,6 +1,7 @@
 package adb
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -135,7 +136,7 @@ func serverKey(r *root.Root, port int) string {
 }
 
 // rememberServer records who listens on port now, after this process started a server there.
-func (c *Client) rememberServer(port int) {
+func (c *Client) rememberServer(port int, client host.Process) {
 	pid, ok, err := host.ListenerPID(port)
 	if err != nil || !ok || pid == 0 {
 		return
@@ -143,10 +144,67 @@ func (c *Client) rememberServer(port int) {
 	s := startedServer{pid: pid, at: time.Now()}
 	if p, found := host.FindProcess(pid); found {
 		s.created = p.Created
+		if port == c.Root.AdbServerPort() {
+			c.recordPrivateServer(port, client, p)
+		}
 	}
 	serverState.Lock()
 	serverState.started[serverKey(c.Root, port)] = s
 	serverState.Unlock()
+}
+
+// Remember only this root's private server across CLI processes. A port
+// and executable can be shared, and a copy of the logs in a new root must
+// not grant permission to stop the original. Keep paths out of the record.
+func (c *Client) privateServerRecord() string {
+	return filepath.Join(c.Root.LogsDir(), ".private-adb")
+}
+
+func (c *Client) privateServerIdentity(port int, p host.Process) string {
+	return fmt.Sprintf("%d %d %d %x\n", port, p.PID, p.Created, sha256.Sum256([]byte(filepath.Clean(c.Root.Dir))))
+}
+
+func (c *Client) recordPrivateServer(port int, client, p host.Process) {
+	if client.PID == 0 || !privateServerChild(client, p) || p.Created == 0 || !isAdbName(p.Name) {
+		return
+	}
+	f, err := os.CreateTemp(c.Root.LogsDir(), ".private-adb-")
+	if err != nil {
+		return
+	}
+	defer os.Remove(f.Name())
+	_, err = f.WriteString(c.privateServerIdentity(port, p))
+	if closeErr := f.Close(); err == nil && closeErr == nil {
+		_ = os.Rename(f.Name(), c.privateServerRecord())
+	}
+}
+
+func (c *Client) ownsIdleServer(port int) bool {
+	pid := c.ServerPID()
+	p, ok := identityProcess(pid)
+	if !ok || p.Created == 0 || !isAdbName(p.Name) {
+		return false
+	}
+	exe, err := p.ImagePath()
+	if err != nil || !sameExecutable(exe, c.Root.AdbExe()) {
+		return false
+	}
+	f, err := root.OpenShared(c.privateServerRecord())
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 128))
+	return err == nil && string(b) == c.privateServerIdentity(port, p) && c.ServerPID() == pid
+}
+
+func sameExecutable(exe, want string) bool {
+	actual, err := os.Stat(exe)
+	if err != nil {
+		return false
+	}
+	expected, err := os.Stat(want)
+	return err == nil && os.SameFile(actual, expected)
 }
 
 // forgetServer drops what rememberServer recorded: a server this process stops on purpose (RestartServer) is not
