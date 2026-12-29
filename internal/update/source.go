@@ -85,6 +85,7 @@ type release struct {
 	githubRoutes  []string // ordered prefixes for this operation, never persisted
 	githubAssetID int64
 	githubToken   string
+	localPath     string // --package: the caller's zip, never written or removed
 }
 
 // target is the release as state.json's "target" (the MirrorChyan URL, which is good for one download, is never
