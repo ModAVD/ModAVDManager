@@ -567,7 +567,7 @@ func TestMatchesProductionInstance(t *testing.T) {
 	if len(keys) < 3 || strings.Join(keys[:3], ",") != "memoryMb,initialized,createdAt" {
 		t.Errorf("production meta keys %v", keys)
 	}
-	if got := strings.Join(r.InstanceMeta(1).Keys(), ","); got != "memoryMb,initialized,createdAt,dataDiskMode" {
+	if got := strings.Join(r.InstanceMeta(1).Keys(), ","); got != "memoryMb,initialized,createdAt,dataDiskMode,sound" {
 		t.Errorf("meta keys %s", got)
 	}
 }
@@ -1172,7 +1172,7 @@ func TestUpdateTitleAndApplied(t *testing.T) {
 	}
 }
 
-// TestUpdateSound: the sound mode (ModAVD/ModAVD#373) is off for a new instance, and Update writes it to
+// TestUpdateSound: the sound mode (ModAVD/ModAVD#373) is window for a new instance, and Update writes it to
 // instances.<i>.sound as a string and config.ini's hw.audioInput / hw.audioOutput as a windowed boot has them, in
 // place, nothing else of config.ini changing; applied has the mode string.
 func TestUpdateSound(t *testing.T) {
@@ -1180,7 +1180,7 @@ func TestUpdateSound(t *testing.T) {
 	if _, err := Create(r, 0, CreateOptions{MemoryMB: 4096, CPU: 4, DataPartitionGB: 64, FPS: 60}); err != nil {
 		t.Fatal(err)
 	}
-	if m := SoundModeMeta(r.InstanceMeta(0)); m != SoundOff {
+	if m := SoundModeMeta(r.InstanceMeta(0)); m != SoundWindow {
 		t.Fatalf("a new instance has sound %q", m)
 	}
 	before := string(readFile(t, ConfigPath(r, 0)))
@@ -1571,7 +1571,7 @@ func TestCreateKeepsOtherMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "{\r\n  \"a\": 1,\r\n  \"instances\": {\r\n    \"2\": {\r\n      \"x\": true\r\n    },\r\n    \"0\": {\r\n" +
-		"      \"memoryMb\": 3072,\r\n      \"initialized\": false,\r\n      \"createdAt\": \"2026-10-28T16:00:00\",\r\n      \"dataDiskMode\": \"auto\"\r\n" +
+		"      \"memoryMb\": 3072,\r\n      \"initialized\": false,\r\n      \"createdAt\": \"2026-10-28T16:00:00\",\r\n      \"dataDiskMode\": \"auto\",\r\n      \"sound\": \"window\"\r\n" +
 		"    }\r\n  },\r\n  \"b\": [\r\n    1000.0\r\n  ]\r\n}"
 	if got := string(readFile(t, r.MetadataPath())); got != want {
 		t.Fatalf("got %q", got)
@@ -1592,7 +1592,7 @@ func TestCreateMarksCreating(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "{\r\n  \"instances\": {\r\n    \"0\": {\r\n      \"memoryMb\": 3072,\r\n      \"initialized\": false,\r\n" +
-		"      \"createdAt\": \"2026-11-02T21:00:00\",\r\n      \"dataDiskMode\": \"auto\",\r\n      \"creationState\": \"creating\"\r\n    }\r\n  }\r\n}"
+		"      \"createdAt\": \"2026-11-02T21:00:00\",\r\n      \"dataDiskMode\": \"auto\",\r\n      \"sound\": \"window\",\r\n      \"creationState\": \"creating\"\r\n    }\r\n  }\r\n}"
 	if got := string(readFile(t, r.MetadataPath())); got != want {
 		t.Fatalf("got %q", got)
 	}

@@ -1,7 +1,7 @@
 // The update of ModAVD (internal/ui/API.md 更新): what the settings page says about it and does. No DOM of its own but the mark in the
 // top bar; the page is pane-manager.js.
 
-import { S, update } from './store.js';
+import { S, update, hostCan } from './store.js';
 import { T } from './copy.js';
 import { api } from './api.js';
 import { activeJob, latestJob, startJob } from './diagnostics.js';
@@ -48,6 +48,8 @@ export function renderUpdatePill(pill) {
 const leaving = () => !!latestJob('update')?.result?.handoff; // the new version is being put in place: this window is about to close
 const taken = () => !!pending || !!S.update?.checking || !!activeJob('update') || leaving();
 export const updateBusy = () => !S.update || taken();
+// nothing to ask or to press here: the platform has no update, or the root is not the Linux package that this manager could replace
+export const updateByHand = () => !hostCan('update') || !!(S.update?.linux_package && !S.update.can_install);
 
 async function run(request, action) {
   if (taken()) return false;
@@ -69,7 +71,7 @@ async function run(request, action) {
 export const checkUpdate = () => run({ kind: 'check' }, () => api.post('/api/update/check').then(onUpdate));
 // confirmed: the running instances the user agreed to have shut down. One that was started since is not among them: the server
 // shuts down nothing then
-export const installUpdate = (confirmed) => (installable(S.update) ? run({ kind: 'install' }, () => startJob(api.post('/api/update/apply', { confirmed }))) : false);
+export const installUpdate = (confirmed) => (installable(S.update) ? run({ kind: 'install' }, () => startJob(api.post('/api/update/apply', { confirmed, ...(S.update.linux_package && { package_id: S.update.package_id }) }))) : false);
 async function save(body, kind = 'settings') {
   const done = await run({ kind, source: body.source, channel: body.channel }, () => api.post('/api/update/settings', body).then(onUpdate));
   // A version check never contacts the GitHub download mirror.

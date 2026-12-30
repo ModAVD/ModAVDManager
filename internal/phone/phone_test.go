@@ -1224,11 +1224,15 @@ func TestInput(t *testing.T) {
 	const path = "/r/instances/0/input"
 	step := func() { f.clock.add(time.Second) }
 	for body, want := range map[string]string{
-		`{"type":"tap","x":0.5,"y":1}`:                                       "tap 0 0.5 1",
-		`{"type":"swipe","x":0,"y":0.25,"to_x":1,"to_y":0.75,"ms":200}`:      "swipe 0 0 0.25 1 0.75 200",
-		`{"type":"swipe","x":0.5,"y":0.5,"to_x":0.5,"to_y":0.5,"ms":999999}`: "swipe 0 0.5 0.5 0.5 0.5 5000",
-		`{"type":"key","key":"recents"}`:                                     "key 0 recents",
-		`{"type":"text","text":"你好 😀\n"}`:                                    "text 0 你好 😀\n",
+		`{"type":"tap","x":0.5,"y":1}`:                                                            "tap 0 0.5 1",
+		`{"type":"swipe","x":0,"y":0.25,"to_x":1,"to_y":0.75,"ms":200}`:                           "swipe 0 0 0.25 1 0.75 200",
+		`{"type":"swipe","x":0.5,"y":0.5,"to_x":0.5,"to_y":0.5,"ms":999999}`:                      "swipe 0 0.5 0.5 0.5 0.5 5000",
+		`{"type":"key","key":"recents"}`:                                                          "key 0 recents",
+		`{"type":"typing","ops":[{"key":"backspace","times":3},{"text":"a"},{"key":"enter"}]}`:    "typing 0 [{ 0 backspace 3} {a 0  0} { 0 enter 0}]",
+		`{"type":"touch","layout":"x","fingers":[{"id":7,"x":0,"y":1},{"id":8,"x":0.5,"y":0.5}]}`: "touch 0 true [{7 0 1} {8 0.5 0.5}]",
+		`{"type":"touch","fingers":[]}`:                                                           "touch 0 true []",
+		`{"type":"typing_end"}`:                                                                   "typing_end 0",
+		`{"type":"text","text":"你好 😀\n"}`:                                                         "text 0 你好 😀\n",
 	} {
 		h.want(200, "", "POST", path, body)
 		calls := f.back.called()
@@ -1241,15 +1245,15 @@ func TestInput(t *testing.T) {
 	for _, body := range []string{"", `{}`, `{"type":"tap"}`, `{"type":"tap","x":0.5}`, `{"type":"tap","x":-0.1,"y":0}`, `{"type":"tap","x":1.01,"y":0}`,
 		`{"type":"tap","x":1e999,"y":0}`, `{"type":"tap","x":NaN,"y":0}`, `{"type":"tap","x":"0.5","y":0}`, `{"type":"swipe","x":0,"y":0,"to_x":1,"to_y":2,"ms":10}`,
 		`{"type":"swipe","x":0,"y":0,"to_x":1,"to_y":1}`, `{"type":"swipe","x":0,"y":0,"to_x":1,"to_y":1,"ms":-5}`, `{"type":"swipe","x":0,"y":0,"ms":5}`,
-		`{"type":"key","key":"power"}`, `{"type":"key","key":"KEYCODE_HOME; reboot"}`, `{"type":"key"}`, `{"type":"shell","text":"id"}`, `{"type":"text","text":""}`,
-		`{"type":"text","text":"a\u0000b"}`, `{"type":"text","text":"\u001b[31m"}`, `{"type":"text","text":"` + strings.Repeat("字", maxText+1) + `"}`} {
+		`{"type":"key","key":"power"}`, `{"type":"key","key":"KEYCODE_HOME; reboot"}`, `{"type":"key"}`, `{"type":"shell","text":"id"}`, `{"type":"typing"}`, `{"type":"touch","fingers":[{"id":1,"x":1.1,"y":0}]}`, `{"type":"touch","fingers":[{"id":1,"x":0,"y":0},{"id":1,"x":0,"y":0}]}`, `{"type":"touch","fingers":[{"id":1},{"id":2},{"id":3},{"id":4},{"id":5},{"id":6}]}`, `{"type":"typing","ops":[]}`, `{"type":"typing","ops":[{"key":"power"}]}`, `{"type":"typing","ops":[{"text":"\u001b"}]}`, `{"type":"text","text":""}`,
+		`{"type":"text","text":"a\u0000b"}`, `{"type":"text","text":"\u001b[31m"}`, `{"type":"text","text":"` + strings.Repeat("字", 2001) + `"}`} {
 		h.want(400, "bad_request", "POST", path, body)
 		step()
 	}
 	if len(f.back.called()) != before {
 		t.Fatalf("something was done: %v", f.back.called()[before:])
 	}
-	h.want(200, "", "POST", path, `{"type":"text","text":"`+strings.Repeat("字", maxText)+`"}`)
+	h.want(200, "", "POST", path, `{"type":"text","text":"`+strings.Repeat("字", 2000)+`"}`)
 	for _, code := range []string{"no_field", "ime_window", "ime_unavailable"} {
 		f.back.err = Refuse(409, code)
 		h.want(409, code, "POST", path, `{"type":"text","text":"x"}`)
@@ -1274,7 +1278,7 @@ func TestTwentyInputsASecond(t *testing.T) {
 	// and not more than a few at the same time
 	f.clock.add(time.Minute)
 	for range inputQueue {
-		if no := f.s.allow(id); no != nil {
+		if no := f.s.allow(id, false); no != nil {
 			t.Fatal(no)
 		}
 	}

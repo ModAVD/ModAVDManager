@@ -160,16 +160,11 @@ jobs:
         with:
           go-version: ${{ needs.validate.outputs.go }}
           cache: false
-      - name: Native GTK 3 / WebKitGTK 4.1 and virtual display
+      - id: native
+        name: Build, test and unpack the programs; run them without a display, with a browser and in an empty chroot
         run: |
           set -eu
           test "$(uname -m)" = x86_64
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth xdotool dbus-daemon unzip
-      - id: native
-        name: Build, test and unpack both entry points; run GTK, browser handoff and CLI without GTK
-        run: |
-          set -eu
           python3 -B -I scripts/build_component.py linux-x64 --version "$M" --revision "$REV" --output "$RUNNER_TEMP/accepted/ModAVDManager-$M-linux-x64.zip"
       - id: digest
         run: python3 -B -I scripts/component_release.py job-digest "$RUNNER_TEMP/accepted/ModAVDManager-$M-linux-x64.zip"
@@ -179,30 +174,6 @@ jobs:
           path: ${{ runner.temp }}/accepted/*.zip
           if-no-files-found: error
           compression-level: 0
-
-      - id: linux_screenshot
-        name: PR only - inspect the unpacked GTK window in an isolated Xvfb session
-        if: github.event_name == 'pull_request'
-        run: |
-          set -euo pipefail
-          # A slow mirror once held the 61 MB font until the job's timeout. Each try continues what is there.
-          packages=(imagemagick python3-pil fonts-noto-cjk)
-          for _ in 1 2 3; do
-            sudo timeout 180 apt-get install -y --download-only --no-install-recommends "${packages[@]}" && break
-          done
-          sudo apt-get install -y --no-download --no-install-recommends "${packages[@]}"
-          view="$(mktemp -d "$RUNNER_TEMP/manager-linux-view.XXXXXXXX")"
-          unzip -q "$RUNNER_TEMP/accepted/ModAVDManager-$M-linux-x64.zip" -d "$view/payload"
-          dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1024x24 -nolisten tcp' \
-            /usr/bin/python3 -B -I scripts/linux_component_smoke.py "$view/payload/modavd-gui" "$view/state" \
-            --screenshot "$RUNNER_TEMP/linux-screenshot/manager-linux-gtk.png"
-      - name: Keep only the isolated Linux Manager window PNG outside release assets
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'pull_request'
-        with:
-          name: preview-linux-manager-screenshot
-          path: ${{ runner.temp }}/linux-screenshot/manager-linux-gtk.png
-          if-no-files-found: error
 
       # An accepted build with a missing digest/upload is a broken release, NOT an optional omission.
       - id: result

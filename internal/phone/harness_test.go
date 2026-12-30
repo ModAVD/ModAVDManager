@@ -25,6 +25,7 @@ import (
 
 	"modavd/internal/logx"
 	"modavd/internal/remotemodule"
+	"modavd/internal/typing"
 )
 
 // The tests never open a port: the server listens in a network of its own, in memory, where a connection may come from
@@ -190,9 +191,16 @@ func (b *fakeBackend) Swipe(_ context.Context, i int, x, y, toX, toY float64, ms
 func (b *fakeBackend) Key(_ context.Context, i int, key string) error {
 	return b.call("key %d %s", i, key)
 }
-func (b *fakeBackend) Text(_ context.Context, i int, text string) error {
-	return b.call("text %d %s", i, text)
+func (b *fakeBackend) Type(_ context.Context, i int, ops []typing.Op) error {
+	if len(ops) == 1 && ops[0].Text != "" {
+		return b.call("text %d %s", i, ops[0].Text)
+	}
+	return b.call("typing %d %v", i, ops)
 }
+func (b *fakeBackend) Touch(_ context.Context, i int, device string, fingers []Finger, _ ScreenCheck) error {
+	return b.call("touch %d %t %v", i, device != "", fingers)
+}
+func (b *fakeBackend) TypingDone(i int) { b.call("typing_end %d", i) }
 
 func prefixes(list ...string) []netip.Prefix {
 	var out []netip.Prefix

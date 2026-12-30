@@ -3,12 +3,10 @@
 package game
 
 import (
-	"os"
-	"strings"
-
 	"modavd/internal/engine"
+	"modavd/internal/root"
 )
 
 func Supported(bool) bool {
-	return engine.Next.Runtime().Window == engine.WindowManager && strings.TrimSpace(os.Getenv("DISPLAY")) != ""
+	return engine.Next.Runtime().Window == engine.WindowManager && root.CurrentPlatform().X11Display()
 }

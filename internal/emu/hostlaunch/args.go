@@ -12,6 +12,7 @@ import (
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/guestctl"
 	"modavd/internal/root"
 )
 
@@ -118,6 +119,7 @@ type ArgsOptions struct {
 	NextServiceID       string
 	NextDeviceNames     avd.DeviceNames
 	NextDeviceProfile   string
+	NextGraphics        string // the graphics backend chosen for the instance, "" to leave the engine's default alone
 	NextLinkerAlias     bool
 	NextDigitalis       string
 	PreviousDigitalis   string
@@ -126,10 +128,11 @@ type ArgsOptions struct {
 	NextMinitouch       bool   // allow adb shell to write only the primary touchscreen on this Next boot
 	NextSystemGPUMemory bool   // let the guest allocate graphics memory from every heap, not only the device-local ones
 	NextWiFi            bool   // give this Next boot a second NIC that the guest module turns into Wi-Fi
+	NextControl         string // file name of the control socket in the launcher's folder (guestctl); "" for none
 	Headless            bool   // no window
 	Sound               bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
 	SavePath            string // -save-path; "" leaves it out
-	GPUMode             string // config.ini hw.gpu.mode; only the new engine reads it (NextGPU)
+	GPUMode             string // avd.Instance.GPUMode; only the new engine reads it (NextGPU)
 }
 
 // tscNoWatchdogArgs keeps the guest on the TSC clocksource for the whole run (ModAVD/ModAVD#110). WHPX gives the
@@ -187,9 +190,16 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 	// The launcher puts each -append value on the guest kernel command line as it is (launch_qemu/kernel_device.cc);
 	// one value holds all of ours.
 	var boot []string
+	rendererFeatures := nextRendererFeatures
 	if o.NextPlay {
 		boot = append(boot, fmt.Sprintf("sysctl.vm.dirty_expire_centisecs=%d sysctl.vm.dirty_writeback_centisecs=%d", guesttune.DirtyExpireCs, guesttune.DirtyWritebackCs))
 		if o.NextRamdisk != "" {
+			if o.NextGraphics == engine.GraphicsOpenGL {
+				// The API 37 image needs GuestAngle with Minigbm, so the feature stays on. This one gives the guest the
+				// host's OpenGL as well, for the driver that the boot argument selects.
+				rendererFeatures += ";GuestVulkanOnly:disabled"
+				boot = append(boot, avd.OpenGLBootArg)
+			}
 			if avd.DeviceNamesSupported(process) {
 				boot = append(boot, strings.Fields(o.NextDeviceNames.BootArgs())...)
 			}
@@ -222,6 +232,9 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 	if o.NextPlay && o.NextRamdisk != "" {
 		args = append(args, "-ramdisk", o.NextRamdisk)
 	}
+	if o.NextGraphics == engine.GraphicsVulkan {
+		args = append(args, "-feature", "GuestAngle,Vulkan")
+	}
 	if !o.Sound {
 		// -no-audio, not -audio none: the new launcher still turns the mixer on
 		// with -audio none.
@@ -250,7 +263,7 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 		"-feature", "-WiFiPacketStream",
 		"-feature", "-BluetoothEmulation",
 		"-feature", "-Uwb",
-		"-renderer-features", nextRendererFeatures,
+		"-renderer-features", rendererFeatures,
 	)
 	if o.NextSystemGPUMemory {
 		// The launcher turns this on for AMD GPUs. KVM needs it, WHPX does not. It hides the memory types that are not
@@ -280,6 +293,11 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 		qemu = append(qemu, "-netdev", "user,id=modavdwifi,ipv6=off,dhcpstart=10.0.2.16",
 			"-device", "virtio-net-pci,netdev=modavdwifi,addr=0x"+contract.NextWiFiSlot)
 	}
+	if o.NextControl != "" && o.NextPlay && o.NextRamdisk != "" && process == engine.WindowsNextProcess {
+		// The launcher splits -qemu on spaces and a socket path is short, so this one is relative (SpawnPlan.Dir).
+		qemu = append(qemu, "-chardev", "socket,id=modavdctl,server=on,wait=off,path="+o.NextControl,
+			"-device", "virtserialport,chardev=modavdctl,name="+guestctl.PortName)
+	}
 	if len(qemu) > 0 {
 		// Unlike Classic, the Next launcher consumes one -qemu value and splits it on spaces.
 		args = append(args, "-qemu", strings.Join(qemu, " "))
@@ -287,7 +305,7 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 	return args, nil
 }
 
-// NextGPU maps config.ini's hw.gpu.mode to the new engine's -gpu value: hardware
+// NextGPU maps avd.Instance.GPUMode to the new engine's -gpu value: hardware
 // rendering is "host", software rendering is "software". auto is refused: it
 // may pick a renderer that has not been verified, so every other setting is
 // refused instead of guessed. swiftshader and swiftshader_indirect are refused

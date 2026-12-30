@@ -112,16 +112,18 @@ def elf_amd64(path):
     return ident[:6] == b"\x7fELF\x02\x01" and ident[18:20] == b"\x3e\x00"
 
 
+LINUX_PROGRAMS = ("modavd", "modavd-gui")
+
+
 def linux(repo, tmp, commit, version, output):
     require(sys.platform == "linux" and platform.machine() == "x86_64", "requires native Linux x64")
     with tree(repo, tmp / "src", commit) as src:
         prepare(src, version)
         out = src / "out/linux-x64"
         env = dict(os.environ, OUT_DIR=str(out), GOTOOLCHAIN="local", GOFLAGS="", GOWORK="off", GOENV="off")
-        run(["pkg-config", "--exists", "gtk+-3.0", "webkit2gtk-4.1"], src, env)
         run(["./build.sh", "all"], src, env)
-        run(["go", "test", "-tags", "gtk3", "./cmd/modavd-gui", "./internal/uiwindow"], src, dict(env, CGO_ENABLED="1"))
-        exes = [out / "modavd", out / "modavd-gui"]
+        run(["go", "test", "./cmd/modavd-gui"], src, dict(env, CGO_ENABLED="0"))
+        exes = [out / name for name in LINUX_PROGRAMS]
         files = {p.name: p for p in exes}
         files.update({"LICENSE": src / "LICENSE", "NOTICE": src / "NOTICE", "README.txt": src / "scripts/linux-component-readme.txt"})
         files.update(license_files(src, exes))
@@ -133,7 +135,7 @@ def linux(repo, tmp, commit, version, output):
             for n, p in sorted(files.items()):
                 entry = zipfile.ZipInfo(n, (1980, 1, 1, 0, 0, 0))
                 entry.create_system = 3
-                entry.external_attr = (stat.S_IFREG | (0o755 if n in ("modavd", "modavd-gui") else 0o644)) << 16
+                entry.external_attr = (stat.S_IFREG | (0o755 if n in LINUX_PROGRAMS else 0o644)) << 16
                 entry.compress_type = zipfile.ZIP_DEFLATED
                 z.writestr(entry, p.read_bytes())
         check_zip(archive, "linux-x64", version, commit)
@@ -144,19 +146,15 @@ def linux(repo, tmp, commit, version, output):
         require(relative == set(files), "unexpected unpacked Linux payload")
         for n in relative:
             mode = (unpack / n).stat().st_mode
-            require(stat.S_IMODE(mode) == (0o755 if n in ("modavd", "modavd-gui") else 0o644), f"incorrect mode: {n}")
+            require(stat.S_IMODE(mode) == (0o755 if n in LINUX_PROGRAMS else 0o644), f"incorrect mode: {n}")
             require(filehash(unpack / n) == filehash(files[n]), f"unpacked file mismatch: {n}")
-        cli, gui = unpack / "modavd", unpack / "modavd-gui"
-        require(all(elf_amd64(p) for p in (cli, gui)), "entry point is not ELF64 x86-64")
-        dyn = run(["ldd", gui], src, capture=True).stdout.decode()
-        print(dyn, flush=True)
-        require("not found" not in dyn and "libgtk-3.so" in dyn and "libwebkit2gtk-4.1.so" in dyn,
-                "GTK/WebKitGTK dependencies not resolved")
-        require("(NEEDED)" not in run(["readelf", "-d", cli], src, capture=True).stdout.decode(), "CLI is not standalone")
+        cli, gui = (unpack / name for name in LINUX_PROGRAMS)
+        for p in (cli, gui):
+            require(elf_amd64(p), "entry point is not ELF64 x86-64")
+            require("(NEEDED)" not in run(["readelf", "-d", p], src, capture=True).stdout.decode(), f"{p.name} is not standalone")
         versions(src, cli, gui, version, env)
-        # Run the extracted GTK and browser modes under a virtual display; this does not start an instance.
-        run(["dbus-run-session", "--", "xvfb-run", "-a", sys.executable, "-B",
-             src / "scripts/linux_component_smoke.py", gui, tmp / "smoke"], src, env, timeout=120)
+        # Run the extracted programs with and without a display; this does not start an instance.
+        run([sys.executable, "-B", src / "scripts/linux_component_smoke.py", gui, tmp / "smoke"], src, env, timeout=240)
         with output.open("xb") as f, archive.open("rb") as stream:
             shutil.copyfileobj(stream, f)
 

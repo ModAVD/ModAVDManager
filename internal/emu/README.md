@@ -15,7 +15,7 @@
 | ADB 等待、进程归属、收养或继续未完成的设置 | [boot](boot/) | [start.go](start.go) 共享同一次启动的锁、进程身份和取消原因 |
 | 宿主启动参数、开机后调优 | [hostlaunch](hostlaunch/) 和 [hostsched](hostsched/) | [afterboot.go](afterboot.go) 将宿主和 [guesttune](guesttune/) 客体步骤编排在一起 |
 | 执行桥的跨重启进度、备份回写、内容核对、游戏名单 | [bridge](bridge/) | [bridge_recovery.go](bridge_recovery.go) 保持原实例的事务锁，[launch.go](launch.go) 前校验后备镜像，[afterboot.go](afterboot.go) 绑定游戏名单写入时机 |
-| 客体桌面、输入法与图形渲染（含 GLES 3.2） | [guesthome](guesthome/)、[guestime](guestime/)、[guesttune](guesttune/) | [facades.go](facades.go) 绑定选定的客体操作；[boot](boot/) 决定首启步骤 |
+| 客体桌面、输入法与图形渲染（含 GLES 3.2） | [guesthome](guesthome/)、[guestime](guestime/)、[guesttune](guesttune/)、[livetouch](livetouch/) | [facades.go](facades.go) 绑定选定的客体操作；[boot](boot/) 决定首启步骤 |
 | 客体库补丁、覆盖层烘焙、linker64 别名、直接链接与准确 SIGSEGV | [guestfix](guestfix/) | [guestfix.go](guestfix.go)、[guestbake.go](guestbake.go)、[facades.go](facades.go) 绑定本轮 ADB、锁和推送；[afterboot.go](afterboot.go) 决定何时执行 |
 | 系统安装器要不要装、失败后怎么恢复 | [installerx](installerx/) | [facades.go](facades.go) 转接 Manager 调用，[bridge.go](bridge.go) 与 [start.go](start.go) 绑定锁、重启与恢复顺序 |
 | KernelSU 启用、ramdisk 证明与 Next 模块 | [ksu](ksu/) | [facades.go](facades.go)、[afterboot_next.go](afterboot_next.go) 绑定本机校验、锁与试启动 |
@@ -56,7 +56,8 @@
 - [guestfix/](guestfix/README.md)：客体库补丁与烘焙规则、linker64 别名、直接链接与准确 SIGSEGV。
 - [guesttune/](guesttune/README.md)：开机后客体设置与 GLES 3.2 图形能力。
 - [guesthome/](guesthome/README.md)：客体桌面安装、迁移和校验。
-- [guestime/](guestime/README.md)：宿主输入法的客体安装与选择。
+- [guestime/](guestime/README.md)：宿主输入法的客体安装与选择，以及没有窗口时的打字通道。
+- [livetouch/](livetouch/README.md)：把页面上的手指实时放到实例的触摸屏上。
 - [installerx/](installerx/README.md)：系统安装器部署、校验与恢复状态机。
 - [ksu/](ksu/README.md)：KernelSU 启用、ramdisk 证明与 Next 模块。
 - [appctl/](appctl/README.md)：APK 安装与启动客体应用。

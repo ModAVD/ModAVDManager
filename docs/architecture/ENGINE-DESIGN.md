@@ -373,6 +373,7 @@ func opsFor(k engine.Kind) engineOps
 | 网络（`setupNetwork`） | 独立实现（只在 Windows 上，Google Play + KernelSU） | 经典的 `mas-wifi-fastpath.sh` 要有虚拟 Wi-Fi 做门面，新引擎的 Wi-Fi 只有 netsim 一种后端，关着 netsim 就没有热点。改为多给一块网卡（`next_wifi`，PCI 插槽 `contract.NextWiFiSlot`），模块在 `post-fs-data.sh` 用镜像自带的 `virt_wifi` 包成 `wlan0`（`ksu/wifi.go`），开机后存一次网络（`SetupNextWiFi`）；安卓因联网检测不通停用它时重新存一次（ModAVD/ModAVD#897）。不改路由，流量直接走这块网卡；建不起来就照旧走 eth0 的移动数据。 |
 | `/sdcard` 等待（`waitSDCard`） | 不做 | 初始化只需要 sync 和关机，不往 /sdcard 写东西。 |
 | 关机前 HOME（`sendHome`）、下载中记录与内核日志（`recordBeforeShutdown`）、下载盘释放 | 不做 | 关机只要 sync 后退出；这些是经典关机流程的附带步骤。 |
+| 不经 adb 的关机通道（`next_control`） | 做（只在 Windows 上，Google Play + KernelSU） | 客体一侧是 ramdisk 里的 `modavd-preinit`：在 init 之前启动，等策略加载后向 KernelSU 申请 `ksu` 域，占住名为 `org.modavd.control` 的 virtio-serial 端口。它不依赖 adbd、模块和 `/data`，所以旧实例第一次开机就有。宿主一侧是 QEMU 开的 AF_UNIX 套接字，放在根目录的 `runtime\next\ctl`，目录只留给当前用户；路径太长或那个盘不支持时放在 `%LOCALAPPDATA%\ModAVD\ctl`。不开 TCP 端口（客体能连到宿主的本机端口）。协议见 `internal/guestctl`。保存、关机先走它，不通再走 adb；system_server 不在时由 init 关机。 |
 | 带窗口开机 | 不做 | 窗口程序是 B6；这次一律按无头开，调用方要窗口时在返回里说明。 |
 
 **按应用代理、应用保活和诊断（E25）**。不改 `post-fs-data.sh` 的时序：需要包管理器、活动事件和 logd 的步骤在

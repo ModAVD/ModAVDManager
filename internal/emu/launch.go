@@ -17,6 +17,7 @@ import (
 	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/guestctl"
 	"modavd/internal/host"
 	"modavd/internal/hostdns"
 	"modavd/internal/instsettings"
@@ -42,6 +43,7 @@ type launchPlan struct {
 	args         []string
 	env          []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch), modavd.toml's (EmulatorEnv), the keymap's
 	logPath      string
+	dir          string // working folder of the launcher when it is not its own (the control socket's)
 	bootReport   *emuboot.PackagedBootReport
 	memoryMB     int
 	nextServices *nextServiceExpect // snapshot of the rooted Next launch, not its later settings
@@ -225,7 +227,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 
-	presentation, err := hostlaunch.ApplyPresentation(m.Root, inst, k, window, m.Log, picturesDir)
+	presentation, err := hostlaunch.ApplyPresentation(m.Root, inst, settings, k, window, m.Log, picturesDir)
 	if err != nil {
 		return nil, err
 	}
@@ -234,10 +236,15 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o.NextServiceID = serviceID
 	if spec.Process == engine.WindowsNextProcess || stock.Profile {
 		o.NextDeviceProfile = inst.DeviceProfile()
-		o.NextDeviceNames = inst.DeviceNames()
+		o.NextDeviceNames = inst.BootDeviceNames(settings)
 		if err := o.NextDeviceNames.Validate(); err != nil {
 			return nil, err
 		}
+	}
+	o.NextGraphics = inst.GraphicsChoice(settings)
+	if o.NextGraphics == engine.GraphicsOpenGL && !stock.OpenGL {
+		m.Log.Warnf("实例 %d 的 OpenGL 图形后端需要 KernelSU，请检查 modavd.toml 的 next_kernelsu，本次使用 Vulkan", i)
+		o.NextGraphics = ""
 	}
 	o.NextLinkerAlias = stock.Linker
 	if stock.Digitalis {
@@ -246,7 +253,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		o.NextDigitalis = digest
 		o.PreviousDigitalis = translator.PreviousDigest()
 	}
-	o.NextHostComposerOff = settings.NextHostComposer == "off"
+	o.NextHostComposerOff = m.nextHostComposerOff(i, spec.Process, settings)
 	o.NextSystemGPUMemory = settings.NextSystemGPUMemory == "on"
 	span := bootTiming(ctx).Begin("balloon-launch-plan")
 	o.NextBalloon = m.nextBalloonEnabled(settings, ramdisk)
@@ -257,6 +264,17 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 	o.NextMinitouch = m.nextMinitouchEnabled(modules, settings, ramdisk)
 	o.NextWiFi = m.nextWiFiEnabled(modules, settings, ramdisk)
+	var dir, socket string
+	if modules && ramdisk != "" && spec.Process == engine.WindowsNextProcess && settings.NextControl == "on" {
+		var err error
+		if socket, err = guestctl.Prepare(m.Root.Dir, i); err != nil {
+			m.Log.Infof("实例 %d 这次开机没有不经 adb 的关机通道: %v", i, err)
+		} else {
+			dir, o.NextControl = filepath.Split(socket)
+		}
+	} else {
+		guestctl.Clear(m.Root.Dir, i)
+	}
 	args, err := launchArgsFor(k, inst, port, memoryMB, o, m.qemuPassthroughArgs(k, inst, settings)...)
 	if err != nil {
 		return nil, err
@@ -284,8 +302,24 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 
 	env := presentation.LogAndEnvironment(inst, k, memoryMB, settings, regionalEnv, args, m.Log)
 	env = append(env, m.hostGPULaunchEnv(ctx, settings.HostGPU)...)
-	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB,
+	if socket != "" {
+		env = append(env, guestctl.EnvSocket+"="+socket)
+	}
+	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, dir: dir, memoryMB: memoryMB,
 		nextRuntime: nextRuntime, nextServices: nextServices, stock: stock}, nil
+}
+
+// The macOS engine takes only its default devices. The setting may come with a modavd.toml from another computer, and
+// must not keep the instance from starting there.
+func (m *Manager) nextHostComposerOff(i int, process engine.ProcessModel, settings instsettings.Settings) bool {
+	if settings.NextHostComposer != "off" {
+		return false
+	}
+	if process == engine.DarwinNextProcess {
+		m.Log.Warnf("实例 %d 的 next_host_composer 在 macOS 上不起作用，本次由宿主拼合画面", i)
+		return false
+	}
+	return true
 }
 
 // Only the Play KernelSU module can load the guest driver. Even a
@@ -348,7 +382,7 @@ func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, ne
 		}
 	}
 	return hostlaunch.Spawn(ctx, m.Root, i, hostlaunch.SpawnPlan{
-		Engine: plan.engine, Args: plan.args, Env: plan.env, LogPath: plan.logPath, PresentPipe: plan.presentPipe,
+		Engine: plan.engine, Args: plan.args, Env: plan.env, LogPath: plan.logPath, Dir: plan.dir, PresentPipe: plan.presentPipe,
 	}, hostlaunch.SpawnEffects{
 		Executable: launcherExe,
 		Environment: func(r *root.Root, selected bool, k engine.Kind, index int, cache string, env ...string) ([]string, error) {

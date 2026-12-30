@@ -282,6 +282,152 @@ func TestSpecDataDisk(t *testing.T) {
 	}
 }
 
+// TestEngineCapsOfEveryHost: what is declared for each platform row, on any computer. A capability that no row
+// declares, or that is missing from a row by mistake, shows as a difference.
+func TestEngineCapsOfEveryHost(t *testing.T) {
+	linuxNext := []string{"known", "boot", "resume", "force_stop", "window_fps", "device_profile", "disk.info"}
+	windowsNext := []string{"known", "clone", "boot", "resume", "play_store", "app_proxy", "proxy_next_boot", "app_keepalive", "diagnostics",
+		"keymap_manage", "storage_dir", "force_stop", "window_show", "window_detach", "window_fps", "app_root", "device_profile", "smart_memory_optimization",
+		"disk.info", "disk.compact", "disk.trim", "disk.download_disk", "disk.grow"}
+	named := map[string]bool{}
+	for _, tc := range []struct {
+		name     string
+		platform root.Platform
+		display  string
+		native   bool // a macOS build with cgo, whatever this computer is
+		kind     engine.Kind
+		want     []string
+	}{
+		{"windows next", root.WindowsPlatform(), "", false, engine.Next, windowsNext},
+		{"windows classic", root.WindowsPlatform(), "", false, engine.Classic, []string{"known", "clone", "boot", "resume", "bridge", "play_store", "kernelsu",
+			"guest_lib_patches", "app_proxy", "app_keepalive", "diagnostics", "gles32", "keymap", "keymap_manage", "force_stop", "window_show",
+			"disk.info", "disk.compact", "disk.trim", "disk.download_disk", "disk.grow"}},
+		{"linux next", root.LinuxPlatform(), ":1", false, engine.Next, append([]string{"window_show", "window_detach"}, linuxNext...)},
+		{"linux next without display", root.LinuxPlatform(), "", true, engine.Next, linuxNext},
+		{"linux classic", root.LinuxPlatform(), ":1", false, engine.Classic, nil},
+		{"macos next", root.DarwinPlatform(), "", true, engine.Next, []string{"known", "boot", "resume", "window_show", "window_detach", "disk.info"}},
+		{"macos next without cgo", root.DarwinPlatform(), "", false, engine.Next, []string{"known", "boot", "resume", "disk.info"}},
+		{"macos classic", root.DarwinPlatform(), "", true, engine.Classic, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DISPLAY", tc.display)
+			got := trueFields(reflect.ValueOf(engineCapsOn(tc.platform, tc.kind, tc.native)), "")
+			want := slices.Sorted(slices.Values(tc.want))
+			if !slices.Equal(got, want) {
+				t.Fatalf("got  %q\nwant %q", got, want)
+			}
+			caps := EngineCapsOn(tc.platform, tc.kind)
+			spec, ok := engine.ForPlatform(tc.platform, tc.kind)
+			var cpu engine.CPURange
+			if ok && tc.kind == engine.Next {
+				cpu = engine.NextCPURange(spec.Process)
+			}
+			if caps.MinCPU != cpu.Min || caps.MaxCPU != cpu.Max || !slices.Equal(caps.CPUChoices, cpu.Choices) ||
+				!slices.Equal(caps.RenderModes, engine.RenderModes(spec.Process)) || !slices.Equal(caps.GraphicsBackends, engine.GraphicsBackends(spec.Process)) {
+				t.Errorf("limits %+v do not match the ones that are checked", caps)
+			}
+			for _, name := range got {
+				named[name] = true
+			}
+		})
+	}
+	every := EngineCaps{}
+	setBools(reflect.ValueOf(&every).Elem())
+	for _, name := range trueFields(reflect.ValueOf(every), "") {
+		if !named[name] {
+			t.Errorf("no platform row declares %s: fill it in EngineCapsOn and name it here", name)
+		}
+	}
+	b, err := json.Marshal(EngineCaps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"force_stop", "window_show", "window_detach", "window_fps", "app_root", "device_profile"} {
+		if !strings.Contains(string(b), `"`+name+`":false`) {
+			t.Errorf("%s is left out when false, which reads as an older manager: %s", name, b)
+		}
+	}
+}
+
+// TestLiveLogcatSupported: Windows collects logcat into files, and macOS has not been tried.
+func TestLiveLogcatSupported(t *testing.T) {
+	for p, want := range map[root.Platform]bool{root.LinuxPlatform(): true, root.WindowsPlatform(): false, root.DarwinPlatform(): false} {
+		b, err := json.Marshal(PlatformInfo(p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(b), `"live_logcat_supported":true`); got != want {
+			t.Errorf("%+v: got %v", p, got)
+		}
+	}
+}
+
+// TestWindowStartReady: whether a start can open a window depends on the display and the window program of this
+// computer, not only on the platform.
+func TestWindowStartReady(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := root.CurrentPlatform()
+	t.Setenv("DISPLAY", ":1")
+	if got := WindowStartReady(r, false); got != p.Windows() {
+		t.Errorf("without a window program: %v", got)
+	}
+	if got := WindowStartReady(r, true); got != (p.Windows() || p.AppleSilicon()) {
+		t.Errorf("with a verified display session: %v", got)
+	}
+	if !p.Linux() {
+		return
+	}
+	layout := r.WindowProgramLayout()
+	for _, file := range layout.RequiredFiles() {
+		path := filepath.Join(layout.Dir, file)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !WindowStartReady(r, false) {
+		t.Error("an installed window program on a desktop cannot open a window")
+	}
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
+	if WindowStartReady(r, false) {
+		t.Error("the window program cannot run without X11 or XWayland")
+	}
+}
+
+// trueFields are the JSON names of v's fields that are true, sorted.
+func trueFields(v reflect.Value, prefix string) (names []string) {
+	for i := range v.NumField() {
+		name, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("json"), ",")
+		switch f := v.Field(i); f.Kind() {
+		case reflect.Bool:
+			if f.Bool() {
+				names = append(names, prefix+name)
+			}
+		case reflect.Struct:
+			names = append(names, trueFields(f, prefix+name+".")...)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func setBools(v reflect.Value) {
+	for i := range v.NumField() {
+		switch f := v.Field(i); f.Kind() {
+		case reflect.Bool:
+			f.SetBool(true)
+		case reflect.Struct:
+			setBools(f)
+		}
+	}
+}
+
 // TestEngineCaps: the page's capabilities are engine.Spec's, for every kind:
 // unknown engines have none. Next supports cloning, Play Store, disk info,
 // offline compaction, trim, the download disk and growth.
@@ -304,7 +450,7 @@ func TestEngineCaps(t *testing.T) {
 		}
 		if !next.Known || !next.Boot || !next.Resume || next.Clone || next.Bridge || next.PlayStore ||
 			next.KernelSU || next.GuestLibPatches || next.AppProxy || next.AppKeepalive ||
-			next.Diagnostics || next.GLES32 || next.Keymap || next.Disk != (EngineDiskCaps{}) {
+			next.Diagnostics || next.GLES32 || next.Keymap || next.Disk != (EngineDiskCaps{Info: true}) {
 			t.Errorf("stock Next capabilities = %+v", next)
 		}
 	} else {
@@ -709,6 +855,7 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 		want += lib.bindCommand()
 	}
 	want += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))
+	want += ksu.NextGuestState
 	profileHook, hadOldPrefix := strings.CutPrefix(afterLinker, want)
 	if !ok || !hadOldPrefix || !strings.Contains(profileHook, "case \" $(cat /proc/cmdline) \" in") ||
 		!strings.HasSuffix(profileHook, "\nesac\n"+ksu.NextWiFi) || !strings.Contains(profileHook, "modavd.model=pixel-11-pro") ||
@@ -1298,7 +1445,7 @@ func usePictures(t *testing.T, dir string) {
 
 // writeInitMetaFixture seeds the ordinary first-boot record for integration tests.
 func writeInitMetaFixture(r *root.Root, i int, ok bool, launcher, renderer string, software bool, gpuMode string, failures []string) error {
-	return emuboot.RecordInitialization(r, i, ok, launcher, renderer, software, gpuMode, failures)
+	return emuboot.RecordInitialization(r, i, ok, launcher, renderer, software, gpuMode, "", failures)
 }
 
 func jsonTruthy(v *jsonord.Value) bool { return contract.JSONTruthy(v) }
@@ -1368,8 +1515,16 @@ func TestStartReportsRefinedFailureAndKeepsPublicCode(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	driverLog := filepath.Join(dir, "driver.log")
+	if err := os.WriteFile(driverLog, []byte("FATAL   | GPU driver is not supported to run avd: `mas_1`. Your `NVIDIA GeForce GTX 750 Ti` GPU has Vulkan API "+
+		"version `1.3.224`, driver version `526.47.0` and is not supported for Vulkan.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	// Verify real wrapping through startFailure, emuboot.WithAdvice and emubridge.RecoveryError preserves sub-codes.
 	beforeBootWrapped := m.startFailure(t.Context(), 1, emuboot.WithAdvice(diag.EmulatorExitedError(1, "1", otherLog), "advice"), string(StatusStarting))
+	crashWrapped := m.startFailure(t.Context(), 1, emuboot.WithAdvice(diag.EmulatorExitedError(1, "3221225477", otherLog), "advice"), string(StatusStarting))
+	driverWrapped := m.startFailure(t.Context(), 1, emuboot.WithAdvice(diag.EmulatorExitedError(1, "1", driverLog), "advice"), string(StatusStarting))
 	whpxWrapped := emubridge.RecoveryError(1, diag.EmulatorExitedError(1, "1", whpxLog), "")
 	ksuWrapped := m.startFailure(t.Context(), 1, errs.WithBootResult(errs.Wrap(errs.LaunchFailed, errs.New(errs.Internal, "ksud"), "新引擎 KernelSU 初始化失败"), errs.BootResultKernelSUSetupFailed), unknownState)
 	setupExitWrapped := errs.WithBootResult(errs.New(errs.LaunchFailed, "开机后设置期间退出"), errs.BootResultEmulatorExitedDuringSetup)
@@ -1383,6 +1538,8 @@ func TestStartReportsRefinedFailureAndKeepsPublicCode(t *testing.T) {
 	}{
 		{"whpx denied", whpxWrapped, errs.LaunchFailed, errs.HypervisorAccessDenied},
 		{"exited before boot", beforeBootWrapped, errs.LaunchFailed, errs.BootResultEmulatorExitedBeforeBoot},
+		{"crashed before boot", crashWrapped, errs.LaunchFailed, errs.BootResultEmulatorCrashedBeforeBoot},
+		{"graphics driver too old", driverWrapped, errs.LaunchFailed, errs.GraphicsDriverTooOld},
 		{"exited during setup", setupExitWrapped, errs.LaunchFailed, errs.BootResultEmulatorExitedDuringSetup},
 		{"kernelsu setup", ksuWrapped, errs.LaunchFailed, errs.BootResultKernelSUSetupFailed},
 		{"data encryption precheck", encWrapped, errs.PrecheckFailed, errs.BootResultPrecheckDataEncryption},
@@ -1492,5 +1649,15 @@ func TestStartBootedSecondRestartBootResult(t *testing.T) {
 	_, err := m.startBooted(t.Context(), 1, StartOptions{nextRestarted: true})
 	if errs.CodeOf(err) != errs.LaunchFailed || errs.BootResultOf(err) != errs.BootResultKernelSUSetupFailed || errs.DetailsOf(err) != nil {
 		t.Fatalf("startBooted second restart: code=%q sub=%q details=%v err=%v", errs.CodeOf(err), errs.BootResultOf(err), errs.DetailsOf(err), err)
+	}
+}
+
+// TestNextCPULimitsAreTheOnesChecked: the numbers of cores that are declared are accepted, the ones beside them are not.
+func TestNextCPULimitsAreTheOnesChecked(t *testing.T) {
+	caps := engineCaps(engine.Next)
+	for n, want := range map[int]bool{caps.MinCPU - 1: false, caps.MinCPU: true, caps.MaxCPU: true, caps.MaxCPU + 1: false} {
+		if _, _, _, err := avd.ValidateOptionsFor(engine.Next, nil, &n, nil); (err == nil) != want {
+			t.Errorf("%d cores: %v", n, err)
+		}
 	}
 }

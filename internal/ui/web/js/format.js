@@ -94,7 +94,7 @@ export function cfgText(cfg, space, full = false) {
   return parts.join(' · ');
 }
 
-// softwareSetting: the user has chosen to render without the graphics card (config.ini hw.gpu.mode; ModAVD/ModAVD#612).
+// softwareSetting: the user has chosen to render without the graphics card (ModAVD/ModAVD#612).
 // Classic writes host there but ignores the setting, an edit to software included.
 export function softwareSetting(inst) {
   return inst.engine === 'next' && String(inst.gpu_mode ?? '').trim().toLowerCase() === 'software';

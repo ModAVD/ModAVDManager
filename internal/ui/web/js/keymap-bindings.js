@@ -1,4 +1,5 @@
 import { h, btn, showError } from './dom.js';
+import { T } from './copy.js';
 import { t } from './i18n.js';
 import { openDialog } from './ui.js';
 
@@ -115,6 +116,7 @@ function actionLabel(a, macro) {
     case 'tap': return t('点按') + ' · ' + a.durationMs + ' ms';
     case 'hold': return t('按住');
     case 'swipe': return t('滑动') + ' · ' + a.durationMs + ' ms';
+    case 'swipeToCursor': return T.keymap.cursorSwipe + ' · ' + a.durationMs + ' ms';
     case 'joystick': return t('摇杆');
     case 'ldPlayerJoystick': return t('方向盘');
     case 'systemKey': return a.key === 'HOME' ? t('Android 主页') : t('Android 返回');
@@ -127,7 +129,7 @@ function actionLabel(a, macro) {
 
 export function bindingPoints(action, macro) {
   if (action.center || action.point) return [action.center || action.point];
-  if (action.from) return [action.from, action.to];
+  if (action.from) return action.to ? [action.from, action.to] : [action.from];
   const steps = macro ? [...macro.onPress, ...(macro.onRelease || [])] : action.steps || [];
   return steps.flatMap(s => s.point ? [s.point] : s.from ? [s.from, s.to] : []);
 }

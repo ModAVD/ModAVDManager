@@ -36,7 +36,7 @@ const classicIniGolden = "avd.ini.encoding=UTF-8\r\npath=%s\r\npath.rel=avd\\mas
 // line break. createdAt comes from the replaced nowISO.
 const classicMetaGolden = "{\r\n  \"instances\": {\r\n    \"3\": {\r\n      \"memoryMb\": 6144,\r\n" +
 	"      \"initialized\": false,\r\n      \"createdAt\": \"2026-01-02T03:04:05\",\r\n" +
-	"      \"dataDiskMode\": \"auto\"\r\n    }\r\n  }\r\n}"
+	"      \"dataDiskMode\": \"auto\",\r\n      \"sound\": \"window\"\r\n    }\r\n  }\r\n}"
 
 // TestClassicCreateGolden: a classic create writes exactly the bytes it wrote before the
 // engine split (config.ini, mas_<i>.ini, mas-avd.json).

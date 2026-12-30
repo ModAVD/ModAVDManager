@@ -7,7 +7,7 @@ import { landscape } from './land.js';
 import { showIn } from './pane-parts.js';
 import { toast, toastError } from './ui.js';
 import { bindingPoints, keyLabel } from './keymap-bindings.js';
-import { openFolder } from './actions.js';
+import { folderAct } from './actions.js';
 import { byId } from './keymap.js';
 
 const isOff = (el) => el.getAttribute('aria-disabled') === 'true';
@@ -145,7 +145,7 @@ export function keyPicture(seed) {
 }
 
 // ---- what was done, with the way back; and what did not work
-export const toldFile = (name) => toast({ icon: 'file', title: T.keymap.exported(name), acts: [{ text: T.act.folder, run: () => openFolder('downloads') }] });
+export const toldFile = (name) => toast({ icon: 'file', title: T.keymap.exported(name), acts: folderAct('downloads') });
 export function told(icon, title, undo = null, more = {}) {
   toast({ icon, title, ...more, acts: undo ? [{ text: T.act.undo, run: () => void attempt(undo) }] : [] });
 }

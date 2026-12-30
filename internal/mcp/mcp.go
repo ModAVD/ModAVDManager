@@ -1,5 +1,5 @@
 // Package mcp is the Model Context Protocol server of modavd (`modavd mcp`): JSON-RPC 2.0 over stdio, one tool per
-// basic operation of emu.Manager.
+// basic operation of emu.Manager; tools/list has those that the host supports.
 //
 // Hand-rolled on the standard library: stdio + tools is about ten methods, and the official Go SDK would pull HTTP /
 // OAuth modules into the build. Both protocol eras are served by the same process. A request whose
@@ -55,12 +55,20 @@ type Options struct {
 }
 
 // instructions is handed to the model by the client (initialize / server/discover).
-var instructions = fmt.Sprintf("Manages the ModAVD (patched Android Emulator) instances of one root directory, which "+
-	"is fixed by the server's --root; instances are numbered 0-%d except %d. Always shut instances down with "+
-	"stop_instance, which syncs the guest disk first: never kill emulator or qemu processes, that loses recently "+
-	"written game data. start_instance can take minutes and reports progress; delete_instance permanently removes "+
-	"an instance with all its game data. disk_info shows how big an instance's data disk is; trim_disk requests "+
-	"reclamation in a running instance without waiting for guest completion; compact_disk shrinks the file of a stopped one.", root.MaxIndex, root.ReservedIndex)
+func instructions(caps toolCaps) string {
+	s := fmt.Sprintf("Manages the ModAVD (patched Android Emulator) instances of one root directory, which "+
+		"is fixed by the server's --root; instances are numbered 0-%d except %d. Always shut instances down with "+
+		"stop_instance, which syncs the guest disk first: never kill emulator or qemu processes, that loses recently "+
+		"written game data. start_instance can take minutes and reports progress; delete_instance permanently removes "+
+		"an instance with all its game data. disk_info shows how big an instance's data disk is", root.MaxIndex, root.ReservedIndex)
+	if caps.next.Disk.Trim {
+		s += "; trim_disk requests reclamation in a running instance without waiting for guest completion"
+	}
+	if caps.next.Disk.Compact {
+		s += "; compact_disk shrinks the file of a stopped one"
+	}
+	return s + "."
+}
 
 // progressEvery throttles progress notifications that do not complete a step.
 const progressEvery = time.Second
@@ -95,6 +103,7 @@ type server struct {
 	newBackend                            func(*logx.Logger) (backend, error)
 	log                                   *logx.Logger
 	version                               string
+	caps                                  toolCaps
 	exit                                  <-chan struct{}
 	progressEvery, shutdownWait, hookWait time.Duration
 }
@@ -106,19 +115,19 @@ func newServer(opt Options, newBackend func(*logx.Logger) (backend, error)) *ser
 	if opt.Version == "" {
 		opt.Version = buildinfo.Version
 	}
-	return &server{newBackend: newBackend, log: opt.Log, exit: opt.Exit, version: opt.Version,
+	return &server{newBackend: newBackend, log: opt.Log, exit: opt.Exit, version: opt.Version, caps: hostToolCaps(),
 		progressEvery: progressEvery, shutdownWait: shutdownWait, hookWait: hookWait}
 }
 
 func (s *server) serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	var defs []*stdio.Tool
-	for _, t := range toolDefs() {
+	for _, t := range toolDefs(s.caps) {
 		t.Invoke = func(c stdio.Call, a stdio.Arguments) (stdio.ToolResult, func()) { return s.invoke(c, t, a) }
 		defs = append(defs, t.Tool)
 	}
 	wire, err := stdio.New(stdio.Options{Name: "modavd", Title: "ModAVD", Version: s.version, Log: s.log,
 		Exit: s.exit, ExitMessage: "ModAVD 正在更新，MCP 服务退出；客户端重新连接后用的就是新版",
-		Instructions: instructions, ShutdownWait: s.shutdownWait}, defs)
+		Instructions: instructions(s.caps), ShutdownWait: s.shutdownWait}, defs)
 	if err != nil {
 		return err
 	}

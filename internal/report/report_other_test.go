@@ -1,4 +1,4 @@
-//go:build !windows && (!darwin || !arm64 || !cgo)
+//go:build !windows && (!darwin || !arm64 || !cgo) && (!linux || !amd64)
 
 package report
 
@@ -11,8 +11,8 @@ import (
 	"modavd/internal/testutil"
 )
 
-// Only Windows is implemented: everything else says so with errs.Unsupported (exit code 4), even with a host given.
-func TestUnsupportedOffWindows(t *testing.T) {
+// A host without a native report says so with errs.Unsupported (exit code 4), even with a host given.
+func TestUnsupportedHost(t *testing.T) {
 	r := &root.Root{Dir: testutil.TempDir(t)}
 	ctx := context.Background()
 	_, err := BuildConfig(ctx, r, ConfigOptions{NoClipboard: true, Host: &fakeHost{sc: &scenario{}}})

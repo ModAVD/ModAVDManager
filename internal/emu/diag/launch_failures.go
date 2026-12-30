@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -179,6 +181,25 @@ func loggedDriver(card, version string) (vendor, raw uint32) {
 	return 0, 0
 }
 
+// crashExitCodes are the Windows exit codes that say a process crashed: those the new engine's launcher counts as a
+// crash (goldfish emulator/launcher exit_classifier.cc), which itself exits with qemu's code. Being killed (1), Ctrl+C
+// (0xC000013A) and an ordinary error exit are not among them.
+var crashExitCodes = []uint64{
+	0xC0000005, 0xC0000006, 0xC000001D, 0xC0000025, 0xC0000026, 0xC000008C, 0xC000008D, 0xC000008E, 0xC000008F,
+	0xC0000090, 0xC0000091, 0xC0000092, 0xC0000093, 0xC0000094, 0xC0000095, 0xC0000096, 0xC00000FD, 0xC00002B4,
+	0xC00002B5, 0xC0000374, 0xC0000409, 0xC0000417, 0xC000041D, 0xC0000420, 0xC0000602, 0xE06D7363, 0x80000001,
+	0x80000002, 0x80000003, 0x40000015,
+	0xFFFF7001, 0xFFFF7002, 0xFFFF7003, // crashpad
+}
+
+// exitedBootResult is the boot count's sub-code of an exit without a known reason (code as in EmulatorExitedError).
+func exitedBootResult(code string) string {
+	if n, err := strconv.ParseUint(code, 10, 32); err == nil && slices.Contains(crashExitCodes, n) {
+		return errs.BootResultEmulatorCrashedBeforeBoot
+	}
+	return errs.BootResultEmulatorExitedBeforeBoot
+}
+
 // EmulatorExitedError is the error of a boot whose emulator.exe exited before qemu showed up (code: its exit code, or
 // "未知"): Windows refusing the virtual machine (bootHypervisorDenied), insufficient memory (bootOutOfMemory) or a
 // graphics driver below the engine's minimum (gpuDriverError) when its log says so, else launch failed. Host memory
@@ -196,11 +217,11 @@ func EmulatorExitedError(i int, code, logPath string) error {
 			WithAdvice("请关闭暂时不用的程序，或减少这个实例的内存，然后再开机").WithOutput(output)
 	}
 	if e := gpuDriverError(i, logPath); e != nil {
-		return errs.WithBootResult(e.WithOutput(output), errs.BootResultEmulatorExitedBeforeBoot)
+		return errs.WithBootResult(e.WithOutput(output), errs.DetailsOf(e)[errs.Reason])
 	}
 	return errs.WithBootResult(
 		errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 的模拟器启动后意外退出，没能识别原因", i).WithOutput(output),
-		errs.BootResultEmulatorExitedBeforeBoot)
+		exitedBootResult(code))
 }
 
 // FileContains reports whether the file holds needle (the emulator log's modavd_ime line).

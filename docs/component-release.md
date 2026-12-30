@@ -25,6 +25,7 @@
 - 双语说明从上一次已发布的管理器 Release 算起，取这之后新增的 `changelog.d/` 条目。
 - 已发布的附件不能补传或替换。
 - macOS 附件只有 ad-hoc 签名，没有 Developer ID 签名和公证。
+- Linux 附件是管理器后端：`modavd` 和 `modavd-gui` 都不依赖系统里的动态库，管理页面在系统浏览器里打开。ModAVD 的 Linux 整包直接使用这两个程序。
 
 ## 某个平台卡住
 
@@ -45,7 +46,7 @@ $m = $tag.Substring(1)
 ./scripts/component-release.ps1 -Version $m -SourceSHA $rev -OutputZip "../ModAVDManager-$m-win-x64.zip"
 ```
 
-Linux x64。使用 Ubuntu 24.04，先安装 [release.yml](../.github/workflows/release.yml) 的 `linux` 作业列出的软件包，并允许免密码执行 `sudo chroot`：
+Linux x64。使用 Ubuntu 24.04，需要 `unzip` 和 `binutils`，并允许免密码执行 `sudo chroot`：
 
 ```sh
 tag=v1.5.0
@@ -66,7 +67,7 @@ python3 -B ../ModAVD/ports/macos/manager/build.py --component-tag "$tag" --sourc
 
 ## PR 预演
 
-代码 PR 按改动范围用同样的步骤构建各平台的 ZIP，还会附上 Linux 和 macOS 管理器主页的截图。`preview-` 开头的 Actions 产物是测试产物，不会发布。
+代码 PR 按改动范围用同样的步骤构建各平台的 ZIP，还会附上 macOS 管理器主页的截图。`preview-` 开头的 Actions 产物是测试产物，不会发布。
 
 PR 里的 `scripts/macos-builder.sha` 可以指向一个目标为 ModAVD `main` 的开放 PR，填它当前的 head。那个 PR 合入后，换成实际进入 `main` 的提交。
 

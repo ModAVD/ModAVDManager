@@ -7,7 +7,7 @@
 # frame rate in 1–60 instead of 30 / 60; ModAVD/ModAVD#286 takes every one of those to 15 / 30 / 60 (down to the
 # nearest step, 1–14 up to 15, above 60 to 60), also when reading config.ini. ModAVD#153: no data partition size given is 自动扩盘 (256 GB,
 # dataDiskMode "auto"); a given size is dataDiskMode "manual". ModAVD#375 preserves memory and CPU on
-# settings updates that omit those fields.
+# settings updates that omit those fields. A new instance has sound "window" (avd.DefaultSound).
 #
 #   python -I instances_ref.py <job.json> <out.json>
 #
@@ -402,6 +402,7 @@ def create_instance_files(
         initialized=False,
         createdAt=created_at,
         dataDiskMode=data_disk_mode,
+        sound="window",
     )
     return AvdInstance(str(native_index), name, title or name, config)
 

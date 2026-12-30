@@ -10,13 +10,31 @@ import (
 	"testing"
 
 	"modavd/internal/errs"
+	"modavd/internal/root"
 )
+
+// TestUpdateGateIsTheDeclaredCapability: updating is refused as unsupported exactly when capabilities.update says so.
+func TestUpdateGateIsTheDeclaredCapability(t *testing.T) {
+	isolateRetrySettings(t)
+	declared := root.CurrentPlatform().Capabilities().Update
+	st := New(&root.Root{Dir: t.TempDir()}, nil, Options{}).Status()
+	if unsupported := st.NotUpdatableReason == "当前平台暂不支持更新"; st.Updatable || unsupported == declared {
+		t.Errorf("declared %v, reason %q", declared, st.NotUpdatableReason)
+	}
+	_, err := SaveSettings(SourceGitHub, nil)
+	if got := errs.CodeOf(err) == errs.Unsupported; got == declared {
+		t.Errorf("declared %v, saving the settings answers %v", declared, err)
+	}
+	if _, statErr := os.Stat(settingsPath()); !declared && !os.IsNotExist(statErr) {
+		t.Errorf("a refused change wrote the settings: %v", statErr)
+	}
+}
 
 // These synthetic blobs are too short for either platform. On macOS the
 // format check fails before the Keychain is consulted.
 func TestSaveCredentialsKeepsUnavailableBlobs(t *testing.T) {
-	if !settingsSupported() {
-		t.Skip("no native update settings")
+	if !root.CurrentPlatform().Capabilities().UpdateCredentials {
+		t.Skip("no protected storage")
 	}
 	isolateRetrySettings(t)
 	const cdk, token = "YWJj", "ZGVm"
@@ -55,7 +73,7 @@ func TestSaveCredentialsKeepsUnavailableBlobs(t *testing.T) {
 }
 
 func TestSaveCredentialsRefusesInvalidFile(t *testing.T) {
-	if !settingsSupported() {
+	if !supported() {
 		t.Skip("no native update settings")
 	}
 	isolateRetrySettings(t)
@@ -66,7 +84,7 @@ func TestSaveCredentialsRefusesInvalidFile(t *testing.T) {
 		if s := LoadSettings(); s.Source != SourceGitHub || s.HasCDK() || s.githubToken != "" {
 			t.Fatal("read-only fallback changed")
 		}
-		if _, err := SaveSettings(SourceMirrorChyan, nil); errs.CodeOf(err) != errs.Internal || strings.Contains(err.Error(), "fixture") {
+		if _, err := SaveSettings(SourceGitHub, nil); errs.CodeOf(err) != errs.Internal || strings.Contains(err.Error(), "fixture") {
 			t.Errorf("expected a non-disclosing save error, got %v", err)
 		}
 		after, err := os.ReadFile(settingsPath())

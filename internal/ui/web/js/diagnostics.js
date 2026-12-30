@@ -2,7 +2,7 @@
 // these files read and start.
 
 import { T } from './copy.js';
-import { S, update, newestFirst } from './store.js';
+import { S, update, newestFirst, hostCan } from './store.js';
 import { api } from './api.js';
 import * as A from './actions.js';
 
@@ -31,8 +31,8 @@ export async function startJob(request) {
 
 export const storeStatus = () => S.components?.play_store || null;
 export const ksuStatus = () => S.components?.kernelsu || null;
-// the runtimes of 补帧: none where the window program does not have it
-export const frameRuntimes = () => (S.components?.frame_generation?.supported && S.components.frame_generation.runtimes) || [];
+// the runtimes of 补帧: none where this computer or the window program does not have it
+export const frameRuntimes = () => (hostCan('frame_generation') && S.components?.frame_generation?.supported && S.components.frame_generation.runtimes) || [];
 
 // ---- files chosen on this computer. The server checks sizes and hashes; its limit is eight files: five and the archive, with
 // room for one given twice.

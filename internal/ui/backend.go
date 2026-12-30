@@ -8,6 +8,7 @@ import (
 	"modavd/internal/appproxy"
 	"modavd/internal/emu"
 	"modavd/internal/gamesource"
+	"modavd/internal/typing"
 )
 
 // backend is the part of emu.Manager the server uses; tests inject a fake. One backend is built per job (its
@@ -52,9 +53,12 @@ type backend interface {
 	StopTargets(ctx context.Context) ([]int, error)
 	Check(ctx context.Context, opt emu.CheckOptions) (*emu.CheckResult, error)
 	Shell(ctx context.Context, i int, command string, timeout time.Duration) (*emu.ShellResult, error)
-	// TypeText puts text into the focused field of a new engine's instance without a window (for a phone); the error's
-	// details[Reason] is emu.TypeNoField or emu.TypeInUse when that is why it could not.
-	TypeText(ctx context.Context, i int, text string) error
+	// Type puts text and keys into the focused field of a new engine's instance without a window; the error's
+	// details[Reason] is emu.TypeNoField or emu.TypeInUse when that is why it could not. TypingDone ends the typing.
+	Type(ctx context.Context, i int, ops []typing.Op) error
+	TypingDone(i int)
+	// Touch says which fingers of source are on the screen now, as the hardware has it; none lifts them all.
+	Touch(ctx context.Context, i int, source string, fingers []emu.Finger) error
 	InstallAPK(ctx context.Context, i int, apkPath string) (*emu.InstallResult, error)
 	InstallNewAPK(ctx context.Context, i int, apkPath, pkg string) (*emu.InstallResult, error)
 	// DiskDetails reports the data disk's sizes and sparse attribute of one instance (the overlay and the new
@@ -82,7 +86,7 @@ type backend interface {
 	// GLES32 is `modavd gles32 <i> on|off|status`; GLES32Check what it refuses before touching the instance (no bridge ...).
 	GLES32(ctx context.Context, i int, action string) (*emu.GLES32Result, error)
 	GLES32Check(i int, action string) error
-	// AdbRun supports screenshot capture on hosts without ModAVDExtras.
+	// AdbRun supports screenshot capture on hosts without ModAVDExtras, and live logs (logtail.go).
 	AdbRun(ctx context.Context, opt adb.RunOptions, args ...string) adb.Result
 	// Serial is instance i's adb serial in the root's port plan.
 	Serial(i int) string

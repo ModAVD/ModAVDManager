@@ -7,13 +7,14 @@ import { update } from './store.js';
 import { change, changed, valueOf, saved } from './edits.js';
 import { section, line, picks, tip, notice, saveBar } from './pane-parts.js';
 
-// The devices there are, kept for whoever writes the name of one. free: the image of the instance can do it
+// The devices there are, kept for whoever writes the name of one. free: the image of the instance can do it; openGL: it can
+// also be given that graphics backend
 const names = new Map(); // id -> name
 export async function readModels(i, signal) {
   const x = await api.get(`/api/instances/${i}/device-options`, { signal });
   if (!Array.isArray(x?.device_profiles)) throw new Error('device_profiles');
   for (const p of x.device_profiles) names.set(p.id, p.name || p.model);
-  return { free: x.profile_available === true, list: x.device_profiles, presets: x.hardware_presets };
+  return { free: x.profile_available === true, list: x.device_profiles, presets: x.hardware_presets, openGL: x.opengl_available === true };
 }
 // modelName: 系统默认, the name, or '' while it is not known
 export const modelName = (inst) => (saved(inst, 'device_profile') === 'default' ? T.model.sys : names.get(inst.config.device_profile) || '');

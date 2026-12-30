@@ -72,7 +72,7 @@ func (u *Updater) publicGitHubRelease(ctx context.Context) *release {
 	if json.Unmarshal(read(".assets.json"), &assets) != nil {
 		return nil
 	}
-	name := "ModAVD-" + version.Display() + "-" + platform + ".zip"
+	name := packageFileName(version)
 	asset := assets[name]
 	if asset.Size <= 0 || asset.Platform != platform || asset.Full == nil || *asset.Full || !sha256Hex.MatchString(asset.SHA256) {
 		return nil

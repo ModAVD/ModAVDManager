@@ -98,5 +98,10 @@ func WindowSnapshot(ctx context.Context, r *root.Root, index int, in io.Reader) 
 		doc.SchemaVersion == MacroVersion && (!supportsMacros(c.Execute) || !doc.supportsPhases(c.Execute)) {
 		return Document{}, unverified
 	}
+	// Qt parses the selected profile even when disabled. Inactive profiles
+	// must not prevent a compatible selection from loading after a downgrade.
+	if i := findProfile(doc.Profiles, doc.ActiveProfileID); i >= 0 && doc.Profiles[i].usesCursorSwipe() && !supportsCursorSwipe(c.Execute) {
+		return Document{}, unverified
+	}
 	return doc, nil
 }

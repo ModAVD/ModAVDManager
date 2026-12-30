@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,6 +36,7 @@ import (
 	"modavd/internal/pagestate"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
+	"modavd/internal/typing"
 )
 
 const testToken = "test-token-0123456789"
@@ -75,6 +77,8 @@ type fake struct {
 	shellOut    string
 	shellErr    error
 	typed       []string // "3 text"
+	touched     []string
+	touchErr    error
 	typeErr     error
 	// onShell, when set, answers Shell instead (called without the lock, so it may wait)
 	onShell  func(command string) (*emu.ShellResult, error)
@@ -348,6 +352,10 @@ func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (
 		in.Config.NextTranslator = *req.NextTranslator
 		applied["next_translator"] = *req.NextTranslator
 	}
+	if req.GraphicsBackend != nil {
+		in.Config.GraphicsBackend = *req.GraphicsBackend
+		applied["graphics_backend"] = *req.GraphicsBackend
+	}
 	if req.DeviceProfile != nil {
 		in.Config.DeviceProfile = *req.DeviceProfile
 		applied["device_profile"] = *req.DeviceProfile
@@ -590,11 +598,30 @@ func (b fakeBackend) Shell(ctx context.Context, i int, command string, timeout t
 	return &emu.ShellResult{ExitCode: b.f.shellCode, Output: b.f.shellOut}, nil
 }
 
-func (b fakeBackend) TypeText(_ context.Context, i int, text string) error {
+func (b fakeBackend) Type(_ context.Context, i int, ops []typing.Op) error {
 	b.f.mu.Lock()
 	defer b.f.mu.Unlock()
-	b.f.typed = append(b.f.typed, fmt.Sprintf("%d %s", i, text))
+	line := strconv.Itoa(i)
+	for _, op := range ops {
+		if line += " " + op.Text + op.Key; op.Times > 0 {
+			line += "×" + strconv.Itoa(op.Times)
+		}
+	}
+	b.f.typed = append(b.f.typed, line)
 	return b.f.typeErr
+}
+
+func (b fakeBackend) Touch(_ context.Context, i int, source string, fingers []emu.Finger) error {
+	b.f.mu.Lock()
+	defer b.f.mu.Unlock()
+	b.f.touched = append(b.f.touched, fmt.Sprintf("%d %s %v", i, source, fingers))
+	return b.f.touchErr
+}
+
+func (b fakeBackend) TypingDone(i int) {
+	b.f.mu.Lock()
+	defer b.f.mu.Unlock()
+	b.f.typed = append(b.f.typed, fmt.Sprintf("%d done", i))
 }
 
 func (b fakeBackend) AppProxy(ctx context.Context, i int) (*emu.AppProxyResult, error) {

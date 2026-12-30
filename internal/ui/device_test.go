@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -458,5 +459,67 @@ func TestPreviewSwipe(t *testing.T) {
 	defer h.f.mu.Unlock()
 	if len(h.f.shells) != 2 || h.f.shells[0] != "input swipe 320 180 960 540 180" || h.f.shells[1] != "input swipe 0 0 1279 719 5000" {
 		t.Fatalf("swipe commands=%v", h.f.shells)
+	}
+}
+
+func TestTypingAtTheLargePicture(t *testing.T) {
+	h := newHarness(t, nil)
+	const path, secret = "/api/instances/3/input", "秘密 password"
+	const body = `{"type":"typing","ops":[{"key":"backspace","times":2},{"text":"` + secret + `"},{"key":"enter"}]}`
+	set := func(engine string, window bool, err error) {
+		h.f.put(3, emu.StatusOnline)
+		h.f.mu.Lock()
+		in := h.f.instances[3]
+		in.Engine, in.Window = engine, window
+		h.f.instances[3], h.f.typeErr = in, err
+		h.f.mu.Unlock()
+		h.s.hub.dropCached()
+	}
+	set("", false, nil)
+	expectError(t, h.do("POST", path, body), 422, errs.Unsupported)
+	set("next", true, nil)
+	expectError(t, h.do("POST", path, body), 409, errs.Busy)
+	if len(h.f.typed) != 0 {
+		t.Fatalf("%q", h.f.typed)
+	}
+	set("next", false, nil)
+	expect(t, h.do("POST", path, body), 200, nil)
+	expect(t, h.do("POST", path, `{"type":"typing_end"}`), 200, nil)
+	if !slices.Equal(h.f.typed, []string{"3 backspace×2 " + secret + " enter", "3 done"}) || len(h.f.shells) != 0 {
+		t.Fatalf("%q, commands %q", h.f.typed, h.f.shells)
+	}
+	for _, bad := range []string{`{"type":"typing"}`, `{"type":"typing","ops":[{"key":"power"}]}`, `{"type":"typing","ops":[{"text":""}]}`} {
+		expectError(t, h.do("POST", path, bad), 400, errs.InvalidArgument)
+	}
+	set("next", false, errs.WithDetail(errs.New(errs.Busy, "no"), errs.Reason, emu.TypeNoField))
+	expectError(t, h.do("POST", path, body), 409, errs.Busy)
+}
+
+// Whatever way the picture was turned: the place that is touched is the pixel that is seen there.
+func TestTouchOnATurnedScreen(t *testing.T) {
+	const w, h = 7, 4
+	for _, angle := range []displayRotation{rotation0, rotation90, rotation180, rotation270} {
+		for x := range w {
+			for y := range h {
+				f := sharedFrame{pixels: make([]byte, w*h*4), width: w, height: h, stride: w * 4}
+				f.pixels[(y*w+x)*4] = 255
+				img, err := f.upright(angle, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				size := img.Bounds().Size()
+				for u := range size.X {
+					for v := range size.Y {
+						if img.RGBAAt(u, v).B == 0 {
+							continue
+						}
+						at := onHardware(angle, []emu.Finger{{X: (float64(u) + .5) / float64(size.X), Y: (float64(v) + .5) / float64(size.Y)}})[0]
+						if int(at.X*w) != x || int(at.Y*h) != y {
+							t.Fatalf("angle %d: seen at %d,%d, sent to %v, is %d,%d", angle, u, v, at, x, y)
+						}
+					}
+				}
+			}
+		}
 	}
 }

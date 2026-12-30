@@ -35,15 +35,31 @@ type infoView struct {
 	APIVersion         int          `json:"api_version"`
 	Root               emu.RootInfo `json:"root"`
 	LiveScreenshots    bool         `json:"live_screenshots"`
+	LiveTouch          bool         `json:"live_touch,omitempty"` // new-engine instances take fingers while they move
 	BugReportSupported bool         `json:"bug_report_supported"`
 	HostGPUSupported   bool         `json:"host_gpu_supported,omitempty"`
 	GameSessions       bool         `json:"game_sessions,omitempty"`
 	InstallNewPackage  bool         `json:"install_new_package,omitempty"`
 	APKDialog          bool         `json:"apk_dialog,omitempty"` // POST …/install/pick works here
+	WindowStart        bool         `json:"window_start"`         // a start without headless opens a window now
 }
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, infoView{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.HostGPUSupported(), emu.GameSessionsSupported() && !HeadlessHost(), true, apkDialog})
+	sessions := emu.GameSessionsSupported()
+	writeJSON(w, http.StatusOK, infoView{
+		Version:            buildinfo.Version,
+		Protocol:           buildinfo.Protocol,
+		APIVersion:         buildinfo.HTTPAPIVersion,
+		Root:               s.mgr.RootInfo(),
+		LiveScreenshots:    sharedMemoryScreenshots,
+		LiveTouch:          sharedMemoryScreenshots && emu.CanTouch("next"),
+		BugReportSupported: diagCheckBugReport() == nil,
+		HostGPUSupported:   emu.HostGPUSupported(),
+		GameSessions:       sessions && !HeadlessHost(),
+		InstallNewPackage:  true,
+		APKDialog:          apkDialog,
+		WindowStart:        emu.WindowStartReady(s.root, sessions),
+	})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
@@ -204,6 +220,7 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		FrameMultiplier *int    `json:"frame_multiplier"`
 		SuperResolution *string `json:"super_resolution"`
 		NextTranslator  *string `json:"next_translator"`
+		GraphicsBackend *string `json:"graphics_backend"`
 		HostGPU         *string `json:"host_gpu"`
 		avd.DeviceNames
 		DeviceProfile           *string         `json:"device_profile"`
@@ -220,8 +237,8 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	frames := framegen.Change{Backend: body.FrameGeneration, Multiplier: body.FrameMultiplier, Upscale: body.SuperResolution}
 	if body.Title == nil && body.MemoryMB == nil && body.CPU == nil && body.FPS == nil && body.Resolution == nil && body.DPI == nil && body.Orientation == nil &&
-		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && sound == nil && body.AppKeepalive == nil && body.SmartMemoryOptimization == nil && !body.DeviceNames.Changed() && body.DeviceProfile == nil && body.ShowWindowFPS == nil && !frames.Any() && body.NextTranslator == nil && body.HostGPU == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
-		writeError(w, errs.New(errs.Usage, "没有要改的设置").WithAdvice("至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、frame_generation、frame_multiplier、super_resolution、next_translator、host_gpu 中的一项"))
+		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && sound == nil && body.AppKeepalive == nil && body.SmartMemoryOptimization == nil && !body.DeviceNames.Changed() && body.DeviceProfile == nil && body.ShowWindowFPS == nil && !frames.Any() && body.NextTranslator == nil && body.GraphicsBackend == nil && body.HostGPU == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
+		writeError(w, errs.New(errs.Usage, "没有要改的设置").WithAdvice("至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、frame_generation、frame_multiplier、super_resolution、next_translator、graphics_backend、host_gpu 中的一项"))
 		return
 	}
 	release, err := s.beginInstanceAction(kindSettings, i)
@@ -234,7 +251,7 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		Language: body.Language, TimeZone: body.TimeZone,
 		FPS: body.FPS, Resolution: body.Resolution, DPI: body.DPI, Orientation: body.Orientation,
 		DataPartitionGB: body.DataPartitionGB, DataDiskAuto: body.DataDiskAuto,
-		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: sound, AppKeepalive: body.AppKeepalive, SmartMemoryOptimization: body.SmartMemoryOptimization, DeviceProfile: body.DeviceProfile, DeviceNames: body.DeviceNames, ShowWindowFPS: body.ShowWindowFPS, FrameGeneration: frames, NextTranslator: body.NextTranslator, HostGPU: body.HostGPU})
+		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: sound, AppKeepalive: body.AppKeepalive, SmartMemoryOptimization: body.SmartMemoryOptimization, DeviceProfile: body.DeviceProfile, DeviceNames: body.DeviceNames, ShowWindowFPS: body.ShowWindowFPS, FrameGeneration: frames, NextTranslator: body.NextTranslator, GraphicsBackend: body.GraphicsBackend, HostGPU: body.HostGPU})
 	if err != nil {
 		writeError(w, err)
 		return
@@ -403,6 +420,12 @@ func HeadlessHost() bool {
 	return root.CurrentPlatform().Headless()
 }
 
+// startsWithoutWindow: where the windows belong to a separate display program (macOS), an ordinary start runs in the
+// background until that program is there. Like a Linux host without a display, it is not an error.
+func startsWithoutWindow(rt engine.Runtime, displayReady bool) bool {
+	return rt.UsesDisplaySession() && !displayReady
+}
+
 func startOptions(launch *string, game, supported, headless bool) (emu.StartOptions, error) {
 	var target *emu.AppTarget
 	if launch != nil {
@@ -424,7 +447,8 @@ func startOptions(launch *string, game, supported, headless bool) (emu.StartOpti
 // startInstanceJob is the start job of instance i, with the app to open afterwards when launch is given (nil: none;
 // an empty name is a bad name like any other, not "none").
 func (s *server) startInstanceJob(i int, launch *string, game, headless bool) (jobView, error) {
-	opt, err := startOptions(launch, game, emu.GameSessionsSupported(), headless || HeadlessHost())
+	sessions := emu.GameSessionsSupported()
+	opt, err := startOptions(launch, game, sessions, headless || HeadlessHost() || startsWithoutWindow(engine.Next.Runtime(), sessions))
 	if err != nil {
 		return jobView{}, err
 	}
@@ -549,9 +573,8 @@ func windowsFeatures() string {
 
 func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 	platform := root.CurrentPlatform()
-	homepage := platform.HomepageSupported()
-	// macOS can open folders only. On Linux the same desktop helper handles both.
-	if !homepage && platform.MirrorOS != "macos" {
+	caps := platform.Capabilities()
+	if !caps.OpenFolders {
 		message := "当前平台暂不支持打开目录"
 		if platform.Linux() {
 			message = "在 Linux 上打开目录或主页需要桌面环境和 xdg-open"
@@ -575,10 +598,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		if body.What == "uncertified" {
 			url = emu.PlayStoreUncertifiedURL // where a GSF ID is registered
 		}
-		if !homepage {
-			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持在浏览器里打开网页"))
-			return
-		}
+
 		if err := s.openPath(url); err != nil {
 			writeError(w, errs.Wrap(errs.Internal, err, "默认浏览器未能打开网页").WithOutput(url+"\n"+err.Error()))
 			return
@@ -587,7 +607,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	case "windows-features":
 		// 组件 leads here while hardware virtualization is off; a fixed program of Windows, which asks for the rights itself
-		if !platform.Windows() {
+		if !caps.WindowsFeatures {
 			writeError(w, errs.New(errs.Unsupported, "只有 Windows 有「启用或关闭 Windows 功能」"))
 			return
 		}
@@ -599,7 +619,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	case "module-source":
 		// for the remote access module, which runs on Windows only
-		if !platform.Windows() {
+		if !caps.WindowsFeatures {
 			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持远程访问模块"))
 			return
 		}
@@ -611,7 +631,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	case "firewall":
 		// for a phone that cannot reach this computer (手机访问)
-		if !platform.Windows() {
+		if !caps.WindowsFeatures {
 			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持打开防火墙设置"))
 			return
 		}

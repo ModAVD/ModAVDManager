@@ -16,7 +16,7 @@ The references for the CLI, MCP, the HTTP API and `modavd.toml`, and the build a
 ## Managing instances
 
 - **Create, start and migrate**:
-  - [CLI: instance lifecycle](cli.md#instance-lifecycle) · [Start, stop and launch apps](cli.md#starting-stopping-and-launching-apps) · [Start a game and wait for it to exit](cli.md#play)
+  - [CLI: instance lifecycle](cli.md#instance-lifecycle) · [Start, stop and launch apps](cli.md#starting-stopping-and-launching-apps) · [Start a game and wait for it to exit](cli.md#start)
   - [Import games from emulators or classic instances](manager.md#importing-games)
 - **Configure instances**:
   - [Display: resolution, DPI and orientation](instances.md#resolution-and-dpi) · [Resource limits (Classic vs Next)](instances.md#cpu-memory-and-frame-rate)

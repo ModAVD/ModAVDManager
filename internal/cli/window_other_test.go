@@ -14,7 +14,9 @@ import (
 )
 
 func TestWindowUnsupported(t *testing.T) {
-	for _, action := range []string{"show", "hide"} {
+	t.Setenv("DISPLAY", "") // on Linux a window needs a desktop
+	t.Setenv("MODAVD_NEXT_DISPLAY", "")
+	for _, action := range []string{"show", "hide", "detach"} {
 		t.Run(action, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			code := run(context.Background(), []string{"--root", testutil.TempDir(t), "--json", "window", "1", action},

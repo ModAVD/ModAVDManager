@@ -23,6 +23,7 @@ const (
 	capabilityLimit            = 16 << 10
 	guestKeyV1                 = "guestKey.v1"
 	guestKeyEscape             = "ESCAPE"
+	SwipeToCursorFeature       = "swipeToCursor.v1"
 	nextWindowKeymapUnverified = "未核验新引擎窗口的按键映射能力"
 )
 
@@ -60,6 +61,15 @@ func (c Capabilities) CanEditGuestKey(key string) bool    { return c.supportsGue
 
 func (c Capabilities) canSaveGuestKey(key string) bool {
 	return c.CanExecuteGuestKey(key) && c.CanEditGuestKey(key)
+}
+
+func supportsCursorSwipe(features []string) bool {
+	return slices.Contains(features, "keymap.v1") && slices.Contains(features, SwipeToCursorFeature)
+}
+
+func (c Capabilities) canSaveCursorSwipe() bool {
+	return c.target.Engine == engine.Next && c.Source == "live" && c.Runtime != nil && c.Protocol == 1 &&
+		supportsCursorSwipe(c.Execute) && supportsCursorSwipe(c.Edit)
 }
 
 type capabilityRecord struct {
@@ -310,10 +320,18 @@ func CheckLaunch(r *root.Root, index int, emulatorExe string) (attach bool, err 
 		return false, nil
 	}
 	i := findProfile(doc.Profiles, doc.ActiveProfileID)
-	if i < 0 || !requiresGuestKey(doc.Profiles[i]) {
+	if i < 0 {
 		return true, nil
 	}
-	if doc.Profiles[i].supportsGuestKeys(diskCapabilities(emulatorExe).CanExecuteGuestKey) {
+	p := doc.Profiles[i]
+	if p.usesCursorSwipe() {
+		// Classic has no paired window for sampling the cursor.
+		if !doc.Enabled {
+			return false, nil
+		}
+		return false, errs.New(errs.Unsupported, "当前模拟器组件无法执行滑动到鼠标位置").WithAdvice("请更新模拟器组件，或在管理器中停用按键映射或切换方案后再启动")
+	}
+	if !requiresGuestKey(p) || p.supportsGuestKeys(diskCapabilities(emulatorExe).CanExecuteGuestKey) {
 		return true, nil
 	}
 	if !doc.Enabled {
@@ -323,8 +341,8 @@ func CheckLaunch(r *root.Root, index int, emulatorExe string) (attach bool, err 
 }
 
 // CheckNextLaunch validates the document before launching and reports
-// whether the legacy path is also safe. A selected guest key is reserved
-// for the paired callback, even if the profile is currently disabled.
+// whether the legacy path is also safe. Selected guest keys and cursor swipes
+// need the paired callback even when the profile is disabled.
 func CheckNextLaunch(r *root.Root, index int) (bool, error) {
 	doc, err := read(Path(r, index))
 	if err != nil {
@@ -334,5 +352,5 @@ func CheckNextLaunch(r *root.Root, index int) (bool, error) {
 		return false, err
 	}
 	i := findProfile(doc.Profiles, doc.ActiveProfileID)
-	return doc.SchemaVersion == SchemaVersion && (i < 0 || !requiresGuestKey(doc.Profiles[i])), nil
+	return doc.SchemaVersion == SchemaVersion && (i < 0 || !requiresWindowFeature(doc.Profiles[i])), nil
 }

@@ -51,7 +51,7 @@ func TestSelectionPolicy(t *testing.T) {
 					}
 				}
 				for k, want := range map[Kind]bool{Classic: tc.classicSupported, Next: tc.nextSupported, "future": false} {
-					if _, got := specFor(host, k); got != want {
+					if _, got := ForPlatform(host, k); got != want {
 						t.Errorf("support(%q) = %v, want %v", k, got, want)
 					}
 					if _, why := p.Check(k); (why == Allowed) != want {

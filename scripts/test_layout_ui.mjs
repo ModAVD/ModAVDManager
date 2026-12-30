@@ -83,6 +83,7 @@ class Element extends Target {
   querySelectorAll(q) { return this.children.flatMap((c) => [...(c.matches(q) ? [c] : []), ...c.querySelectorAll(q)]); }
   querySelector(q) { return this.querySelectorAll(q)[0] || null; }
   focus() { document.activeElement = this; }
+  blur() { if (document.activeElement === this) document.activeElement = document.body; }
   setPointerCapture(id) { this.captured = id; }
   getClientRects() { return [1]; }
   getBoundingClientRect() {
@@ -1070,6 +1071,19 @@ test('shut down, it stays where it is without a picture; started again it is the
   assert.deepEqual(large(), [], 'a new one with its number is an ordinary card');
 });
 
+test('打开窗口 under the large picture: by what the back end declares, else where windows can be arranged', () => {
+  const caps = (show, more = {}) => ({ engine: 'next', engine_caps: { known: true, window_show: show }, ...more });
+  show(on(0, caps(true)), on(1, caps(true, { window: false })), on(2, caps(false)));
+  S.info = { window_start: true };
+  const seen = () => [0, 1, 2].map((i) => { zoomIn(i); return !key(i, '打开窗口').hidden; });
+  assert.deepEqual(seen(), [true, true, false]);
+  zoomOut();
+  S.info = { window_start: false }; // its program is not there: only a window that is open already
+  assert.deepEqual(seen(), [true, false, false]);
+  zoomOut();
+  S.info = null;
+});
+
 test('a tap and the icons: what is sent, and what is said', async () => {
   show(on(0), on(1, { window: false, engine: 'next' }), on(2, { window: false }));
   S.list.arrange_windows_supported = true;
@@ -1115,6 +1129,208 @@ test('a tap and the icons: what is sent, and what is said', async () => {
   assert.equal(key(0, '打开窗口').hidden, true);
 });
 
+test('typing at the large picture: after a tap the keys go to Android, in the order of the taps, and no longer once it is closed', async () => {
+  const touch = Object.getOwnPropertyDescriptor(navigator, 'maxTouchPoints');
+  Object.defineProperty(navigator, 'maxTouchPoints', { value: 10, configurable: true });
+  try {
+    show(on(0, { window: false, engine: 'next' }), on(1));
+    zoomIn(0);
+    await picture(1280, 512);
+    document.visibilityState = 'visible';
+    later();
+    const { screen } = card(0);
+    const field = screen.querySelector('.typing');
+    const empty = '\u200b'.repeat(8);
+    // the page's timers: what is on its way, then the pause before the next request
+    const pause = async () => { for (let k = 0; k < 4; k++) { await settle(); pass(); } };
+    const change = async (text) => { field.value = text; fire(field, 'input'); await pause(); };
+    const tap = () => { fire(screen, 'pointerdown', { clientX: 740, clientY: 66, timeStamp: 100 }); fire(screen, 'pointerup', { clientX: 740, clientY: 66, timeStamp: 150 }); };
+    const bodies = () => posts().map((p) => p[2]);
+    store.sent.length = 0;
+    assert.equal(fire(screen, 'mousedown', {}).defaultPrevented, false);
+    tap();
+    focusOn(field, 'after a tap');
+    assert.equal(field.inputMode, 'none', 'the screen keyboard does not cover the game');
+    fire(field, 'focus');
+    assert.equal(field.value, empty);
+    assert.equal(fire(screen, 'mousedown', {}).defaultPrevented, true, 'the next tap leaves the focus where it is');
+    await change(empty + 'a');
+    const enter = fire(field, 'keydown', { key: 'Enter', keyCode: 13 });
+    await pause();
+    assert.equal(enter.stopped && enter.defaultPrevented, true, 'the card is no button now');
+    fire(field, 'keydown', { key: 'ArrowLeft', keyCode: 37 });
+    await pause();
+    assert.deepEqual(bodies(), [{ type: 'tap', x: 640, y: 256, layout: 'preview' }, { type: 'typing', ops: [{ text: 'a' }] },
+      { type: 'typing', ops: [{ key: 'enter', times: 1 }] }, { type: 'typing', ops: [{ key: 'left', times: 1 }] }]);
+    // the answers are slow, and the next field is tapped meanwhile: what was typed before that arrives before it
+    const answers = [];
+    store.sent.length = 0;
+    store.input = () => new Promise((r) => { answers.push(() => r({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) })); });
+    await change(field.value + 'x');
+    await change(field.value + 'y');
+    tap();
+    await change(field.value + 'z');
+    for (let k = 0; k < 4; k++) { await pause(); answers.shift()?.(); }
+    await pause();
+    assert.deepEqual(bodies().map((b) => (b.type === 'typing' ? b.ops[0].text : b.type)), ['x', 'y', 'tap', 'z']);
+    delete store.input;
+    fire(key(0, '屏幕键盘'), 'click');
+    assert.equal(field.inputMode, 'text');
+    focusOn(field, 'the screen keyboard is asked for');
+    // why nothing can be typed is said once, not at every letter
+    store.input = (i, body) => ({ ok: body.type === 'typing_end', status: body.type === 'typing_end' ? 200 : 409, headers: { get: () => 'application/json' }, json: async () => ({ error: { code: 'busy', message: 'x', details: { reason: 'no_field' } } }) });
+    const said = [];
+    for (const c of 'bc') { await change(empty + c); said.push(receipt()?.title); }
+    assert.deepEqual(said, ['请先在画面中点击要输入文字的位置', '请先在画面中点击要输入文字的位置']);
+    delete store.input;
+    store.sent.length = 0;
+    const out = fire(field, 'keydown', { key: 'Escape', keyCode: 27 });
+    assert.equal(out.defaultPrevented, true);
+    await pause();
+    assert.deepEqual([large(), screen.querySelector('.typing'), bodies()], [[], null, [{ type: 'typing_end' }]]);
+  } finally {
+    delete store.input;
+    if (touch) Object.defineProperty(navigator, 'maxTouchPoints', touch); else delete navigator.maxTouchPoints;
+  }
+});
+test('an instance that takes the fingers as they move: down, along and up, two at a time, and a key after them', async () => {
+  S.info = { ...S.info, live_touch: true };
+  try {
+    show(on(0, { engine: 'next' }), on(1));
+    zoomIn(0);
+    await picture(1280, 512);
+    document.visibilityState = 'visible';
+    later();
+    store.sent.length = 0;
+    const { screen } = card(0);
+    const point = (type, id, x, y) => fire(screen, type, { pointerId: id, isPrimary: id === 1, pointerType: 'touch', clientX: x, clientY: y, timeStamp: 1 });
+    const pause = async () => { for (let k = 0; k < 3; k++) { await settle(); pass(); } };
+    const said = () => posts().map((p) => p[2]).map((b) => (b.type === 'touch' ? [b.layout, ...b.fingers.map((f) => f.id)].join(' ') : b.key)).filter((v, i, all) => v !== all[i - 1]); // held still, it is said again
+    point('pointerdown', 1, 740, 66);
+    assert.ok(screen.querySelector('.ripple'));
+    await pause();
+    const { x, y } = posts()[0][2].fingers[0];
+    assert.ok(Math.abs(x - 0.5) < 0.01 && Math.abs(y - 0.5) < 0.01);
+    point('pointerdown', 2, 720, 66);
+    await pause();
+    point('pointermove', 1, 760, 66);
+    await pause();
+    assert.ok(posts().at(-1)[2].fingers[0].x > x + 0.2);
+    point('pointerup', 1, 760, 66);
+    point('pointerup', 2, 720, 66);
+    fire(key(0, '返回'), 'click');
+    await pause();
+    await pause();
+    assert.deepEqual(said(), ['preview 1', 'preview 1 2', 'preview 2', 'preview', 'back']);
+    // it is put away with a finger on it: that is lifted
+    store.sent.length = 0;
+    point('pointerdown', 3, 740, 66);
+    await pause();
+    zoomOut();
+    await pause();
+    assert.deepEqual(said(), ['preview 3', 'preview']);
+    // a short tap that waits behind a slow request is gone with the picture
+    zoomIn(0);
+    await picture(1280, 512);
+    document.visibilityState = 'visible';
+    later();
+    store.sent.length = 0;
+    const answers = [];
+    store.input = () => new Promise((r) => { answers.push(() => r({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) })); });
+    fire(key(0, '返回'), 'click');
+    await settle();
+    point('pointerdown', 4, 740, 66);
+    point('pointerup', 4, 740, 66);
+    zoomOut();
+    for (let k = 0; k < 4; k++) { await pause(); answers.shift()?.(); }
+    assert.deepEqual(said(), ['back']);
+    // and so it is with the window minimized
+    delete store.input;
+    zoomIn(0);
+    await picture(1280, 512);
+    document.visibilityState = 'visible';
+    later();
+    store.sent.length = 0;
+    store.input = () => new Promise((r) => { answers.push(() => r({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) })); });
+    fire(key(0, '返回'), 'click');
+    await settle();
+    point('pointerdown', 5, 740, 66);
+    point('pointerup', 5, 740, 66);
+    document.visibilityState = 'hidden';
+    fire(doc, 'visibilitychange');
+    for (let k = 0; k < 4; k++) { await pause(); answers.shift()?.(); }
+    assert.deepEqual(said(), ['back']);
+  } finally {
+    delete store.input;
+    delete S.info.live_touch;
+  }
+});
+
+test('typing, closed and opened again while the answers are slow: what was typed before arrives before the next tap', async () => {
+  const answers = [];
+  try {
+    show(on(0, { window: false, engine: 'next' }), on(1));
+    const open = async () => { zoomIn(0); await picture(1280, 512); document.visibilityState = 'visible'; later(); };
+    const field = () => card(0).screen.querySelector('.typing');
+    const tap = () => { for (const [type, timeStamp] of [['pointerdown', 100], ['pointerup', 150]]) fire(card(0).screen, type, { clientX: 740, clientY: 66, timeStamp }); };
+    const change = (text) => { field().value += text; fire(field(), 'input'); };
+    await open();
+    tap();
+    fire(field(), 'focus');
+    for (let k = 0; k < 4; k++) { await settle(); pass(); }
+    store.sent.length = 0;
+    store.input = () => new Promise((r) => { answers.push(() => r({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) })); });
+    change('a');
+    await settle();
+    change('b');
+    zoomOut();
+    await open();
+    tap();
+    fire(field(), 'focus');
+    change('c');
+    for (let k = 0; k < 8; k++) { await settle(); pass(); answers.shift()?.(); }
+    await settle();
+    assert.deepEqual(posts().map((p) => p[2]).map((b) => (b.type === 'typing' ? b.ops[0].text : b.type)), ['a', 'b', 'typing_end', 'tap', 'c']);
+  } finally {
+    delete store.input;
+    for (const a of answers) a();
+    zoomOut();
+    for (let k = 0; k < 4; k++) { await settle(); pass(); }
+  }
+});
+test('closed before a tap has been sent: neither it nor the text for the field it was on goes, and that is said', async () => {
+  const answers = [];
+  try {
+    show(on(0, { window: false, engine: 'next' }), on(1));
+    zoomIn(0);
+    await picture(1280, 512);
+    document.visibilityState = 'visible';
+    later();
+    const field = card(0).screen.querySelector('.typing');
+    const tap = () => { for (const [type, timeStamp] of [['pointerdown', 100], ['pointerup', 150]]) fire(card(0).screen, type, { clientX: 740, clientY: 66, timeStamp }); };
+    const change = (text) => { field.value += text; fire(field, 'input'); };
+    tap();
+    fire(field, 'focus');
+    for (let k = 0; k < 4; k++) { await settle(); pass(); }
+    store.sent.length = 0;
+    store.input = () => new Promise((r) => { answers.push(() => r({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) })); });
+    change('a');
+    await settle();
+    tap(); // another field
+    change('secret');
+    later();
+    zoomOut();
+    assert.match(receipt().title, /可能未发送/);
+    for (let k = 0; k < 8; k++) { await settle(); pass(); answers.shift()?.(); }
+    await settle();
+    assert.deepEqual(posts().map((p) => p[2]).map((b) => (b.type === 'typing' ? b.ops[0].text : b.type)), ['a', 'typing_end']);
+  } finally {
+    delete store.input;
+    for (const a of answers) a();
+    zoomOut();
+    for (let k = 0; k < 4; k++) { await settle(); pass(); }
+  }
+});
 test('a picture that cannot be read: the card says so and a click tries again; a screen that is turned gets another place', async () => {
   show(...five());
   zoomIn(0);

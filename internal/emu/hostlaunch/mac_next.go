@@ -2,8 +2,10 @@ package hostlaunch
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 )
 
@@ -11,7 +13,7 @@ import (
 // Use the cold-boot flags verified with P37. No module, shared-video,
 // Windows renderer or extra QEMU arguments are forwarded.
 func macNextArgs(avd string, console, memory int, gpu string, o ArgsOptions) ([]string, error) {
-	if gpu != "host" {
+	if gpu == "software" && !slices.Contains(engine.RenderModes(engine.DarwinNextProcess), engine.RenderSoftware) {
 		return nil, errs.New(errs.Unsupported, "macOS 上的新引擎仅支持硬件渲染，请将此实例的图形渲染方式设为硬件")
 	}
 	if o.NextRamdisk != "" || o.NextServiceID != "" || o.NextBalloon || o.NextHostComposerOff || o.NextLinkerAlias {

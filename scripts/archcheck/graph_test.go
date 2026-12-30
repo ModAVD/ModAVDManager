@@ -95,7 +95,7 @@ func (g graph) checkDarwinFiles() error {
 		{"macos", []string{"generation_darwin.go", "types_darwin.go"}, []string{"proc_darwin.go"}},
 		{"posix/generation", []string{"launcher.go", "recovery.go", "schema.go", "store.go"}, nil},
 		{"posix", []string{"sync_darwin.go"}, nil},
-		{"adb", []string{"readonly_darwin.go"}, nil},
+		{"adb", []string{"identity_posix.go"}, nil},
 	} {
 		if err := g.requireMain(internal + r.path); err != nil {
 			return err

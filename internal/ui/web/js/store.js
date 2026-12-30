@@ -77,6 +77,14 @@ export function ksuOffered() {
   return !!(k && k.install_supported && (k.ready || k.download_available));
 }
 
+// hostCan: whether this manager can do something on this computer at all, whatever the instance (RootInfo.capabilities).
+// An older back end does not say: then it is old, what the page went by before.
+export function hostCan(name, old = true) {
+  return (S.info?.root?.capabilities || S.list?.capabilities)?.[name] ?? old;
+}
+// the required components can be downloaded here; elsewhere they are put there by hand
+export const canFetchComponents = () => !S.list?.manual_sdk_advice && hostCan('components_fetch');
+
 // No archive UI is offered until the back end advertises support for this host.
 export function instanceArchiveOffered() {
   return !!((S.info?.root || S.list)?.instance_archive_supported);

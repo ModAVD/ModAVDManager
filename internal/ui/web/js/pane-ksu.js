@@ -6,7 +6,7 @@ import { T } from './copy.js';
 import { h, icon, ibtn, setText, keyed } from './dom.js';
 import { api } from './api.js';
 import * as A from './actions.js';
-import { S, ksuOffered, update } from './store.js';
+import { S, hostCan, ksuOffered, update } from './store.js';
 import { can } from './enginecaps.js';
 import { stateOf } from './inst-rows.js';
 import { openComponents } from './panels.js';
@@ -113,7 +113,7 @@ export const ksu = {
       const lost = !enabled && job?.kind === 'ksu-install';
       // it is as it was before only where the server says it has put it back: some failures end where they are
       failed.set(!lost ? bad : { ...bad, title: T.ksu.fail, text: [job.error?.details?.kernelsu_restored && T.ksu.failNote, bad.text].filter(Boolean).join('\n'),
-        acts: [ready && !wait && { text: T.act.retry, run: turnOn }, { text: T.act.log, run: () => A.exportLogs(i) }].filter(Boolean) });
+        acts: [ready && !wait && { text: T.act.retry, run: turnOn }, hostCan('reports') && { text: T.act.log, run: () => A.exportLogs(i) }].filter(Boolean) });
       now.set(enabled ? { tone: 'ok', title: T.val.enabled, text: T.root.onNote }
         : { tone: 'idle', title: T.val.disabled, text: missing ? T.ksu.need : data ? T.ksu.left : '', acts: missing ? [{ text: T.play.get, run: () => openComponents('ksu') }] : [] });
       risk.set(offered ? { tone: 'warn', title: T.ksu.warn } : null);

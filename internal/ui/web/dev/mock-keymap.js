@@ -44,7 +44,8 @@ export function keymapMock({ window: says = '', sources = true } = {}) {
     const doc = docOf(inst);
     const run = mock.says === 'other' ? { state: 'active', appliedRevision: doc.revision - 1, activeProfileId: 'b' } : mock.says && mock.says !== 'old' ? { state: mock.says }
       : doc.enabled ? { state: 'active', appliedRevision: doc.revision, activeProfileId: doc.activeProfileId } : { state: 'disabled' };
-    return { source: 'live', protocol: 1, execute: ALL, edit: ALL, guestKeys: ['ESCAPE'], ...(next && { runtime: run }) };
+    const features = next ? [...ALL, 'swipeToCursor.v1'] : ALL;
+    return { source: 'live', protocol: 1, execute: features, edit: features, guestKeys: ['ESCAPE'], ...(next && { runtime: run }) };
   };
   const free = (name, list) => { let n = 1; let next = name; while (list.some((x) => x.name === next)) next = `${name} (${++n})`; return next; };
 

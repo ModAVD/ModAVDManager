@@ -7450,7 +7450,7 @@ func TestOpsInstanceLifecycle(t *testing.T) {
 	if !root.ValidIndex(i) || created.Title != "测试实例" || created.Status != StatusOffline || created.Running || created.PID != 0 {
 		t.Fatalf("created = %+v", created)
 	}
-	want := InstanceConfig{MemoryMB: 6144, CPU: 6, FPS: 60, DataPartitionGB: 256, DataDiskMode: "auto", Resolution: 1080, Width: 1920, Height: 1080, DPI: 280, Orientation: "landscape", Sound: avd.SoundOff}
+	want := InstanceConfig{MemoryMB: 6144, CPU: 6, FPS: 60, DataPartitionGB: 256, DataDiskMode: "auto", Resolution: 1080, Width: 1920, Height: 1080, DPI: 280, Orientation: "landscape", Sound: avd.SoundWindow}
 	if created.Config != want {
 		t.Fatalf("config = %+v, want %+v", created.Config, want)
 	}
@@ -10818,9 +10818,9 @@ func TestLaunchPlanSound(t *testing.T) {
 			t.Errorf("info config.sound = %q, want %q", got, mode)
 		}
 	}
-	// a new instance: no sound, exactly as before
-	boot(avd.SoundOff, true, false)
-	boot(avd.SoundOff, false, false)
+	// a new instance: sound in its window, no sound card when headless
+	boot(avd.SoundWindow, true, true)
+	boot(avd.SoundWindow, false, false)
 	for _, c := range []struct {
 		mode             avd.SoundMode
 		window, headless bool
@@ -10850,6 +10850,14 @@ func TestLaunchPlanSound(t *testing.T) {
 		t.Fatal(err)
 	}
 	boot(avd.SoundAlways, false, true)
+	// one that never had the key: still off
+	if err := r.EditInstanceMeta(6, func(meta *jsonord.Obj) error {
+		meta.Delete(avd.SoundKey)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	boot(avd.SoundOff, true, false)
 }
 
 // TestQemuMatchedByPortPlan: on a root with portBase 21000, this root's qemu of instance 6 is the one on -ports 21060

@@ -25,6 +25,7 @@ Component builds stamp the version in a temporary source copy. Tag pushes and ma
 - The bilingual notes cover the `changelog.d/` entries added since the last published manager Release.
 - Published files cannot be added or replaced afterwards.
 - The macOS file has only an ad-hoc signature, without Developer ID signing or notarization.
+- The Linux file is the manager's back end: `modavd` and `modavd-gui` need no shared library of the system, and the manager page opens in the default browser. ModAVD's Linux full package uses these two programs as they are.
 
 ## When a platform is stuck
 
@@ -45,7 +46,7 @@ $m = $tag.Substring(1)
 ./scripts/component-release.ps1 -Version $m -SourceSHA $rev -OutputZip "../ModAVDManager-$m-win-x64.zip"
 ```
 
-Linux x64. Use Ubuntu 24.04, install the packages listed in the `linux` job of [release.yml](../.github/workflows/release.yml), and allow `sudo chroot` without a password:
+Linux x64. Use Ubuntu 24.04 with `unzip` and `binutils`, and allow `sudo chroot` without a password:
 
 ```sh
 tag=v1.5.0
@@ -66,7 +67,7 @@ python3 -B ../ModAVD/ports/macos/manager/build.py --component-tag "$tag" --sourc
 
 ## Pull request previews
 
-Code pull requests build the ZIPs of the affected platforms with the same steps and attach screenshots of the manager's home page on Linux and macOS. Actions artifacts whose names start with `preview-` are test builds and are not published.
+Code pull requests build the ZIPs of the affected platforms with the same steps and attach a screenshot of the manager's home page on macOS. Actions artifacts whose names start with `preview-` are test builds and are not published.
 
 In a pull request, `scripts/macos-builder.sha` may point to the current head of an open pull request that targets ModAVD's `main`. Once that one is merged, change it to the commit that actually landed on `main`.
 
