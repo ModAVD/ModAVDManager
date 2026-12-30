@@ -223,6 +223,8 @@ type fixture struct {
 	adapters []Adapter
 	log      bytes.Buffer
 	changes  int
+
+	watchChanged func()
 }
 
 // trusted is a network Windows has as 专用.
@@ -261,8 +263,16 @@ func (f *fixture) open() {
 			fmt.Fprintln(&f.log, msg)
 			f.mu.Unlock()
 		}),
-		Changed: func() { f.mu.Lock(); f.changes++; f.mu.Unlock() },
-		Now:     func() time.Time { asked.Add(1); return f.clock.now() }, Listen: f.net.listen, Every: time.Hour, StartModule: f.mod.start,
+		Changed: func() {
+			f.mu.Lock()
+			f.changes++
+			watch := f.watchChanged
+			f.mu.Unlock()
+			if watch != nil {
+				watch()
+			}
+		},
+		Now: func() time.Time { asked.Add(1); return f.clock.now() }, Listen: f.net.listen, Every: time.Hour, StartModule: f.mod.start,
 		Adapters: func() ([]Adapter, error) { f.mu.Lock(); defer f.mu.Unlock(); return slices.Clone(f.adapters), nil }})
 	if err != nil {
 		f.t.Fatal(err)

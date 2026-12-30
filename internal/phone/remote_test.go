@@ -568,10 +568,34 @@ func TestModuleTrouble(t *testing.T) {
 	if v := f.s.View().Remote; v.State != "ready" {
 		t.Errorf("%+v", v)
 	}
+	// The module may be restarted before the next poll. Observe the actual failed view when it is published.
+	failed := make(chan struct{})
+	var once sync.Once
+	f.mu.Lock()
+	f.watchChanged = func() {
+		select {
+		case <-m.done:
+		default:
+			return
+		}
+		v := f.s.View()
+		if v.Remote.State == "failed" && len(v.Addresses) == 1 && f.mod.running() == nil {
+			once.Do(func() { close(failed) })
+		}
+	}
+	f.mu.Unlock()
+	defer func() { f.mu.Lock(); f.watchChanged = nil; f.mu.Unlock() }()
 	m.end() // it crashes
-	eventually(t, "that is said", func() bool { v := f.s.View(); return v.Remote.State == "failed" && len(v.Addresses) == 1 })
+	eventually(t, "that is said", func() bool {
+		select {
+		case <-failed:
+			return true
+		default:
+			return false
+		}
+	})
 	f.s.wakeRemote() // the wait is over
-	eventually(t, "it runs again", func() bool { return f.mod.running() != nil })
+	eventually(t, "it runs again", func() bool { n := f.mod.running(); return n != nil && n != m })
 }
 
 // A module that hangs is started again; one that is only quiet is not.
