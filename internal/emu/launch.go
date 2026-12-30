@@ -204,7 +204,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	var stock ksu.StockModules
 	if spec.Process == engine.LinuxNextProcess {
 		stock, ramdisk, err = m.ksuService().PlanStockModules(inst, settings)
-		if settings.NextLinkerAlias && !stock.Linker {
+		if settings.NextLinkerAlias && !stock.Linker && !stock.Withheld {
 			m.Log.Warnf("实例 %d 已跳过 linker64 符号别名，需要 API 37 x86_64 Play 镜像并明确设置 next_kernelsu = \"on\"", i)
 		}
 	} else if modules && settings.NextKernelSU != "off" {
@@ -248,11 +248,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			return nil, err
 		}
 	}
-	o.NextGraphics = inst.GraphicsChoice(settings)
-	if o.NextGraphics == engine.GraphicsOpenGL && !stock.OpenGL {
-		m.Log.Warnf("实例 %d 的 OpenGL 图形后端需要 KernelSU，请检查 modavd.toml 的 next_kernelsu，本次使用 Vulkan", i)
-		o.NextGraphics = ""
-	}
+	o.NextGraphics = m.launchGraphics(inst, settings, stock)
 	o.NextLinkerAlias = stock.Linker
 	if stock.Digitalis {
 		o.NextDigitalis = stock.DigitalisDigest()
@@ -334,6 +330,19 @@ func (m *Manager) nextHostComposerOff(i int, process engine.ProcessModel, settin
 // pinned "on" cannot add a device the packaged QEMU does not support.
 func (m *Manager) nextBalloonEnabled(settings instsettings.Settings, ramdisk string) bool {
 	return ramdisk != "" && settings.NextBalloon == "on" && m.Root.NextBalloonSupported()
+}
+
+// launchGraphics is the chosen graphics backend as this boot gets it. OpenGL is a KernelSU module: without it the boot
+// uses Vulkan and says so, unless PlanStockModules left KernelSU out and has said both.
+func (m *Manager) launchGraphics(inst *avd.Instance, settings instsettings.Settings, stock ksu.StockModules) string {
+	choice := inst.GraphicsChoice(settings)
+	if choice != engine.GraphicsOpenGL || stock.OpenGL {
+		return choice
+	}
+	if !stock.Withheld {
+		m.Log.Warnf("实例 %d 的 OpenGL 图形后端需要 KernelSU，请检查 modavd.toml 的 next_kernelsu，本次使用 Vulkan", inst.Index)
+	}
+	return ""
 }
 
 // Only the Play KernelSU modavd module loads the scoped touch SELinux policy

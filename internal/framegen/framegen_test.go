@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"modavd/internal/jsonord"
 	"modavd/internal/testutil"
@@ -121,7 +122,12 @@ func TestPlace(t *testing.T) {
 	if !WantsDepth(dlss, sdk) || WantsDepth(meta(t, `{"frameGeneration":"fsr"}`), sdk) || WantsDepth(nil, sdk) {
 		t.Fatal("depth is for DLSS that is here")
 	}
-	write(t, filepath.Join(window, "dlss", "a.dll"), "old") // of another version, the same size
+	old := filepath.Join(window, "dlss", "a.dll")
+	write(t, old, "old") // of another version, the same size
+	stamp := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(old, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		if err := Place(sdk, window, DLSS); err != nil {
 			t.Fatal(err)

@@ -185,11 +185,12 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 
 	// Install only on a cold boot we launched with this plan. Never
 	// restart an adopted VM because its settings changed while it was running.
-	if stock, _ := ctx.Value(stockModulesKey{}).(ksu.StockModules); mode == setupLaunched && stock.Any() {
+	plan, _ := ctx.Value(stockModulesKey{}).(ksu.StockModules)
+	if mode == setupLaunched && plan.Any() {
 		if !running || m.bootStopped(i, p) {
 			return r, errBootStopped
 		}
-		reason, err := m.ksuService().PrepareStockModules(ctx, inst, settings, stock)
+		reason, err := m.ksuService().PrepareStockModules(ctx, inst, settings, plan)
 		if err != nil {
 			return r, err
 		}
@@ -201,7 +202,11 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		}
 	}
 	if mode == setupLaunched {
-		m.ksuService().CheckGraphicsBackend(ctx, inst, inst.GraphicsChoice(settings))
+		graphics := inst.GraphicsChoice(settings)
+		if plan.Withheld {
+			graphics = inst.BootGraphics(settings) // a chosen OpenGL was left out, as the launch has said
+		}
+		m.ksuService().CheckGraphicsBackend(ctx, inst, graphics)
 	}
 	steps := []func(){
 		// 0) the notification tone off, once per instance and not in the first boot of a new one (notifysound.go,

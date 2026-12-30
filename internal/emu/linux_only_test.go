@@ -14,10 +14,12 @@ import (
 	"maps"
 	"modavd/internal/avd"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/instsettings"
+	"modavd/internal/logx"
 	"modavd/internal/root"
 	"os"
 	"os/exec"
@@ -519,6 +521,36 @@ func TestLinuxNextGraphicsBackend(t *testing.T) {
 	}
 	if _, err := m.Update(t.Context(), i, UpdateRequest{GraphicsBackend: &vulkan}); errs.CodeOf(err) != errs.Unsupported {
 		t.Fatalf("a backend with software rendering: %v", err)
+	}
+}
+
+// TestLaunchGraphics: a chosen OpenGL is left out without its module. The advice to look at next_kernelsu is not given
+// where KernelSU was withheld because it would panic the guest (ModAVD/ModAVD#1045).
+func TestLaunchGraphics(t *testing.T) {
+	in := &avd.Instance{Index: 1, Name: "mas_1", Dir: t.TempDir(), Engine: engine.Next, Config: avd.NewIni()}
+	in.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64/")
+	in.Config.Set("hw.gpu.mode", "host")
+	for _, tc := range []struct {
+		choice string
+		stock  ksu.StockModules
+		want   string
+		warns  bool
+	}{
+		{engine.GraphicsOpenGL, ksu.StockModules{OpenGL: true}, engine.GraphicsOpenGL, false},
+		{engine.GraphicsOpenGL, ksu.StockModules{}, "", true},
+		{engine.GraphicsOpenGL, ksu.StockModules{Withheld: true}, "", false},
+		{engine.GraphicsVulkan, ksu.StockModules{Withheld: true}, engine.GraphicsVulkan, false},
+		{engine.GraphicsVulkan, ksu.StockModules{}, engine.GraphicsVulkan, false},
+	} {
+		if err := os.WriteFile(instsettings.Path(in.Dir), []byte("[emulator]\nnext_graphics_backend = '"+tc.choice+"'\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		settings, _ := instsettings.Load(in.Dir, nil)
+		warned := false
+		m := &Manager{Log: logx.New(func(level logx.Level, _ string) { warned = warned || level == logx.Warn })}
+		if got := m.launchGraphics(in, settings, tc.stock); got != tc.want || warned != tc.warns {
+			t.Errorf("%s with %+v: %q, warned %t", tc.choice, tc.stock, got, warned)
+		}
 	}
 }
 

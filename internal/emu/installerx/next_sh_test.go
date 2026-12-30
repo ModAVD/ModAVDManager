@@ -312,7 +312,7 @@ func TestNextHookWithPermissionRepair(t *testing.T) {
 state() { grep -q bad ` + access + ` 2>/dev/null && echo died || echo up; }
 settled() { # the state module is done with this start, or has left
   k=0
-  until [ -e left ] || [ "$(cat waiting 2>/dev/null)" = "$(cat starts)" ]; do
+  until [ -e state_done ] || [ "$(cat waiting 2>/dev/null)" = "$(cat starts)" ]; do
     k=$((k + 1)); [ "$k" -lt 500 ] || { echo stuck >> events; return; }
     command sleep 0.02
   done
@@ -360,10 +360,29 @@ resetprop_w() { echo "$1" > waiting; while [ "$(cat starts)" = "$1" ]; do [ ! -e
 			}
 			state := strings.NewReplacer(background, "watch_state", "/data/adb/ksu/bin/resetprop -w sys.system_server.start_count", "resetprop_w",
 				"/data/", "./data/", "/dev/kmsg", "messages").Replace(ksu.NextGuestState)
-			out := g.run("ok", "post-fs-data.sh", "early="+tc.early+" dies="+tc.dies+"\n(\n"+stateMock+state+"\necho > left\n) > state.txt 2>&1 &\n"+android)
+			// Own the watcher separately so the hook can exit without leaving a writer
+			// in the guest directory. The umount mock uses "left" for its mount list.
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			watcher := exec.CommandContext(ctx, g.sh, "-c", stateMock+state+"\necho > state_done")
+			watcher.Dir = g.dir
+			var trace strings.Builder
+			watcher.Stdout, watcher.Stderr = &trace, &trace
+			if err := watcher.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if watcher.ProcessState == nil {
+					_ = watcher.Wait()
+				}
+			})
+			out := g.run("ok", "post-fs-data.sh", "early="+tc.early+" dies="+tc.dies+"\n"+android)
 			g.write("over", "")
+			if err := watcher.Wait(); err != nil || !g.has("state_done") {
+				t.Fatalf("state watcher did not finish: %v\n%s", err, trace.String())
+			}
 			if got := g.read("mod/" + nextResult); got != hookBoot+" "+tc.result || strings.Contains(g.read("events"), "stuck") {
-				t.Fatalf("result %q after %s starts\n%s\n%s\n%s", got, g.read("starts"), g.read("events"), out, g.read("state.txt"))
+				t.Fatalf("result %q after %s starts\n%s\n%s\n%s", got, g.read("starts"), g.read("events"), out, trace.String())
 			}
 			if tc.dies != "" {
 				return
