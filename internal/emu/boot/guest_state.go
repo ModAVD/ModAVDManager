@@ -1,6 +1,7 @@
 package boot
 
 import (
+	"context"
 	"os"
 	"sync"
 	"time"
@@ -12,7 +13,10 @@ import (
 const (
 	// guestStateFor is how long an answer of the guest's control program holds. The program serves one client at a time,
 	// and the window and a stop need it as well, so the status polls must not each ask.
-	guestStateFor = 10 * time.Second
+	guestStateFor = 5 * time.Second
+	// guestStateKept is how long it goes on to hold when the next questions get no answer: a busy guest, or one that
+	// answers somebody else just then, still runs.
+	guestStateKept = 15 * time.Second
 	// A program that does not answer, or not in full, is asked again after guestRetryMin, then ever later up to guestRetryMax.
 	guestRetryMin = 5 * time.Second
 	guestRetryMax = time.Minute
@@ -24,19 +28,29 @@ type GuestStates struct {
 	by map[int]*guestState
 }
 
+var guestStates sync.Map // the directory of a root -> its *GuestStates
+
+// GuestStatesOf is shared by everything in this process that works on the root at dir: the manager's window has more than
+// one emu.Manager, and they must not ask the same guest one after the other.
+func GuestStatesOf(dir string) *GuestStates {
+	g, _ := guestStates.LoadOrStore(dir, &GuestStates{})
+	return g.(*GuestStates)
+}
+
 type guestState struct {
 	mu     sync.Mutex
 	owner  host.Process
 	log    *PackagedBootReport
 	state  guestctl.State
+	said   time.Time // when the guest answered with state
 	next   time.Time // ask no sooner
-	misses int
+	misses int       // since state was given up
 }
 
 // Ask returns what is known about the Android of instance i in qemu q. The engine log of this very qemu comes first: as
 // long as it does not report the boot as completed, there is nothing to ask. logPath may find none (""), which leaves it to
-// the guest alone. The zero State means that nothing is known.
-func (g *GuestStates) Ask(i int, q host.Process, logPath func() string, ask func() (guestctl.State, error)) guestctl.State {
+// the guest alone. The zero State means that nothing is known. A question that ctx ended says nothing about the guest.
+func (g *GuestStates) Ask(ctx context.Context, i int, q host.Process, logPath func() string, ask func() (guestctl.State, error)) guestctl.State {
 	if g == nil || q.PID == 0 || q.Created == 0 {
 		return guestctl.State{}
 	}
@@ -63,14 +77,24 @@ func (g *GuestStates) Ask(i int, q host.Process, logPath func() string, ask func
 		return guestctl.State{}
 	}
 	state, err := ask()
-	if err != nil || !state.Known {
-		s.state = guestctl.State{}
-		s.next = time.Now().Add(min(guestRetryMin<<min(s.misses, 8), guestRetryMax))
-		s.misses++
-		return s.state
+	now := time.Now()
+	if err == nil && state.Known {
+		s.state, s.said, s.next, s.misses = state, now, now.Add(guestStateFor), 0
+		return state
 	}
-	s.state, s.next, s.misses = state, time.Now().Add(guestStateFor), 0
-	return state
+	kept := err != nil && s.state.Known && now.Sub(s.said) < guestStateKept
+	if !kept {
+		s.state = guestctl.State{}
+	}
+	switch {
+	case ctx.Err() != nil:
+	case kept:
+		s.next = now.Add(guestRetryMin)
+	default:
+		s.next = now.Add(min(guestRetryMin<<min(s.misses, 8), guestRetryMax))
+		s.misses++
+	}
+	return s.state
 }
 
 // Forget drops what is known about instance i: adb answers again, and what the guest said before is out of date by the

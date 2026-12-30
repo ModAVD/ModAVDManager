@@ -7,6 +7,7 @@
 package guestctl
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -65,20 +66,25 @@ type Reply map[string]string
 
 // State is what a STATUS answer says about Android.
 type State struct {
-	Booted bool // sys.boot_completed, which stays 1 while Android shuts down
-	Down   bool // a shutdown or reboot is under way
+	Booted    bool // sys.boot_completed, which stays 1 while Android shuts down and after its framework crashed
+	Framework bool // system_server runs
+	Down      bool // a shutdown or reboot is under way
 	// Known: the answer says whether it shuts down. Without that Booted does not mean that Android is there to be used.
 	Known  bool
 	BootID string
 }
 
-// Up: Android has booted and is not on its way down.
-func (s State) Up() bool { return s.Known && s.Booted && !s.Down }
+// Up: Android has booted, runs and is not on its way down.
+func (s State) Up() bool { return s.Known && s.Booted && s.Framework && !s.Down }
+
+// Crashed: Android had booted, but its framework is gone and nobody shuts it down.
+func (s State) Crashed() bool { return s.Known && s.Booted && !s.Framework && !s.Down }
 
 // State reads the answer to STATUS.
 func (r Reply) State() State {
 	down, known := r["down"]
-	return State{Booted: r["boot"] == "1", Down: known && down != "0", Known: known && r["boot"] != "", BootID: r["bootid"]}
+	return State{Booted: r["boot"] == "1", Framework: r["ss"] != "" && r["ss"] != "0", Down: known && down != "0",
+		Known: known && r["boot"] != "", BootID: r["bootid"]}
 }
 
 // parseReply reads a line of the guest. ok is false for anything that does not answer id: what the guest sent to an
@@ -103,4 +109,20 @@ func parseReply(line, id string) (kind string, r Reply, reason string, ok bool) 
 		return "", nil, "", false
 	}
 	return kind, r, reason, true
+}
+
+// parseProperties reads the list of getprop, a line "[name]: [value]" for each. A value may have more lines; none that is
+// asked for here does. No property at all is no answer.
+func parseProperties(list string) (map[string]string, error) {
+	props := map[string]string{}
+	for line := range strings.Lines(list) {
+		name, value, ok := strings.Cut(strings.TrimSpace(line), "]: [")
+		if ok && strings.HasPrefix(name, "[") && strings.HasSuffix(value, "]") {
+			props[name[1:]] = value[:len(value)-1]
+		}
+	}
+	if len(props) == 0 {
+		return nil, errors.New("no properties")
+	}
+	return props, nil
 }

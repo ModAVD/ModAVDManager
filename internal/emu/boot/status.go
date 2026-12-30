@@ -18,7 +18,9 @@ const (
 type Observation struct {
 	Running, Booted, KnownBoot            bool
 	Closing, StartHeld, OwnCompletedStart bool
-	Creation                              string
+	// WithoutADB: Booted, but adb does not reach the guest, so what is left of the setup cannot be checked or finished.
+	WithoutADB bool
+	Creation   string
 }
 
 // Readers belong to the same instance snapshot. They are called in order:
@@ -48,7 +50,11 @@ func Project(obs Observation, read Readers) View {
 			info.Status, info.SetupStep, info.SetupProgress = Starting, setup.Step, setup.Progress
 		}
 		info.SetupUnfinished = setup.Unfinished
-		if proxyPending {
+		if proxyPending && obs.WithoutADB {
+			if info.SetupUnfinished == "" {
+				info.SetupUnfinished = contract.ReadyStepTune
+			}
+		} else if proxyPending {
 			info.Status = Starting
 			if info.SetupStep == "" {
 				info.SetupStep = contract.ReadyStepTune

@@ -187,7 +187,8 @@ type InstanceInfo struct {
 	SetupStep     string `json:"setup_step"`
 	SetupProgress int    `json:"setup_progress"`
 	// SetupUnfinished: status is online only because the 60 s passed while a start was still setting the boot up; it
-	// names the step that is still running (as SetupStep). "" otherwise.
+	// names the step that is still running (as SetupStep). "" otherwise. With AdbUnavailable it can also be the step that
+	// confirms the per-app proxy, which has to wait for adb.
 	SetupUnfinished string `json:"setup_unfinished"`
 	// BootProgress: while a start boots or sets up the instance (or its execution bridge task goes on) and status is not
 	// online, the bar of that start, per mille (0–999, never going back): the very Done of its Progress, from the launch

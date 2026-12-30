@@ -44,8 +44,7 @@ var statusBooted = func(m *Manager, ctx context.Context, i int) (booted, answere
 	return m.ADB.BootStatus(ctx, m.Root.Ports().Serial(i), statusAdbTimeout, true)
 }
 
-// guestAskTimeout covers connecting as well. A stop gives the guest directProbe to answer it and may have to wait for this
-// connection to end first, so it has to stay well below that.
+// guestAskTimeout covers connecting as well. A stop may have to wait for this connection to end first (directProbeShared).
 const guestAskTimeout = 700 * time.Millisecond
 
 // askGuest asks the control program behind socket for the state of its Android (a variable for the tests).
@@ -69,14 +68,19 @@ func answersWithoutADB(in *avd.Instance, meta *jsonord.Obj) bool {
 }
 
 // guestState is what the Android of instance in, running in qemu q, says about itself. For when adb gives no answer:
-// refused, offline or never registered. The zero State when nothing is known.
+// refused, offline or never registered. The zero State when nothing is known. A window that the user has closed shuts
+// Android down, and needs the channel for that: this is known without a question, and what the guest said before is over.
 func (m *Manager) guestState(ctx context.Context, in *avd.Instance, q host.Process) guestctl.State {
 	i := in.Index
 	socket := guestctl.Find(m.Root.Dir, i)
 	if socket == "" || m.stopping(i) { // the stop needs the channel for itself
 		return guestctl.State{}
 	}
-	return m.guests.Ask(i, q, func() string {
+	if m.bootWindowClosingFor(i, q) {
+		m.guests.Forget(i)
+		return guestctl.State{Known: true, Booted: true, Down: true}
+	}
+	return m.guests.Ask(ctx, i, q, func() string {
 		if mk, ok := m.readSetupMarker(i); ok && mk.Matches(q) && regularFile(mk.LogFile) {
 			return mk.LogFile
 		}
@@ -324,7 +328,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 				info.Booted, info.AdbUnavailable = guest.Up(), guest.Up()
 			}
 		}
-		if guest.Known {
+		if guest.Known && !guest.Crashed() { // without its framework Android may never come back: judged as without an answer
 			closing = guest.Down
 		} else {
 			closing = !info.Booted && m.closingItself(i, *p, answered, time.Now())
@@ -337,7 +341,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	}
 	startHeld := m.lockHeld(i, "start")
 	view := emuboot.Project(emuboot.Observation{
-		Running: info.Running, Booted: info.Booted, KnownBoot: booted != nil,
+		Running: info.Running, Booted: info.Booted, KnownBoot: booted != nil, WithoutADB: info.AdbUnavailable,
 		Closing: closing, StartHeld: startHeld, OwnCompletedStart: settings.startComplete && in.Engine == engine.Next,
 		Creation: info.Creation,
 	}, emuboot.Readers{

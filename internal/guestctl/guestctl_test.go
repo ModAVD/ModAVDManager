@@ -189,21 +189,37 @@ func TestState(t *testing.T) {
 		answer string
 		want   State
 		up     bool
+		gone   bool
 	}{
-		{"boot=1 ss=42 down=0 bootid=" + boot, State{Booted: true, Known: true, BootID: boot}, true},
-		{"boot=1 ss=42 down=1 bootid=" + boot, State{Booted: true, Down: true, Known: true, BootID: boot}, false},
-		{"boot=0 ss=0 down=0 bootid=" + boot, State{Known: true, BootID: boot}, false},
-		{"boot=1 ss=42", State{Booted: true}, false}, // a guest of an older modavd
-		{"boot=1 ss=42 bootid=" + boot, State{Booted: true, BootID: boot}, false},
-		{"boot=1 ss=42 down=2 more=x", State{Booted: true, Down: true, Known: true}, false},
-		{"", State{}, false},
+		{"boot=1 ss=42 down=0 bootid=" + boot, State{Booted: true, Framework: true, Known: true, BootID: boot}, true, false},
+		{"boot=1 ss=42 down=1 bootid=" + boot, State{Booted: true, Framework: true, Down: true, Known: true, BootID: boot}, false, false},
+		{"boot=0 ss=0 down=0 bootid=" + boot, State{Known: true, BootID: boot}, false, false},
+		{"boot=1 ss=0 down=0 bootid=" + boot, State{Booted: true, Known: true, BootID: boot}, false, true}, // the framework crashed
+		{"boot=1 ss=0 down=1", State{Booted: true, Down: true, Known: true}, false, false},
+		{"boot=1 ss=42", State{Booted: true, Framework: true}, false, false}, // a guest of an older modavd
+		{"boot=1 ss=42 bootid=" + boot, State{Booted: true, Framework: true, BootID: boot}, false, false},
+		{"boot=1 ss=42 down=2 more=x", State{Booted: true, Framework: true, Down: true, Known: true}, false, false},
+		{"", State{}, false, false},
 	} {
 		_, r, _, ok := parseReply("OK "+id+" "+c.answer, id)
-		if got := r.State(); !ok || got != c.want || got.Up() != c.up {
-			t.Errorf("%q: %+v up %v", c.answer, got, got.Up())
+		if got := r.State(); !ok || got != c.want || got.Up() != c.up || got.Crashed() != c.gone {
+			t.Errorf("%q: %+v up %v crashed %v", c.answer, got, got.Up(), got.Crashed())
 		}
 	}
 	if got := Reply(nil).State(); got != (State{}) {
 		t.Errorf("no answer: %+v", got)
+	}
+}
+
+func TestParseProperties(t *testing.T) {
+	props, err := parseProperties("[init.svc.zygote]: [running]\n[ro.x]: [two\nlines]\n[sys.boot_completed]: [1]\n[sys.powerctl]: []\n[sys.shutdown.requested]: [0userrequested]\n")
+	if err != nil || props["init.svc.zygote"] != "running" || props["sys.boot_completed"] != "1" || props["sys.powerctl"] != "" ||
+		props["sys.shutdown.requested"] != "0userrequested" {
+		t.Errorf("%q %v", props, err)
+	}
+	for _, out := range []string{"", "getprop: not found\n"} {
+		if props, err := parseProperties(out); err == nil {
+			t.Errorf("%q: %q", out, props)
+		}
 	}
 }

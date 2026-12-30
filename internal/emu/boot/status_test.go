@@ -20,6 +20,32 @@ func TestStatusOfAndBusyOf(t *testing.T) {
 	}
 }
 
+// Without adb nobody can confirm the per-app proxy, so waiting for that would never end.
+func TestProjectionOfAProxyWithoutADB(t *testing.T) {
+	for _, c := range []struct {
+		withoutADB       bool
+		late             string
+		status           Status
+		step, unfinished string
+	}{
+		{false, "", Starting, contract.ReadyStepTune, ""},
+		{true, "", Online, "", contract.ReadyStepTune},
+		{true, "ime", Online, "", "ime"},
+	} {
+		got := Project(Observation{Running: true, Booted: true, WithoutADB: c.withoutADB}, Readers{
+			Ready: func() (contract.BootSetupState, bool) {
+				return contract.BootSetupState{Ready: true, Unfinished: c.late}, true
+			},
+			Locks:    func() (bool, bool) { return false, false },
+			Bridge:   func() (contract.BridgeBootState, bool) { return contract.BridgeBootState{}, false },
+			Progress: func() int { return 0 },
+		})
+		if got.Status != c.status || got.SetupStep != c.step || got.SetupUnfinished != c.unfinished {
+			t.Errorf("%+v: %+v", c, got)
+		}
+	}
+}
+
 func TestProjectionTreatsStartupBridgeAndProvisionAsOneSnapshot(t *testing.T) {
 	readyCalls, progressCalls := 0, 0
 	read := Readers{

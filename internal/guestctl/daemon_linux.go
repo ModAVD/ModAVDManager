@@ -187,8 +187,11 @@ func (s *server) handle(line string) {
 	}
 	switch verb {
 	case Status:
-		line := "OK " + id + " boot=" + orZero(getprop("sys.boot_completed")) + " ss=" + strconv.Itoa(systemServer())
-		if down, ok := s.goingDown(property); ok {
+		// One process for all of them: a stop gives the guest little time for this answer, and it may have to wait for
+		// another one first.
+		props, err := properties()
+		line := "OK " + id + " boot=" + orZero(props["sys.boot_completed"]) + " ss=" + strconv.Itoa(systemServer())
+		if down, ok := s.goingDown(func(name string) (string, error) { return props[name], err }); ok {
 			line += " down=" + down
 		}
 		if b, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
@@ -413,6 +416,15 @@ func getprop(name string) string {
 func property(name string) (string, error) {
 	out, err := run(2*time.Second, nil, "/system/bin/getprop", name)
 	return strings.TrimSpace(out), err
+}
+
+// properties reads all of Android's properties.
+func properties() (map[string]string, error) {
+	out, err := run(2*time.Second, nil, "/system/bin/getprop")
+	if err != nil {
+		return nil, err
+	}
+	return parseProperties(out)
 }
 
 func orZero(s string) string {
