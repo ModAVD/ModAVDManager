@@ -396,6 +396,16 @@ export const keymap = {
     // ---- macros, and the way back from the first one
     const macros = entries('entries', ctx.go);
     const macroBox = section('', macros.el);
+    let openingRecordings = false;
+    async function showRecordings() {
+      if (openingRecordings) return;
+      openingRecordings = true;
+      try {
+        await attempt(() => openRecordings(i, sources().filter(isNext).map(x => [x.index, label(x)]), signal));
+      } finally {
+        openingRecordings = false;
+      }
+    }
     const restore = btn('btn btn-secondary km-wide', T.keymap.v1, () => { restoring = 'v1'; draw(); });
     const endRestore = () => { restoring = ''; draw(); restore.focus({ preventScroll: true }); };
     const restoreAsk = question(endRestore, () => void goBack());
@@ -434,8 +444,7 @@ export const keymap = {
       macroBox.hidden = !is17;
       macros.set(is17 ? [
         doc && { key: 'macro', icon: 'bolt', label: T.page.macro, value: T.keymap.macros(doc.macros?.length || 0), page: 'keymap.macro' },
-        { key: 'recordings', icon: 'file', label: T.recordings.title,
-          run: () => void attempt(() => openRecordings(i, sources().filter(isNext).map(x => [x.index, label(x)]), signal)) },
+        { key: 'recordings', icon: 'file', label: T.recordings.title, run: showRecordings },
       ].filter(Boolean) : []);
       for (const x of [top, schemes, news, restoreBox]) x.hidden = !doc;
       if (k.error && !doc) loadBad.set({ tone: 'warn', title: T.keymap.bad, text: [k.error.message, k.error.advice].filter(Boolean).join('\n') });

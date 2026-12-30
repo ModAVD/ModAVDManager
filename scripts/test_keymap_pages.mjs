@@ -575,9 +575,10 @@ test('copied from another instance, by the revision that was read there', async 
 // Simulate a response already queued at the time of cancellation.
 function holdRecordings(t) {
   const original = globalThis.fetch;
-  const pending = {};
+  const pending = { requests: 0 };
   t.mock.method(globalThis, 'fetch', (path, init) => {
     if (path !== '/api/instances/0/keymap/recordings' || init.method !== 'GET') return original(path, init);
+    pending.requests++;
     pending.signal = init.signal;
     return new Promise(resolve => {
       pending.release = () => resolve({
@@ -587,6 +588,19 @@ function holdRecordings(t) {
   });
   return pending;
 }
+
+test('repeated clicks during a slow read open only one recording library', async t => {
+  await show(a17());
+  await open();
+  const pending = holdRecordings(t);
+  await click(entry(T.recordings.title));
+  await click(entry(T.recordings.title));
+  assert.equal(pending.requests, 1);
+  pending.release();
+  await settle();
+  assert.equal(document.body.querySelectorAll('dialog').filter(d => d.open).length, 1);
+  assert.deepEqual(sent, []);
+});
 
 for (const action of ['switching instances', 'closing the pane']) {
   test('a late recording library cannot open after ' + action, async t => {
