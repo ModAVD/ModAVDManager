@@ -391,9 +391,10 @@ func (s Service) SetupNext(ctx context.Context, in *avd.Instance, p *NextPlan, s
 	known := slices.Contains(p.ids, guest.Live)
 	active := guest.Mounted && known
 	word, detail, _ := strings.Cut(guest.Result, " ")
-	// The installed module does not know this system image: whatever module the package has instead goes in, now.
-	replace := known && !active && !guest.Disabled && word == "unsupported" && setup.Launched && !p.frozen &&
-		guest.Live != s.packagedID()
+	// The installed module does not know this system image: whatever module the package has instead goes in, now. So it
+	// does for one whose files are damaged, once the user has chosen InstallerX again.
+	replace := known && !active && !guest.Disabled && setup.Launched && !p.frozen &&
+		(word == "unsupported" && guest.Live != s.packagedID() || guest.Result == "failed payload" && p.chosen)
 	if replace {
 		if p.module == nil {
 			p.module, _ = s.NextModule()

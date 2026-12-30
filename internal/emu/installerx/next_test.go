@@ -32,6 +32,7 @@ type nextFake struct {
 	marker        string // of an unfinished boot: open, again, again again or failed
 	disabled      bool
 	userApp       bool
+	damaged       bool     // a file of the live module
 	unsupported   []string // modules that do not know the system image
 	outcome       string   // ok, or the hook's words
 	mounted       bool
@@ -180,7 +181,7 @@ func (f *nextFake) shell(command string, _ time.Duration) adb.Result {
 // guestBoot is the hook and Android's answer to it. KernelSU keeps a module turned off when it is replaced.
 func (f *nextFake) guestBoot(ids []string) {
 	if f.pending != "" {
-		f.live, f.pending, f.marker = f.pending, "", ""
+		f.live, f.pending, f.marker, f.damaged = f.pending, "", "", false
 	}
 	f.requested, f.mounted, f.result = ids, false, "earlier selected"
 	if !slices.Contains(ids, f.live) || f.disabled {
@@ -194,6 +195,8 @@ func (f *nextFake) guestBoot(ids []string) {
 		f.result = "this unfinished"
 	case slices.Contains(f.unsupported, f.live):
 		f.result = "this unsupported image"
+	case f.damaged:
+		f.result = "this failed payload"
 	case f.outcome == "ok":
 		f.mounted, f.result, f.marker = true, "this selected", next
 	case f.outcome == "silent":
@@ -454,6 +457,22 @@ func TestNextNewSystemImage(t *testing.T) {
 	f.expect("quiet", f.start(), 1, NextStock, whyInstall, true, 0)
 	f.choose(NextInstallerX)
 	f.expect("chosen again", f.start(), 2, NextInstallerX, "", false, 0)
+}
+
+// A damaged module is a failure like others, and choosing InstallerX again brings a good one.
+func TestNextDamagedModule(t *testing.T) {
+	f := newNextFake(t)
+	f.choose(NextInstallerX)
+	f.start()
+	f.damaged = true
+	f.expect("damaged", f.start(), 1, NextStock, whyMount, true, 1)
+	f.expect("quiet", f.start(), 1, NextStock, whyMount, true, 0)
+	f.choose(NextInstallerX)
+	f.expect("chosen again", f.start(), 2, NextInstallerX, "", false, 0)
+	f.expect("settled", f.start(), 1, NextInstallerX, "", false, 0)
+	if f.installs != 2 {
+		t.Fatal(f.installs)
+	}
 }
 
 // Closing an instance while it boots says nothing about InstallerX: at worst one boot goes without it.
