@@ -8592,6 +8592,7 @@ func TestNextWindowProgramKeymapGate(t *testing.T) {
 				!slices.Contains(next.Features, keymap.MacroControlsFeature) ||
 				!slices.Contains(next.Features, keymap.SwipeToCursorFeature) ||
 				!slices.Contains(next.Features, keymap.ExtendedKeysFeature) ||
+				!slices.Contains(next.Features, keymap.WheelAimFeature) ||
 				next.Session != session || next.Document != path || next.Root != m.Root.Dir || next.Instance != i || !filepath.IsAbs(next.CLI) {
 				t.Fatalf("missing or mismatched managed window context: %+v", next)
 			}

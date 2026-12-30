@@ -116,6 +116,9 @@ func validateReferences(profiles []Profile, macros []Macro) error {
 			if !ok || p.Viewport != macro.Viewport {
 				return invalid(fmt.Sprintf("profiles[%d].bindings[%d].action.macroId", i, j), "找不到引用的宏或参考画面与方案不一致")
 			}
+			if wheelCode(b.Trigger.Code) && (macro.Mode == "holdLoop" || macro.Mode == "pressRelease") {
+				return invalid(fmt.Sprintf("profiles[%d].bindings[%d].trigger", i, j), "滚轮不能触发按住循环或两段宏")
+			}
 			if tr := b.Trigger; tr.Type == "modifier" && (macro.Mode == "pressRelease" ||
 				(tr.Mode == "immediateHold") != (macro.Mode == "holdLoop")) {
 				return invalid(fmt.Sprintf("profiles[%d].bindings[%d].trigger", i, j), "单独按修饰键时，按住循环须用立即按住，单次和切换循环须用单独轻按，两段宏请用普通按键")

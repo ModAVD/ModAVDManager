@@ -1,4 +1,5 @@
 {
+  "录制库版本无效": "Invalid recording library revision",
   "触摸": "Touch",
   "正在运行的管理器不在这个整包里，不能更新它": "The running manager is not part of this full package and cannot update it",
   "请运行根目录里的 modavd-gui": "Run modavd-gui from the root folder",

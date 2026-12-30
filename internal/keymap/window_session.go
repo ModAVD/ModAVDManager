@@ -102,7 +102,8 @@ func WindowSnapshot(ctx context.Context, r *root.Root, index int, in io.Reader) 
 	// must not prevent a compatible selection from loading after a downgrade.
 	if i := findProfile(doc.Profiles, doc.ActiveProfileID); i >= 0 {
 		p := doc.Profiles[i]
-		if p.usesCursorSwipe() && !supportsKeymapFeature(c.Execute, SwipeToCursorFeature) ||
+		if p.usesWheelAim() && !supportsKeymapFeature(c.Execute, WheelAimFeature) ||
+			p.usesCursorSwipe() && !supportsKeymapFeature(c.Execute, SwipeToCursorFeature) ||
 			p.usesExtendedKeys() && !supportsKeymapFeature(c.Execute, ExtendedKeysFeature) {
 			return Document{}, unverified
 		}

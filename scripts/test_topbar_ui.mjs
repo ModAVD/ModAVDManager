@@ -919,7 +919,7 @@ test('backup recovery previews the selected revision as an unbound draft until s
     } } },
     'dom.js': dom, 'ui.js': dialogs(r),
     'keymap-macro-steps.js': { newStep: noop, stepEditor: () => ({ actions: h('div'), draw: noop, stop: noop }) },
-    'keymap-bindings.js': { keys: () => [], keyLabel: noop, macroSummary: noop, captureKey: () => h('div'), reservedShortcut: noop, takenBy: noop, macroTrigger: noop, needsMacroControls: () => false },
+    'keymap-bindings.js': { usesWheelAim: () => false, isWheel: () => false, keys: () => [], keyLabel: noop, macroSummary: noop, captureKey: () => h('div'), reservedShortcut: noop, takenBy: noop, macroTrigger: noop, needsMacroControls: () => false },
     'keymap-macro-commands.js': { editCommands: noop },
     'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]) },
   }, { structuredClone, crypto: { randomUUID: () => 'fresh' } });

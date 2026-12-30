@@ -1,4 +1,13 @@
 {
+  "当前模拟器组件不支持滚轮映射或方向技能": "This emulator does not support wheel bindings or directional skills",
+  "滚轮不能触发按住循环或两段宏": "Wheel input cannot trigger hold loops or two-phase macros",
+  "请只选择一条录制转换为宏": "Choose one recording to convert to a macro",
+  "请打开支持滚轮映射和方向技能的新引擎窗口": "Open a Next window that supports wheel bindings and directional skills",
+  "方向技能只能设置中心和半径": "Only center and radius can be set for directional skills",
+  "方向技能需要按键或鼠标按钮触发": "A directional skill requires a key or mouse button",
+  "滚轮不能触发需要持续按住的动作": "Wheel input cannot trigger a sustained press",
+  "技能中心或半径无效": "Invalid skill center or radius",
+  "技能范围必须完整放在画面内": "The skill area must fit inside the screen",
   "宏的运行方式与松开阶段不匹配": "The macro mode does not match the release phase",
   "只有单次宏可以在重按时重新开始": "Only a single-run macro can restart when pressed again",
   "只有循环宏可以设置循环参数": "Loop settings require a repeating macro",

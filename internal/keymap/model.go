@@ -22,6 +22,7 @@ const (
 const (
 	ldPlayerJoystickAction = "ldPlayerJoystick"
 	swipeToCursorAction    = "swipeToCursor"
+	aimAction              = "aim"
 )
 
 // Document holds the settings requested by the user. The emulator tracks

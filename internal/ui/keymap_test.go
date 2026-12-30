@@ -334,3 +334,26 @@ func TestNextKeymapMacroDraftAndOfflineWrite(t *testing.T) {
 		t.Fatalf("an offline draft or rejected request changed the instance: %v", err)
 	}
 }
+
+func TestRecordingLibraryHTTP(t *testing.T) {
+	h := keymapHarness(t, true)
+	const path = "/api/instances/1/keymap/recordings"
+	var lib keymap.RecordingLibrary
+	expect(t, h.do("GET", path, nil), 200, &lib)
+	if lib.Revision != 0 || len(lib.Recordings) != 0 {
+		t.Fatal(lib)
+	}
+	raw := []byte(`{"format":"modavd-record","schemaVersion":1,"revision":0,"recordings":[{"id":"r","name":"Home","viewport":{"width":1280,"height":720,"rotation":0,"displayId":0},"events":[{"op":"systemKey","atMs":40,"key":"HOME"}],"playback":{"speed":1,"loopMode":"count","loopCount":1,"loopIntervalMs":50}}]}`)
+	expect(t, h.do("POST", "/api/keymap/recordings/preview", raw), 200, &lib)
+	var x keymap.Exchange
+	expect(t, h.do("POST", "/api/keymap/recordings/macro", raw), 200, &x)
+	if len(x.Macros) != 1 || len(x.Macros[0].OnPress) != 2 {
+		t.Fatal(x)
+	}
+	expect(t, h.do("PUT", path+"?revision=0", raw), 200, &lib)
+	if lib.Revision != 1 {
+		t.Fatal(lib)
+	}
+	expectError(t, h.do("PUT", path+"?revision=0", raw), 409, errs.Busy)
+	expectError(t, h.do("PUT", path, raw), 400, errs.InvalidArgument)
+}

@@ -1598,6 +1598,9 @@ fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0
 .macro-player input { flex: 1; min-width: 36px; accent-color: var(--coral); }
 .macro-time { font: 12px var(--mono); }
 .macro-table { max-height: min(42vh, 390px); overflow: auto; scroll-padding-top: 34px; }
+.recording-table .keymap-actions { gap: 4px; flex-wrap: nowrap; }
+.recording-table .btn { padding: 0 8px; min-height: 30px; white-space: nowrap; }
+.recording-table tbody td .input { width: 90px; }
 .macro-table table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 .macro-table :is(td,th) { padding: 5px 4px; border-bottom: 1px solid var(--line); text-align: left; }
 .macro-table th { font-size: 12px; font-weight: 500; color: var(--ink-2); }

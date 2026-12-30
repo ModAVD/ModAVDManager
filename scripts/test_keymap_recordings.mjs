@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { click, T } from './pane_stub.mjs';
+
+const { editTimeline, addRecordings, openRecordings } = await import('../internal/ui/web/js/keymap-recordings.js');
+const { isWheel, keyEar, macroTrigger, usesWheelAim } = await import('../internal/ui/web/js/keymap-bindings.js');
+
+const events = [
+  { op: 'touchDown', slot: 0, atMs: 20, point: [0, 0] },
+  { op: 'touchDown', slot: 1, atMs: 30, point: [1, 0] },
+  { op: 'touchMove', slot: 0, atMs: 35, point: [0, 1] },
+  { op: 'touchUp', slot: 1, atMs: 40, point: [1, 0] },
+  { op: 'touchUp', slot: 0, atMs: 50, point: [0, 1] },
+  { op: 'systemKey', key: 'HOME', atMs: 80 },
+];
+
+test('editing a multi-touch timeline preserves complete independent gestures', () => {
+  assert.deepEqual(editTimeline(events, 0, 'remove'), [events[1], events[3], events[5]]);
+  assert.deepEqual(editTimeline(events, 4, 'remove'), [events[1], events[3], events[5]]);
+  assert.equal(editTimeline(events, 2, 'remove').length, 5);
+  assert.throws(() => editTimeline(events, 1, 'before'));
+  assert.throws(() => editTimeline(events, 3, 'after'));
+  assert.equal(editTimeline(events, 5, 'before')[0].atMs, 0);
+  assert.equal(editTimeline(events, 4, 'after').length, 5);
+  assert.deepEqual(editTimeline(events, 2, 'point', [.2, .4])[2].point, [.2, .4]);
+  assert.deepEqual(events[2].point, [0, 1]);
+  assert.deepEqual(editTimeline(events, 1, 'delay', 0).map(e => e.atMs), [20, 20, 25, 30, 40, 70]);
+  assert.throws(() => editTimeline(events, 0, 'delay', 3600000));
+  assert.equal(editTimeline(events, 0, 'append', events)[6].atMs, 100);
+  assert.equal(events[0].atMs, 20);
+});
+
+test('recording import allocates fresh names and identifiers without replacing existing recordings', () => {
+  const source = [{ id: 'a', name: 'Demo', events }];
+  const list = addRecordings(source, source);
+  assert.equal(list[1].name, 'Demo 2');
+  assert.notEqual(list[1].id, 'a');
+  assert.equal(source.length, 1);
+  assert.throws(() => addRecordings(Array(128).fill(source[0]), source));
+});
+
+test('wheel capture only consumes vertical input while listening and supports modifiers', () => {
+  const el = { focus() {} };
+  const keys = [];
+  const ear = keyEar(el, { on() {}, done: k => keys.push(k) });
+  const event = { deltaY: -1, preventDefault() {}, stopPropagation() {}, getModifierState: k => k === 'Shift' };
+  el.onwheel(event);
+  ear.toggle();
+  el.onwheel({ ...event, deltaY: 0 });
+  el.onwheel(event);
+  el.onwheel(event);
+  assert.deepEqual(keys, [{ code: 'MouseWheelUp', modifiers: ['Shift'] }]);
+  assert.ok(isWheel('MouseWheelDown'));
+  assert.ok(usesWheelAim({ bindings: [{ action: { type: 'aim' } }] }));
+  assert.ok(usesWheelAim({ bindings: [{ trigger: { code: 'MouseWheelUp' } }] }));
+  for (const mode of ['holdLoop', 'pressRelease']) assert.equal(macroTrigger({ mode }, 'MouseWheelDown', []), null);
+  assert.equal(macroTrigger({ mode: 'once' }, 'MouseWheelDown', []).device, 'mouse');
+});
+
+test('editing the delay retains the chosen recording and destination instance', async t => {
+  const { api } = await import('../internal/ui/web/js/api.js');
+  const viewport = { width: 1280, height: 720, rotation: 0, displayId: 0 };
+  const playback = { speed: 1, loopMode: 'count', loopCount: 1, loopIntervalMs: 50 };
+  const recordings = ['a', 'b', 'c'].map(id => ({ id, name: id, viewport, playback, events }));
+  t.mock.method(api, 'get', async () => ({ revision: 3, recordings }));
+  const put = t.mock.method(api, 'put', async () => ({}));
+  await openRecordings(0, [[1, 'One'], [2, 'Two']]);
+  const dialog = document.body.querySelector('dialog');
+  t.after(() => dialog.remove());
+  const field = label => dialog.querySelectorAll('select').find(el => el.getAttribute('aria-label') === label);
+  for (const [label, value] of [[T.recordings.target, '2'], [T.recordings.source, 'c']]) {
+    field(label).value = value;
+    field(label).onchange();
+  }
+  const input = dialog.querySelectorAll('input').find(el => el.getAttribute('aria-label') === T.recordings.delay);
+  input.valueAsNumber = 50;
+  input.reportValidity = () => true;
+  input.onchange();
+  assert.equal(field(T.recordings.target).value, '2');
+  assert.equal(field(T.recordings.source).value, 'c');
+  await click(dialog.querySelectorAll('button').find(el => el.textContent === T.recordings.copyTo));
+  const [url, body] = put.mock.calls[0].arguments;
+  assert.equal(url, '/api/instances/2/keymap/recordings?revision=3');
+  assert.equal(body.recordings.at(-1).events[1].atMs, 60);
+});

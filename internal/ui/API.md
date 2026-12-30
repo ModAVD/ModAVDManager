@@ -66,7 +66,7 @@
 | Play 商店 | `POST /api/instances/{i}/playstore-install`、`POST /api/instances/{i}/playstore-uninstall`、`GET /api/instances/{i}/playstore-gsfid`、`POST /api/components/import-playstore` | 安装和移除看 `InstanceInfo.engine_caps.play_store`，GSF ID 看 `EngineOption.play_store`，导入文件看 `PlayStoreStatus.install_supported` |
 | 应用 root | `GET /api/instances/{i}/app-root`、`POST /api/instances/{i}/app-root` | `InstanceInfo.engine_caps.app_root` |
 | 恢复执行桥 | `POST /api/instances/{i}/bridge-restore` | `InstanceInfo.engine_caps.bridge` 和 `InstanceInfo.bridge_recovery` |
-| 按键映射（原生方案） | `GET /api/instances/{i}/keymap`、`PUT /api/instances/{i}/keymap`、`GET /api/instances/{i}/keymap/capabilities`、`POST /api/instances/{i}/keymap/import`、`POST /api/instances/{i}/keymap/replace`、`POST /api/instances/{i}/keymap/undo-replace`、`POST /api/instances/{i}/keymap/restore-v1`、`GET /api/instances/{i}/keymap/export`、`GET /api/instances/{i}/keymap/macro-backups`、`GET /api/instances/{i}/keymap/macro-backups/{revision}`、`POST /api/keymap/draft-export`、`POST /api/keymap/native-preview` | `RootInfo.keymap_supported` 和 `InstanceInfo.engine_caps.keymap_manage`。为 `false` 时仍能读写方案，只是管理器不知道窗口有没有执行 |
+| 按键映射（原生方案） | `GET /api/instances/{i}/keymap`、`PUT /api/instances/{i}/keymap`、`GET /api/instances/{i}/keymap/capabilities`、`POST /api/instances/{i}/keymap/import`、`POST /api/instances/{i}/keymap/replace`、`POST /api/instances/{i}/keymap/undo-replace`、`POST /api/instances/{i}/keymap/restore-v1`、`GET /api/instances/{i}/keymap/export`、`GET /api/instances/{i}/keymap/macro-backups`、`GET /api/instances/{i}/keymap/macro-backups/{revision}`、`POST /api/keymap/draft-export`、`POST /api/keymap/native-preview`、`GET /api/instances/{i}/keymap/recordings`、`PUT /api/instances/{i}/keymap/recordings`、`POST /api/keymap/recordings/preview`、`POST /api/keymap/recordings/macro` | `RootInfo.keymap_supported` 和 `InstanceInfo.engine_caps.keymap_manage`。为 `false` 时仍能读写方案，只是管理器不知道窗口有没有执行 |
 | 问题包和诊断 | `GET /api/diag/recent-instances`、`POST /api/diag/collect`、`GET /api/diag/report-config`、`GET /api/instances/{i}/diagnostics/preview` | `RootInfo.capabilities.reports`，清理预览看 `InstanceInfo.engine_caps.diagnostics`，`bug_report` 看 `Info.bug_report_supported` |
 | 更新 | `GET /api/update`、`POST /api/update/check`、`POST /api/update/settings`、`POST /api/update/apply` | `RootInfo.capabilities.update`，保存 CDK、token 和选 Mirror 酱看 `RootInfo.capabilities.update_credentials`，在管理器里安装看 `UpdateView.can_install` |
 | 窗口和老板键 | `POST /api/instances/{i}/window`、`DELETE /api/instances/{i}/window`、`POST /api/windows/arrange`、`GET /api/boss-keys`、`POST /api/boss-keys/check` | 打开窗口看 `InstanceInfo.engine_caps.window_show`，关闭窗口看 `InstanceInfo.engine_caps.window_detach`，排列看 `RootInfo.arrange_windows_supported`，老板键看 `GET /api/boss-keys` 的 `supported` |
@@ -164,6 +164,8 @@ HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","
 ### 按键映射
 
 Windows 上的 `keymap_supported` 表示管理器可读写实例的本地方案。「按键映射」还要求已知引擎的 `engine_caps.keymap_manage` 为真，旧版能力表缺此字段时沿用 `keymap`，经典实例可省略能力表。入口可用不代表窗口已执行方案。
+
+在 `/api/instances/{i}/keymap/recordings` 用 GET 读取独立的 `modavd-record` 录制库，用 PUT 整库保存，均可离线使用。PUT 的 `?revision=N` 应与正文和磁盘版本一致，过期写入返回 `revision_conflict`。同一格式 POST 到 `/api/keymap/recordings/preview` 校验，或 POST 到 `/api/keymap/recordings/macro` 将一条录制按原始时间转换为单次宏。两个 POST 都不落盘。无法表示的事件或超过 256 步、60 秒的时间轴会被拒绝。
 
 POST 到 `/api/keymap/native-preview` 使用与原生导入相同的校验，返回完整的 v1 或 v2 交换对象，不读写实例。原生方案用 `format=modavd-keymap`，独立宏用 `format=modavd-macro` 和 `schemaVersion=2`。确认后发送同一份文件。
 

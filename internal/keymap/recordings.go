@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -129,6 +130,50 @@ func DecodeRecordings(r io.Reader) (RecordingLibrary, error) {
 		return RecordingLibrary{}, err
 	}
 	return lib, nil
+}
+
+// RecordingMacro exports one pass at the recorded timestamps. Speed and
+// loop settings belong to playback, not to the recorded gesture.
+func RecordingMacro(lib RecordingLibrary) (Exchange, error) {
+	if err := lib.validate(); err != nil {
+		return Exchange{}, err
+	}
+	if len(lib.Recordings) != 1 {
+		return Exchange{}, invalid("recordings", "请只选择一条录制转换为宏")
+	}
+	rec := lib.Recordings[0]
+	m := Macro{ID: rec.ID, Name: rec.Name, Viewport: rec.Viewport, Mode: "once", Reentry: "ignore"}
+	var points [8][]float64
+	last := 0
+	for _, e := range rec.Events {
+		for last < *e.At {
+			wait := min(*e.At-last, 10000)
+			m.OnPress = append(m.OnPress, MacroStep{Op: "wait", DurationMS: &wait})
+			last += wait
+		}
+		step := MacroStep{Op: e.Op, Slot: e.Slot}
+		switch e.Op {
+		case "systemKey":
+			step.Key = &e.Key
+		case "touchUp":
+			// A macro lifts at the last position. Preserve a distinct final sample.
+			if !slices.Equal(points[*e.Slot], e.Point) {
+				m.OnPress = append(m.OnPress, MacroStep{Op: "touchMove", Slot: e.Slot, Point: e.Point})
+			}
+		default:
+			points[*e.Slot] = e.Point
+			step.Point = e.Point
+		}
+		m.OnPress = append(m.OnPress, step)
+		if len(m.OnPress) > 256 {
+			break
+		}
+	}
+	doc := Document{SchemaVersion: 2, Macros: []Macro{m}}
+	if err := validateLibrary(2, doc.Macros, nil, true); err != nil {
+		return Exchange{}, err
+	}
+	return ExportMacro(doc, m.ID)
 }
 
 func recordingsPath(r *root.Root, index int) string {

@@ -6,7 +6,7 @@
 // between (the emulator's window has an editor too), the document is read again and the change is made to that one, unless
 // what it is about is not the same any more.
 
-import { usesExtendedKeys, needsMacroControls } from './keymap-bindings.js';
+import { usesWheelAim, usesExtendedKeys, needsMacroControls } from './keymap-bindings.js';
 import { api, ApiError } from './api.js';
 import { h, btn } from './dom.js';
 import { T } from './copy.js';
@@ -22,7 +22,7 @@ export const byId = (list = [], id) => list.find((x) => x.id === id);
 export const inUse = (doc) => (doc?.enabled && byId(doc.profiles, doc.activeProfileId)) || null;
 export const usesBack = (profile) => !!profile?.bindings.some((b) => b.action.type === 'guestKey' && b.action.key === 'ESCAPE');
 export const usesCursorSwipe = (profile) => !!profile?.bindings.some((b) => b.action.type === 'swipeToCursor');
-export const needsLiveSelection = (profile) => usesBack(profile) || usesCursorSwipe(profile) || usesExtendedKeys(profile);
+export const needsLiveSelection = (profile) => usesBack(profile) || usesCursorSwipe(profile) || usesExtendedKeys(profile) || usesWheelAim(profile);
 export const usesMacros = (profile) => !!profile?.bindings.some((b) => b.action.type === 'macroRef');
 export const usersOf = (doc, macro) => doc.profiles.filter((p) => p.bindings.some((b) => b.action.macroId === macro.id));
 
@@ -115,6 +115,7 @@ function make(i) {
   const next = () => instance(i)?.engine === 'next';
   const has = (...features) => k.caps?.protocol === 1 && (!next() || k.caps.source === 'live') && features.every((f) => k.caps.execute?.includes(f) && k.caps.edit?.includes(f));
   k.canBack = () => has('guestKey.v1') && !!k.caps.guestKeys?.includes('ESCAPE');
+  k.canWheelAim = () => next() && !!k.caps?.runtime && has('keymap.v1', 'wheelAim.v1');
   k.canExtendedKeys = () => next() && !!k.caps?.runtime && has('keymap.v1', 'extendedKeys.v1');
   k.canCursorSwipe = () => next() && !!k.caps?.runtime && has('keymap.v1', 'swipeToCursor.v1');
   // release: there is a macro that goes on when the key is let go
@@ -122,7 +123,7 @@ function make(i) {
   k.canMacro = (release = !!k.doc?.macros?.some((m) => m.onRelease), controls = !!k.doc && needsMacroControls(k.doc)) =>
     (!controls || k.canControls()) && next() && !!k.caps?.runtime && has('keymap.v2', 'macro.once.v2', ...(release ? ['macro.pressRelease.v2'] : []));
   // a scheme that can be neither chosen nor put back now: the server takes it only while the window says that it can do it
-  k.locked = (profile) => (usesExtendedKeys(profile) && !k.canExtendedKeys()) || (usesBack(profile) && !k.canBack()) || (usesCursorSwipe(profile) && !k.canCursorSwipe()) || (usesMacros(profile) && !k.canMacro());
+  k.locked = (profile) => (usesWheelAim(profile) && !k.canWheelAim()) || (usesExtendedKeys(profile) && !k.canExtendedKeys()) || (usesBack(profile) && !k.canBack()) || (usesCursorSwipe(profile) && !k.canCursorSwipe()) || (usesMacros(profile) && !k.canMacro());
 
   k.look = async (signal) => {
     const caps = await api.get(path + '/capabilities', { signal }).catch(() => null);

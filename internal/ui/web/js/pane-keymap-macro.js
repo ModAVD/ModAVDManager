@@ -10,7 +10,7 @@ import { section, tip, entries, question, gate, showIn } from './pane-parts.js';
 import { toast, toastError } from './ui.js';
 import { newStep } from './keymap-macro-steps.js';
 import { compatible, chooseMacros, openMacroLibrary } from './keymap-macros.js';
-import { keyEar, keyLabel, macroTrigger, takenBy } from './keymap-bindings.js';
+import { isWheel, keyEar, keyLabel, macroTrigger, takenBy } from './keymap-bindings.js';
 import { state, minis, fold, told, toldFile, attempt, undoing } from './keymap-parts.js';
 import { keymapOf, inUse, byId, same, usersOf, reference, freeName, swap, trade, without, download, fileName, confirmChange, MOST } from './keymap.js';
 import { filePicker, readNative, NATIVE, isBare, macroInfo } from './pane-keymap.js';
@@ -140,7 +140,8 @@ export const keymapMacro = {
     async function bind(m, { code, modifiers }) {
       const use = inUse(k.doc);
       const trigger = macroTrigger(m, code, modifiers);
-      if (!trigger) return bad.set(T.macro.badKey);
+      if (isWheel(code) && !k.canWheelAim()) return bad.set(T.keymap.oldWin);
+      if (!trigger) return bad.set(isWheel(code) ? T.macroEditor.wheelHold : T.macro.badKey);
       if (trigger.type === 'modifier' && !k.canControls()) return bad.set(T.keymap.oldWin);
       const name = keyLabel(trigger);
       const mine = keysIn(use, m);
@@ -219,6 +220,7 @@ export const keymapMacro = {
       const saved = k.doc;
       openMacroLibrary({ start, saved, viewport: inUse(saved)?.viewport || { displayId: 0, ...reference(ctx.inst().config) }, copyName: freeName, download, confirmChange,
         path: k.path, writable: k.canMacro(false, false), releaseWritable: k.canMacro(true, false), controlsWritable: k.canControls(),
+        wheelWritable: k.canWheelAim(),
         async save(doc) {
           const upgrade = saved.schemaVersion !== 2;
           if (upgrade && !await confirmChange(T.keymap.upgrade, T.keymap.upgradeYes)) return false;

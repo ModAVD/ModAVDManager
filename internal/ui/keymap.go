@@ -29,6 +29,47 @@ func (s *server) handleKeymapGet(w http.ResponseWriter, r *http.Request) {
 	writeKeymap(w, doc, err)
 }
 
+func (s *server) handleRecordingPreview(w http.ResponseWriter, r *http.Request) {
+	lib, err := keymap.DecodeRecordings(r.Body)
+	if err == nil && r.Pattern == "POST /api/keymap/recordings/macro" {
+		x, err := keymap.RecordingMacro(lib)
+		writeKeymap(w, x, err)
+		return
+	}
+	writeKeymap(w, lib, err)
+}
+
+func (s *server) handleRecordings(w http.ResponseWriter, r *http.Request) {
+	i, ok := pathIndex(w, r)
+	if !ok {
+		return
+	}
+	if r.Method == http.MethodGet {
+		lib, err := keymap.LoadRecordings(s.root, i)
+		writeKeymap(w, lib, err)
+		return
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	expected, parseErr := strconv.ParseInt(q.Get("revision"), 10, 64)
+	if err != nil || parseErr != nil || expected < 0 || len(q) != 1 || len(q["revision"]) != 1 {
+		writeError(w, errs.New(errs.InvalidArgument, "录制库版本无效"))
+		return
+	}
+	lib, err := keymap.DecodeRecordings(r.Body)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	release, err := s.beginInstanceAction(kindSettings, i)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer release()
+	saved, err := keymap.SaveRecordings(detached(r), s.root, i, expected, lib)
+	writeKeymap(w, saved, err)
+}
+
 func (s *server) handleKeymapMacroBackups(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {

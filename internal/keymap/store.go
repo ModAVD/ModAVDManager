@@ -239,6 +239,16 @@ func (p Profile) usesCursorSwipe() bool {
 	return slices.ContainsFunc(p.Bindings, func(b Binding) bool { return b.Action.Type == swipeToCursorAction })
 }
 
+func wheelCode(code string) bool {
+	return code == "MouseWheelUp" || code == "MouseWheelDown"
+}
+
+func (p Profile) usesWheelAim() bool {
+	return slices.ContainsFunc(p.Bindings, func(b Binding) bool {
+		return wheelCode(b.Trigger.Code) || b.Action.Type == aimAction
+	})
+}
+
 func (p Profile) usesExtendedKeys() bool {
 	return slices.ContainsFunc(p.Bindings, func(b Binding) bool {
 		t := b.Trigger
@@ -249,7 +259,7 @@ func (p Profile) usesExtendedKeys() bool {
 }
 
 func requiresWindowFeature(p Profile) bool {
-	return requiresGuestKey(p) || p.usesCursorSwipe() || p.usesExtendedKeys()
+	return requiresGuestKey(p) || p.usesCursorSwipe() || p.usesExtendedKeys() || p.usesWheelAim()
 }
 
 func (p Profile) supportsGuestKeys(supported func(string) bool) bool {
@@ -277,9 +287,12 @@ func (c Capabilities) checkFeatureWrite(before Document, after *Document, kind e
 	}
 	canSwipe := c.canSaveKeymapFeature(SwipeToCursorFeature)
 	canExtend := c.canSaveKeymapFeature(ExtendedKeysFeature)
+	canWheelAim := c.canSaveKeymapFeature(WheelAimFeature)
 	check := func(p Profile) error {
 		var problem *errs.Error
 		switch {
+		case !canWheelAim && p.usesWheelAim():
+			problem = errs.New(errs.NotReady, "请打开支持滚轮映射和方向技能的新引擎窗口")
 		case !canExtend && p.usesExtendedKeys():
 			problem = errs.New(errs.NotReady, "当前窗口未确认支持扩展键位，请打开配套的新引擎窗口后重试")
 		case !canSwipe && p.usesCursorSwipe():

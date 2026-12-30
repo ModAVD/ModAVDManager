@@ -202,18 +202,27 @@ func (a Action) validate(field string, v Viewport) error {
 		if a.To != nil || a.Point != nil || a.Center != nil || a.Radius != 0 || a.Key != "" {
 			return invalid(field, "不支持此动作")
 		}
-	case "joystick", ldPlayerJoystickAction:
+	case "joystick", ldPlayerJoystickAction, aimAction:
+		if a.Type == aimAction && (a.DurationMS != 0 || a.Key != "" || a.Point != nil || a.From != nil || a.To != nil) {
+			return invalid(field, "方向技能只能设置中心和半径")
+		}
 		if !point(a.Center) || !normalized(a.Radius) || a.Radius <= 0 || a.Radius > 0.5 {
+			if a.Type == aimAction {
+				return invalid(field, "技能中心或半径无效")
+			}
 			return invalid(field, "摇杆中心或半径无效")
 		}
 		short := float64(min(v.Width, v.Height))
 		xRadius, yRadius := a.Radius*short/float64(v.Width), a.Radius*short/float64(v.Height)
 		tolerance := 0.0
-		if a.Type == ldPlayerJoystickAction {
+		if a.Type == ldPlayerJoystickAction || a.Type == aimAction {
 			tolerance = 1e-12
 		}
 		if a.Center[0] < xRadius-tolerance || a.Center[0] > 1-xRadius+tolerance ||
 			a.Center[1] < yRadius-tolerance || a.Center[1] > 1-yRadius+tolerance {
+			if a.Type == aimAction {
+				return invalid(field, "技能范围必须完整放在画面内")
+			}
 			return invalid(field, "摇杆必须完整放在画面内")
 		}
 	case "systemKey":
@@ -329,6 +338,12 @@ func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
 	if action == "sequence" && t.Type != "button" {
 		return nil, invalid(field, "连续点按需要按键或鼠标按钮触发")
 	}
+	if action == aimAction && t.Type != "button" {
+		return nil, invalid(field, "方向技能需要按键或鼠标按钮触发")
+	}
+	if wheelCode(t.Code) && (action == aimAction || action == "hold") {
+		return nil, invalid(field, "滚轮不能触发需要持续按住的动作")
+	}
 	if action == swipeToCursorAction && t.Type != "button" {
 		return nil, invalid(field, "滑动到鼠标位置需要按键或鼠标按钮触发")
 	}
@@ -338,7 +353,7 @@ func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
 	switch t.Type {
 	case "button":
 		if t.Device == "keyboard" && !keyboardKey(t.Code) ||
-			t.Device == "mouse" && !slices.Contains([]string{"MouseRight", "MouseMiddle", "MouseBack", "MouseForward"}, t.Code) ||
+			t.Device == "mouse" && !slices.Contains([]string{"MouseRight", "MouseMiddle", "MouseBack", "MouseForward", "MouseWheelUp", "MouseWheelDown"}, t.Code) ||
 			t.Device != "keyboard" && t.Device != "mouse" {
 			return nil, invalid(field+".code", "不支持此按键或鼠标按钮")
 		}
@@ -424,7 +439,7 @@ func (a *Action) UnmarshalJSON(data []byte) error {
 		fields = []string{"from", "to", "durationMs"}
 	case swipeToCursorAction:
 		fields = []string{"from", "durationMs"}
-	case "joystick", ldPlayerJoystickAction:
+	case "joystick", ldPlayerJoystickAction, aimAction:
 		fields = []string{"center", "radius"}
 	case "guestKey":
 		fields = []string{"key", "mode"}

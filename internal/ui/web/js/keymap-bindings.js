@@ -16,8 +16,12 @@ const extendedCodes = new Set([...extendedKeys.map(([code]) => code), 'MouseMidd
 export const usesExtendedKeys = (profile) => !!profile?.bindings.some(({ trigger: tr }) =>
   [tr?.code, tr?.up, tr?.down, tr?.left, tr?.right].some(code => extendedCodes.has(code)));
 
+export const isWheel = code => code === 'MouseWheelUp' || code === 'MouseWheelDown';
+export const usesWheelAim = profile => !!profile?.bindings.some(b => isWheel(b.trigger?.code) || b.action?.type === 'aim');
+
 const modifiers = ['Control', 'Shift', 'Alt'];
 export function macroTrigger(m, code, held) {
+  if (isWheel(code) && (m.mode === 'holdLoop' || m.mode === 'pressRelease' || m.onRelease)) return null;
   if (modifiers.includes(code)) {
     if (held.length || m.onRelease) return null;
     return { type: 'modifier', key: code, mode: m.mode === 'holdLoop' ? 'immediateHold' : 'isolatedTap' };
@@ -45,6 +49,7 @@ export const keys = () => [
   ['ArrowUp', '↑'], ['ArrowDown', '↓'], ['ArrowLeft', '←'], ['ArrowRight', '→'],
   ...modifiers.map(k => [k, k === 'Control' ? 'Ctrl' : k]),
   ...extendedKeys,
+  ['MouseWheelUp', T.macroEditor.wheelUp], ['MouseWheelDown', T.macroEditor.wheelDown],
   ['MouseMiddle', T.macroEditor.middle], ['MouseRight', T.macroEditor.right], ['MouseBack', T.macroEditor.back], ['MouseForward', T.macroEditor.forward],
 ];
 
@@ -84,6 +89,15 @@ export function keyEar(record, { on, hold, wrong, done }) {
     on(false);
   }
   record.onblur = cancel;
+  record.onwheel = e => {
+    if (!listening || pending || !e.deltaY) return;
+    e.preventDefault();
+    e.stopPropagation();
+    bare = null;
+    if (e.metaKey || e.getModifierState('AltGraph')) return wrong(false);
+    cancel();
+    done({ code: e.deltaY < 0 ? 'MouseWheelUp' : 'MouseWheelDown', modifiers: modifiers.filter(k => e.getModifierState(k)) });
+  };
   record.onkeydown = e => {
     if (!listening) return;
     e.preventDefault();
@@ -173,6 +187,7 @@ function actionLabel(a, macro) {
     case 'hold': return T.macro.kind.hold;
     case 'swipe': return T.macro.kind.swipe + ' · ' + a.durationMs + ' ms';
     case 'swipeToCursor': return T.keymap.cursorSwipe + ' · ' + a.durationMs + ' ms';
+    case 'aim': return T.keymap.aim;
     case 'joystick': return T.keymapPreview.joystick;
     case 'ldPlayerJoystick': return T.keymapPreview.wheel;
     case 'systemKey': return a.key === 'HOME' ? T.keymapPreview.home : T.keymapPreview.back;

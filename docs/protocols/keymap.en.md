@@ -65,12 +65,15 @@ A paired Windows Next window also supports these physical keys.
 
 To load a selected profile with these keys, the window must report both `keymap.v1` and `extendedKeys.v1` in `execute`. Adding, changing or enabling such a profile also requires both in `edit`. Profiles can still be disabled or exported without a paired window.
 
+Wheel up and down use mouse button codes `MouseWheelUp` and `MouseWheelDown`. Each notch produces a pulse. It cannot trigger a hold, directional skill, hold loop or two-phase macro. Unbound directions keep their usual behavior. Wheel bindings and `aim` require `wheelAim.v1` and `keymap.v1` for editing and execution. A skill keeps its last direction when the cursor leaves the picture.
+
 | Action `type` | Fields |
 | --- | --- |
 | `tap` | `point` and `durationMs` |
 | `hold` | `point` |
 | `swipe` | Distinct `from` and `to` points, and `durationMs` |
 | `swipeToCursor` | Fixed start `from` and `durationMs`. Omit `to`. Requires a `button` trigger. |
+| `aim` | Hold a `button` to aim from `center` with the mouse and release to cast. The `radius` is a fraction of the shorter edge. |
 | `sequence` | Tap sequence. Runs `steps` in order with a `button` trigger |
 | `joystick` | `center` and `radius`. Use with a `directional` trigger |
 | `ldPlayerJoystick` | `center` and `radius`. Use with a `directional` trigger. Preserves the touch movement and key release behavior of the default LDPlayer directional wheel. |
@@ -111,6 +114,8 @@ After a rollback, go to **Key mapping → Macros → Macro editor → Recover fr
 If the window cannot confirm support for a guest Esc or **Swipe to cursor** binding in the backup, cancel and retry with the matching window open or choose **Turn off and restore** (`--disable-mapping` on the command line). This preserves profiles and bindings, clears the active selection and keeps mapping off even after undoing a replacement. Enabling the binding again still requires a compatible window.
 
 ## Operation recordings
+
+In the manager, open **Key mapping** and choose **Recordings** to edit offline. Adjust delays and coordinates, trim complete gestures, or append a recording with the same viewport. Removing a press or release removes the entire gesture on that finger. Save the library to apply edits and imports. Copying to another instance writes there immediately and preserves existing recordings. Export a single recording or the library as `.modavd-record.json`. Exporting as a one-shot macro uses original timing without speed or repeat settings. Conversion rejects unsupported events and macros exceeding 256 steps or 60 seconds.
 
 Update both the Windows Next window and the manager. From the title bar menu, open **Operation recordings** and choose **Record**. Interact with the Android display. Use the title bar to pause or resume. Click the check mark to finish, then name and save the recording. **Stop** ends recording or playback and suspends key mappings until you resume them in **Key mapping**. Select a recording to play, edit or delete it. Switching recordings or closing the dialog prompts you to discard pending edits. You can try playback settings without saving them. Save before closing the window. An unsaved recording lives only in that window.
 

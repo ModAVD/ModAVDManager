@@ -1,0 +1,255 @@
+import { T } from './copy.js';
+import { api } from './api.js';
+import { h, btn } from './dom.js';
+import { openDialog } from './ui.js';
+import { confirmChange, download, fileName, freeName, MAX_FILE } from './keymap.js';
+
+// Events in older drafts are shared. Only allocate rows whose time or position changes.
+export function editTimeline(events, index, action, value) {
+  const row = events[index];
+  let result;
+  if (action === 'delay') {
+    const delta = (events[index - 1]?.atMs || 0) + value - row.atMs;
+    if (!Number.isInteger(value) || value < 0 || events.at(-1).atMs + delta > 3600000) throw new Error(T.recordings.large);
+    result = events.map((e, i) => i < index ? e : { ...e, atMs: e.atMs + delta });
+  } else if (action === 'point') {
+    result = events.map((e, i) => i === index ? { ...row, point: value } : e);
+  } else if (action === 'append') {
+    const offset = events.at(-1).atMs;
+    if (events.length + value.length > 60000 || offset + value.at(-1).atMs > 3600000) throw new Error(T.recordings.large);
+    result = events.concat(value.map(e => ({ ...e, atMs: e.atMs + offset })));
+  } else if (action === 'before') {
+    result = events.slice(index).map(e => ({ ...e, atMs: e.atMs - row.atMs }));
+  } else if (action === 'after') {
+    result = events.slice(0, index + 1);
+  } else if (action === 'remove') {
+    let first = index, last = index;
+    if (row.op === 'touchDown' || row.op === 'touchUp') {
+      while (first > 0 && !(events[first].slot === row.slot && events[first].op === 'touchDown')) first--;
+      while (last + 1 < events.length && !(events[last].slot === row.slot && events[last].op === 'touchUp')) last++;
+    }
+    result = events.filter((e, i) => i < first || i > last || e.slot !== row.slot);
+  } else {
+    throw new Error(T.recordings.cut);
+  }
+  if (!result.length) throw new Error(T.recordings.last);
+  const held = new Set();
+  for (const e of result) {
+    if (e.op === 'systemKey') continue;
+    if (held.has(e.slot) === (e.op === 'touchDown')) throw new Error(T.recordings.cut);
+    if (e.op === 'touchUp') held.delete(e.slot);
+    else held.add(e.slot);
+  }
+  if (held.size) throw new Error(T.recordings.cut);
+  return result;
+}
+
+const path = i => '/api/instances/' + i + '/keymap/recordings';
+const read = i => api.get(path(i));
+const write = (i, lib) => api.put(path(i) + '?revision=' + lib.revision, lib);
+const exchange = recordings => ({ format: 'modavd-record', schemaVersion: 1, revision: 0, recordings });
+function saveFile(data, name, kind = 'record') {
+  const file = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  if (file.size > MAX_FILE) throw new Error(T.keymap.big);
+  return download(file, fileName(name, kind));
+}
+const sameScreen = (a, b) => ['width', 'height', 'rotation', 'displayId'].every(k => a[k] === b[k]);
+
+export function addRecordings(list, items) {
+  if (list.length + items.length > 128) throw new Error(T.recordings.full);
+  const result = list.slice();
+  for (const item of items) result.push({ ...item, name: freeName(item.name, result), id: crypto.randomUUID() });
+  return result;
+}
+
+export async function openRecordings(index, targets) {
+  const button = (text, run, props) => btn('btn btn-secondary', text, () => void attempt(run), props);
+  const bar = (...children) => h('div', { class: 'keymap-actions macro-toolbar' }, ...children);
+  const option = (value, text) => h('option', { value, text });
+  const select = (title, options) => h('select', { class: 'input', 'aria-label': title }, options);
+  const fields = h('fieldset', { class: 'keymap-profiles' });
+  const status = h('p', { class: 'dlg-sub', role: 'status' });
+  const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
+  const undo = button(T.recordings.undo, () => restore(past, future));
+  const redo = button(T.recordings.redo, () => restore(future, past));
+  const save = btn('btn btn-primary', T.recordings.save, () => void attempt(async () => {
+    reset(await write(index, { ...saved, recordings: list }));
+    status.textContent = T.recordings.saved;
+  }));
+  const discard = () => confirmChange(T.recordings.confirmDiscard, T.macroEditor.discard);
+  let saved = await read(index), list = saved.recordings, current = 0, page = 0;
+  const past = [], future = [];
+  let destination = String(targets[0]?.[0]), source;
+  const ctl = openDialog({ title: T.recordings.title, cls: 'dlg-keymap-macros',
+    beforeClose: () => !ctl.busy && (list === saved.recordings || discard()),
+    body: h('div', { class: 'dlg-body' }, fields, error),
+    actions: { left: bar(undo, redo, status), ok: save } });
+  render();
+
+  function reset(lib) {
+    saved = lib;
+    list = lib.recordings;
+    past.length = future.length = 0;
+    render();
+  }
+  function update() {
+    save.disabled = ctl.busy || list === saved.recordings;
+    undo.disabled = ctl.busy || !past.length;
+    redo.disabled = ctl.busy || !future.length;
+    if (status.textContent !== T.recordings.saved && status.textContent !== T.recordings.done)
+      status.textContent = list === saved.recordings ? '' : T.recordings.changed;
+  }
+  async function attempt(run) {
+    if (ctl.busy) return;
+    status.textContent = '';
+    error.hidden = true;
+    try {
+      const pending = run();
+      if (pending?.then) {
+        ctl.busy = fields.disabled = true;
+        update();
+        await pending;
+      }
+    } catch (e) {
+      error.hidden = false;
+      error.textContent = e.message;
+    } finally {
+      ctl.busy = fields.disabled = false;
+      update();
+    }
+  }
+  function restore(from, to) {
+    to.push({ list, current, page });
+    ({ list, current, page } = from.pop());
+    render();
+  }
+  function change(items, next = current) {
+    past.push({ list, current, page });
+    if (past.length > 10) past.shift();
+    future.length = 0;
+    list = items;
+    if (current !== next) page = 0;
+    current = next;
+    render();
+  }
+  const append = items => change(addRecordings(list, items), list.length);
+  function patch(data) {
+    change(list.map((r, i) => i === current ? { ...r, ...data } : r));
+  }
+  function input(title, value, min, max, step, apply) {
+    const el = h('input', { type: 'number', class: 'input', 'aria-label': title, value, min, max, step, required: true });
+    // Show a compact coordinate without rounding a stored sample on blur.
+    if (max === 1) {
+      const compact = Number(value.toFixed(5));
+      el.value = compact;
+      el.onfocus = () => { el.value = value; };
+      el.onblur = () => { if (el.valueAsNumber === value) el.value = compact; };
+    }
+    el.onchange = () => {
+      const n = el.valueAsNumber;
+      const valid = el.reportValidity();
+      el.value = value;
+      if (valid && n !== value) void attempt(() => apply(n));
+    };
+    return el;
+  }
+  function render() {
+    const prev = fields.querySelector('.recording-table');
+    const top = prev?.scrollTop || 0;
+    status.textContent = '';
+    current = Math.max(0, Math.min(list.length - 1, current));
+    const rec = list[current];
+    const picker = select(T.recordings.title, list.map((r, i) => option(i, r.name)));
+    picker.value = String(current);
+    picker.onchange = () => { current = Number(picker.value); page = 0; render(); };
+    const file = h('input', { type: 'file', accept: '.modavd-record.json,.json', hidden: true });
+    file.onchange = () => void attempt(async () => {
+      const source = file.files[0];
+      if (!source) return;
+      file.value = '';
+      if (source.size > MAX_FILE) throw new Error(T.keymap.big);
+      const lib = await api.post('/api/keymap/recordings/preview', new Blob([source]));
+      if (!lib.recordings.length) throw new Error(T.recordings.blank);
+      append(lib.recordings);
+    });
+    fields.replaceChildren(bar(rec && picker, file, button(T.keymap.file, () => file.click()),
+      rec && button(T.act.copy, () => append([rec])),
+      rec && button(T.act.del, async () => {
+        if (await confirmChange(T.recordings.delete, T.act.del)) change(list.filter(r => r !== rec));
+      }), button(T.recordings.reload, async () => {
+        if (list === saved.recordings || await discard()) reset(await read(index));
+      })));
+    update();
+    if (!rec) return fields.append(h('p', { class: 'dlg-sub', text: T.recordings.empty }));
+    const name = h('input', { class: 'input', value: rec.name, required: true, maxlength: 128 });
+    name.onchange = () => {
+      const next = name.value.trim();
+      name.value = rec.name;
+      if (next && next !== rec.name) patch({ name: next });
+    };
+    const { events, viewport, playback } = rec;
+    const label = (title, field) => h('label', null, title, field);
+    const summary = T.macroEditor.summary({ ...viewport, count: events.length, ms: events.at(-1).atMs });
+    fields.append(h('div', { class: 'macro-heading' }, label(T.recordings.name, name), h('span', { class: 'dlg-sub', text: summary })));
+    const mode = select(T.recordings.mode, [option('count', T.recordings.count), option('duration', T.recordings.durationMode), option('manual', T.recordings.manual)]);
+    mode.value = playback.loopMode;
+    mode.onchange = () => {
+      const next = { speed: playback.speed, loopIntervalMs: playback.loopIntervalMs, loopMode: mode.value };
+      if (mode.value === 'count') next.loopCount = 1;
+      if (mode.value === 'duration') next.loopDurationMs = 10000;
+      patch({ playback: next });
+    };
+    const setting = (title, key, min, max, step = 1) => label(title, input(title, playback[key], min, max, step,
+      n => patch({ playback: { ...playback, [key]: n } })));
+    fields.append(h('div', { class: 'macro-options' }, h('div', { class: 'macro-run' },
+      setting(T.recordings.speed, 'speed', 0.5, 4, 'any'), mode,
+      playback.loopMode === 'count' && setting(T.recordings.limit, 'loopCount', 1, 10000),
+      playback.loopMode === 'duration' && setting(T.recordings.duration, 'loopDurationMs', 1, 86400000),
+      setting(T.recordings.gap, 'loopIntervalMs', 20, 60000))));
+    const edit = (i, action, value) => patch({ events: editTimeline(events, i, action, value) });
+    const pages = Math.ceil(events.length / 32);
+    page = Math.min(page, pages - 1);
+    const rows = events.slice(page * 32, (page + 1) * 32).map((e, n) => {
+      const i = page * 32 + n;
+      const op = e.op === 'systemKey' ? e.key : T.recordings[e.op];
+      const xy = axis => e.point && input(axis ? 'Y' : 'X', e.point[axis], 0, 1, 'any',
+        v => edit(i, 'point', axis ? [e.point[0], v] : [v, e.point[1]]));
+      return h('tr', null, [String(i + 1), String(e.atMs), op, String(e.slot ?? '–'),
+        input(T.recordings.delay, e.atMs - (events[i - 1]?.atMs || 0), 0, 3600000, 1, v => edit(i, 'delay', v)),
+        xy(0), xy(1), bar(button(T.recordings.cutBefore, () => edit(i, 'before'), { disabled: i === 0 && !e.atMs }),
+          button(T.recordings.cutAfter, () => edit(i, 'after'), { disabled: i === events.length - 1 }),
+          button(e.op === 'touchDown' || e.op === 'touchUp' ? T.recordings.gesture : T.recordings.remove, () => edit(i, 'remove')))]
+        .map(cell => h('td', null, cell)));
+    });
+    fields.append(h('div', { class: 'macro-table recording-table' }, h('table', null,
+      h('thead', null, h('tr', null, ['#', T.recordings.at, T.recordings.op, T.recordings.finger, T.recordings.delay, 'X', 'Y', ''].map(text => h('th', { text })))),
+      h('tbody', null, rows))));
+    const table = fields.querySelector('.recording-table');
+    if (prev?.dataset.key === rec.id + '/' + page) table.scrollTop = top;
+    table.dataset.key = rec.id + '/' + page;
+    if (pages > 1) fields.append(bar(button(T.recordings.prev, () => { page--; render(); }, { disabled: page === 0 }),
+      (page + 1) + ' / ' + pages, button(T.recordings.next, () => { page++; render(); }, { disabled: page + 1 === pages })));
+    const others = list.filter(r => r !== rec && sameScreen(viewport, r.viewport));
+    if (others.length) {
+      const choice = select(T.recordings.source, others.map(r => option(r.id, r.name)));
+      choice.value = others.find(r => r.id === source)?.id || others[0].id;
+      choice.onchange = () => { source = choice.value; };
+      fields.append(bar(choice, button(T.recordings.merge, () =>
+        edit(0, 'append', others.find(r => r.id === choice.value).events))));
+    }
+    if (targets.length) {
+      const dest = select(T.recordings.target, targets.map(([i, title]) => option(i, title)));
+      dest.value = destination;
+      dest.onchange = () => { destination = dest.value; };
+      fields.append(bar(dest, button(T.recordings.copyTo, async () => {
+        const lib = await read(dest.value);
+        await write(dest.value, { ...lib, recordings: addRecordings(lib.recordings, [rec]) });
+        status.textContent = T.recordings.done;
+      })));
+    }
+    fields.append(bar(button(T.keymap.exp, () => saveFile(exchange([rec]), rec.name)),
+      button(T.recordings.all, () => saveFile(exchange(list), T.recordings.title)),
+      button(T.recordings.convert, async () => saveFile(await api.post('/api/keymap/recordings/macro', exchange([rec])), rec.name, 'macro'),
+        { title: T.recordings.normal })));
+  }
+}

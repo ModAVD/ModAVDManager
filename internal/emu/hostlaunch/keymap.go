@@ -29,7 +29,7 @@ func NextKeymapEnv(r *root.Root, index int, legacy bool) ([]string, string) {
 		MaxSchemaVersion int      `json:"maxSchemaVersion"`
 		Features         []string `json:"features"`
 	}{1, session, r.Dir, index, keymap.Path(r, index), exe, keymap.MacroVersion,
-		[]string{keymap.PressReleaseFeature, keymap.MacroControlsFeature, keymap.SwipeToCursorFeature, keymap.ExtendedKeysFeature}})
+		[]string{keymap.PressReleaseFeature, keymap.MacroControlsFeature, keymap.SwipeToCursorFeature, keymap.ExtendedKeysFeature, keymap.WheelAimFeature}})
 	return append(env, "MODAVD_KEYMAP_NEXT="+string(context)), session
 }
 

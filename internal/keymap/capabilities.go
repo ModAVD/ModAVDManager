@@ -24,6 +24,7 @@ const (
 	guestKeyV1                 = "guestKey.v1"
 	guestKeyEscape             = "ESCAPE"
 	ExtendedKeysFeature        = "extendedKeys.v1"
+	WheelAimFeature            = "wheelAim.v1"
 	SwipeToCursorFeature       = "swipeToCursor.v1"
 	nextWindowKeymapUnverified = "未核验新引擎窗口的按键映射能力"
 )
@@ -325,13 +326,15 @@ func CheckLaunch(r *root.Root, index int, emulatorExe string) (attach bool, err 
 		return true, nil
 	}
 	p := doc.Profiles[i]
-	if p.usesExtendedKeys() || p.usesCursorSwipe() {
+	if p.usesExtendedKeys() || p.usesCursorSwipe() || p.usesWheelAim() {
 		// Classic cannot use features negotiated with the Next window.
 		if !doc.Enabled {
 			return false, nil
 		}
 		problem := errs.New(errs.Unsupported, "当前模拟器组件无法执行滑动到鼠标位置")
-		if p.usesExtendedKeys() {
+		if p.usesWheelAim() {
+			problem = errs.New(errs.Unsupported, "当前模拟器组件不支持滚轮映射或方向技能")
+		} else if p.usesExtendedKeys() {
 			problem = errs.New(errs.Unsupported, "当前模拟器组件不支持扩展键位")
 		}
 		return false, problem.WithAdvice("请更新模拟器组件，或在管理器中停用按键映射或切换方案后再启动")

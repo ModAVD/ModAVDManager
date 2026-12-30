@@ -4,7 +4,7 @@ import { T } from './copy.js';
 import { openDialog } from './ui.js';
 import { newStep, stepEditor } from './keymap-macro-steps.js';
 import { editCommands } from './keymap-macro-commands.js';
-import { keys, keyLabel, macroSummary, captureKey, reservedShortcut, takenBy, macroTrigger, needsMacroControls } from './keymap-bindings.js';
+import { isWheel, usesWheelAim, keys, keyLabel, macroSummary, captureKey, reservedShortcut, takenBy, macroTrigger, needsMacroControls } from './keymap-bindings.js';
 
 export const compatible = (a, b) => a.width === b.width && a.height === b.height && a.rotation === b.rotation;
 const references = (doc, macro) => doc.profiles.flatMap(profile =>
@@ -86,12 +86,14 @@ function chooseBackup(revisions) {
 }
 
 // start: the macro it opens at
-export function openMacroLibrary({ start, saved, viewport, copyName, download, confirmChange, path, writable, releaseWritable, controlsWritable, save }) {
+export function openMacroLibrary({ start, saved, viewport, copyName, download, confirmChange, path, writable, releaseWritable, controlsWritable, wheelWritable, save }) {
   const doc = { ...structuredClone(saved), schemaVersion: 2 };
   doc.macros ||= [];
   delete doc.replacementBackup;
   const base = JSON.stringify(doc);
   const missingControls = () => !controlsWritable && needsMacroControls(doc);
+  const missingWheel = () => !wheelWritable && doc.profiles.some(p =>
+    usesWheelAim(p) && JSON.stringify(p) !== JSON.stringify(saved.profiles.find(x => x.id === p.id)));
   const needsRelease = () => !releaseWritable && doc.macros.some(m => m.onRelease);
   let macro = doc.macros.find(m => m.id === start) || doc.macros[0], editor, profileId, committed = false;
   const dirty = () => JSON.stringify(doc) !== base;
@@ -162,7 +164,7 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
     notice.textContent = T.macroEditor.exported;
   }));
   const saveButton = btn('btn btn-primary', T.macroEditor.save, () => run(async () => {
-    if (!writable || needsRelease() || missingControls() || !dirty()) return;
+    if (!writable || needsRelease() || missingControls() || missingWheel() || !dirty()) return;
     const affected = doc.macros.filter(m => {
       const old = saved.macros?.find(p => p.id === m.id);
       return old && JSON.stringify(old) !== JSON.stringify(m);
@@ -210,9 +212,10 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
   }
   function update(clear = true) {
     if (clear) error.hidden = true;
-    const missing = needsRelease() || missingControls();
+    const missing = needsRelease() || missingControls() || missingWheel();
     offline.hidden = writable && !missing;
-    offline.textContent = missingControls() ? T.macroEditor.needControls
+    offline.textContent = missingWheel() ? T.keymap.openWheel
+      : missingControls() ? T.macroEditor.needControls
       : missing ? T.macroEditor.needRelease
       : T.macroEditor.needOnce;
     saveButton.disabled = ctl.busy || !writable || missing || !dirty();
@@ -243,6 +246,10 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
     row.append(select(T.macroEditor.mode, macro.mode, [
       ['once', T.macroEditor.once], ['holdLoop', T.macroEditor.holdLoop], ['toggleLoop', T.macroEditor.toggleLoop],
     ], mode => {
+      if (mode === 'holdLoop' && references(doc, macro).some(({ binding }) => isWheel(binding.trigger.code))) {
+        showError(error, { message: T.macroEditor.wheelHold });
+        return false;
+      }
       const refs = references(doc, macro).filter(({ binding }) => binding.trigger.type === 'modifier');
       const changes = refs.map(({ profile, binding }) => {
         const trigger = macroTrigger({ mode }, binding.trigger.key, []);
@@ -330,6 +337,10 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
           showError(error, { message: T.macroEditor.unbindModifier });
           return;
         }
+        if (references(doc, macro).some(({ binding }) => isWheel(binding.trigger.code))) {
+          showError(error, { message: T.macroEditor.wheelHold });
+          return;
+        }
         macro.mode = 'pressRelease';
         macro.onRelease = [newStep()];
         render('onRelease');
@@ -381,7 +392,7 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
       if (!valid()) return;
       const trigger = macroTrigger(macro, code.value, mods.filter(m => m.checked).map(m => m.value));
       if (!trigger) {
-        showError(error, { message: T.macroEditor.modifierConflict });
+        showError(error, { message: isWheel(code.value) ? T.macroEditor.wheelHold : T.macroEditor.modifierConflict });
         return;
       }
       if (trigger.type === 'button' && reservedShortcut(trigger.code, trigger.modifiers)) {
