@@ -8589,6 +8589,7 @@ func TestNextWindowProgramKeymapGate(t *testing.T) {
 			raw, ok := lastEnv(env, "MODAVD_KEYMAP_NEXT")
 			if !ok || json.Unmarshal([]byte(raw), &next) != nil || next.Protocol != 1 || session == "" ||
 				next.MaxSchemaVersion != keymap.MacroVersion || !slices.Contains(next.Features, keymap.PressReleaseFeature) ||
+				!slices.Contains(next.Features, keymap.MacroControlsFeature) ||
 				!slices.Contains(next.Features, keymap.SwipeToCursorFeature) ||
 				!slices.Contains(next.Features, keymap.ExtendedKeysFeature) ||
 				next.Session != session || next.Document != path || next.Root != m.Root.Dir || next.Instance != i || !filepath.IsAbs(next.CLI) {

@@ -36,6 +36,27 @@ func (d Document) supportsPhases(features []string) bool {
 		!slices.ContainsFunc(d.Macros, func(m Macro) bool { return m.Mode == "pressRelease" })
 }
 
+func (d Document) supportsMacroControls(features []string) bool {
+	if slices.Contains(features, MacroControlsFeature) {
+		return true
+	}
+	nav := func(step MacroStep) bool { return step.Op == "systemKey" }
+	for _, m := range d.Macros {
+		if m.LoopIntervalMS != nil || m.Reentry == "restart" ||
+			slices.ContainsFunc(m.OnPress, nav) || slices.ContainsFunc(m.OnRelease, nav) {
+			return false
+		}
+	}
+	for _, p := range d.Profiles {
+		for _, b := range p.Bindings {
+			if b.Action.Type == "macroRef" && b.Trigger.Type == "modifier" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (c Capabilities) canWriteMacros() bool {
 	return c.target.Engine == engine.Next && c.Runtime != nil && c.Source == "live" && c.Protocol == 1 &&
 		supportsMacros(c.Execute) && supportsMacros(c.Edit)

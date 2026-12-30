@@ -646,6 +646,7 @@ export const T = {
     keyOf: (name, key) => t('「{name}」的按键：{key}', { name, key }),
     kind: {
       tap: t('点按'), wait: t('等待'), hold: t('按住'), swipe: t('滑动'), touchDown: t('按下'), touchMove: t('移动'), touchUp: t('抬起'), releaseMacroTouches: t('全部抬起'),
+      BACK: t('安卓返回'), HOME: t('安卓主页'),
     },
     finger: (n) => t('指位 {n}', { n }),
     onPress: t('按下按键时'),

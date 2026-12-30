@@ -1580,6 +1580,9 @@ fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0
 .macro-heading .dlg-sub { margin: 0; }
 .macro-trigger .keymap-actions { flex: 1; }
 .macro-trigger [aria-pressed="true"] { border-color: var(--coral-ink); color: var(--coral-ink); }
+.macro-run { display: grid; grid-template-columns: repeat(auto-fit, minmax(116px, 1fr)); gap: 8px; }
+.macro-run label { display: grid; gap: 4px; min-width: 0; }
+.macro-run .input { min-width: 0; width: 100%; }
 .macro-phases { display: flex; align-items: center; gap: 12px; }
 .macro-phases .input { width: auto; }
 .macro-phases .dlg-sub { margin: 0; }

@@ -830,6 +830,7 @@ test('the instruction view round trips native data and identifies bad lines with
   });
   const fixture = JSON.parse(await readFile(new URL('../internal/keymap/testdata/two-fingers.modavd-macro.json', import.meta.url)));
   const steps = [...fixture.macros[0].onPress,
+    { op: 'systemKey', key: 'HOME' }, { op: 'systemKey', key: 'BACK' },
     { op: 'tap', slot: 7, point: [0, 1e-8], durationMs: 40 },
     { op: 'hold', slot: 2, point: [0.5, 1], durationMs: 10000 },
     { op: 'swipe', slot: 3, from: [0.1, 0.2], to: [0.8, 0.7], durationMs: 1 },
@@ -839,7 +840,7 @@ test('the instruction view round trips native data and identifies bad lines with
   assert.deepEqual(JSON.parse(JSON.stringify(mod.parseCommands(text).steps)), steps);
   assert.deepEqual([...mod.parseCommands('\n  tap 0 .3 .25 20\n\n wait 10').lines], [2, 4]);
   for (const bad of ['wait 0', 'wait 1.1', 'tap 0 1.1 1 40', 'touchDown 8 0 0', 'tap -1 .5 .5 5',
-    'touchUp 0 1', 'swipe 0 0 0 1 1', 'wait Infinity', 'hold 0 0 0 10001', 'loop', 'constructor 1']) {
+    'touchUp 0 1', 'swipe 0 0 0 1 1', 'wait Infinity', 'systemKey ESCAPE', 'systemKey HOME extra', 'systemKey', 'hold 0 0 0 10001', 'loop', 'constructor 1']) {
     assert.throws(() => mod.parseCommands('wait 10\n\n' + bad), e => e.line === 3);
   }
   assert.throws(() => mod.parseCommands('wait 1\n'.repeat(257)), e => e.line === 257);
@@ -876,7 +877,7 @@ test('backup recovery previews the selected revision as an unbound draft until s
     } } },
     'dom.js': dom, 'ui.js': dialogs(r),
     'keymap-macro-steps.js': { newStep: noop, stepEditor: () => ({ actions: h('div'), draw: noop, stop: noop }) },
-    'keymap-bindings.js': { keys: () => [], keyLabel: noop, macroSummary: noop, captureKey: () => h('div'), reservedShortcut: noop, takenBy: noop },
+    'keymap-bindings.js': { keys: () => [], keyLabel: noop, macroSummary: noop, captureKey: () => h('div'), reservedShortcut: noop, takenBy: noop, macroTrigger: noop, needsMacroControls: () => false },
     'keymap-macro-commands.js': { editCommands: noop },
     'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]) },
   }, { structuredClone, crypto: { randomUUID: () => 'fresh' } });

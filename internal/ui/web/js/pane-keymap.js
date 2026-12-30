@@ -10,7 +10,7 @@ import * as A from './actions.js';
 import { label } from './format.js';
 import { section, line, choice, tip, entries, question, gate, showIn } from './pane-parts.js';
 import { toastError } from './ui.js';
-import { inspectBindings, usesExtendedKeys } from './keymap-bindings.js';
+import { inspectBindings, usesExtendedKeys, macroMode, needsMacroControls } from './keymap-bindings.js';
 import { state, option, roam, minis, fold, moreButton, keyPicture, told, toldFile, attempt, undoing } from './keymap-parts.js';
 import { keymapOf, inUse, byId, same, usesBack, usesCursorSwipe, needsLiveSelection, usesMacros, misfit, reference, freeName, isThere, useScheme, useAgain, addedTo, without, swap, applied,
   download, fileName, MOST, MAX_FILE } from './keymap.js';
@@ -41,7 +41,8 @@ function stateOf(k, inst) {
 // how long a macro is
 export function macroInfo(m) {
   const steps = [...m.onPress, ...(m.onRelease || [])];
-  return T.macro.info(steps.length, (steps.reduce((sum, s) => sum + (s.durationMs || 0), 0) / 1000).toFixed(2));
+  const info = T.macro.info(steps.length, (steps.reduce((sum, s) => sum + (s.durationMs || 0), 0) / 1000).toFixed(2));
+  return [macroMode(m), info].filter(Boolean).join(' · ');
 }
 
 // a file to choose; the same one can be chosen again
@@ -358,6 +359,7 @@ export const keymap = {
     // why it cannot be taken now
     function blockedBy({ profiles, macros, schemaVersion }) {
       const is17 = isNext(ctx.inst());
+      if (schemaVersion === 2 && needsMacroControls({ profiles, macros }) && !k.canControls()) return !is17 ? T.keymap.noMacro : hasWindow() ? T.keymap.oldWin : T.keymap.openMacro;
       if (schemaVersion === 2 && !k.canMacro(macros.some((m) => m.onRelease) || !!k.doc.macros?.some((m) => m.onRelease))) return !is17 ? T.keymap.noMacro : hasWindow() ? T.keymap.oldWin : T.keymap.openMacro;
       if (profiles.some(usesBack) && !k.canBack()) return !is17 ? T.keymap.lockedOld : hasWindow() ? T.keymap.oldWin : T.keymap.openBack;
       if (profiles.some(usesExtendedKeys) && !k.canExtendedKeys()) return !is17 ? T.keymap.lockedOld : hasWindow() ? T.keymap.oldWin : T.keymap.openExtended;

@@ -124,7 +124,7 @@ func TestMacroExchange(t *testing.T) {
 	}
 	for _, tc := range []struct{ from, to string }{
 		{`"schemaVersion":2`, `"schemaVersion":1`},
-		{`"once"`, `"toggle"`}, {`"ignore"`, `"restart"`},
+		{`"once"`, `"toggle"`}, {`"ignore"`, `"queue"`},
 		{`"slot":0,`, ``}, {`"slot":0`, `"slot":8`}, {`"slot":1`, `"slot":0`},
 		{`"touchDown"`, `"touchMove"`}, {`"touchUp"`, `"touchMove"`},
 		{`"durationMs":40`, `"durationMs":0`}, {`"durationMs":40`, `"slot":0,"durationMs":40`},
@@ -220,10 +220,92 @@ func TestMacroReferenceValidation(t *testing.T) {
 		{`"macroId":"two-fingers"`, `"macroId":"unknown"`},
 		{`"macroId":"two-fingers"`, `"macroId":"two-fingers","durationMs":0`},
 		{`"width":1280`, `"width":1281`},
-		{`"type":"button","device":"keyboard","code":"KeyG"`, `"type":"modifier","key":"Control","mode":"isolatedTap"`},
+		{`"type":"button","device":"keyboard","code":"KeyG"`, `"type":"modifier","key":"Control","mode":"immediateHold"`},
 	} {
 		if _, err := DecodeExchange(strings.NewReader(strings.Replace(encode(), item.from, item.to, 1))); err == nil {
 			t.Errorf("accepted %s", item.to)
 		}
 	}
+}
+
+func TestMacroControls(t *testing.T) {
+	x := macroFile(t)
+	x.Format = ExchangeFormat
+	x.Profiles = []Profile{macroProfile(x.Macros[0])}
+	m := &x.Macros[0]
+	check := func(ok bool) {
+		t.Helper()
+		raw, err := json.Marshal(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := DecodeExchange(bytes.NewReader(raw))
+		if ok && (err != nil || !reflect.DeepEqual(got, x)) || !ok && err == nil {
+			t.Fatalf("want valid=%v, got %v for %s", ok, err, raw)
+		}
+	}
+	m.Reentry = "restart"
+	check(true)
+	m.Mode = "holdLoop"
+	m.LoopIntervalMS = new(100)
+	check(false)
+	m.Reentry = "ignore"
+	check(true)
+	for _, ms := range []int{0, 19, 20, 10000, 10001} {
+		m.LoopIntervalMS = new(ms)
+		check(ms >= 20 && ms <= 10000)
+	}
+	m.LoopIntervalMS = new(20)
+	m.LoopCount = new(10000)
+	check(true)
+	m.LoopCount = new(0)
+	check(false)
+	m.LoopCount = new(1)
+	m.LoopDurationMS = new(500)
+	check(false)
+	m.LoopCount = nil
+	check(true)
+	m.LoopDurationMS = new(86400001)
+	check(false)
+	m.LoopDurationMS = nil
+	tr := &x.Profiles[0].Bindings[0].Trigger
+	*tr = Trigger{Type: "modifier", Key: "Shift", Mode: "immediateHold"}
+	check(true)
+	x.Profiles[0].Bindings[1].Trigger.Modifiers = []string{"Shift"}
+	check(false)
+	x.Profiles[0].Bindings[1].Trigger.Modifiers = nil
+	m.Mode = "toggleLoop"
+	check(false)
+	tr.Mode = "isolatedTap"
+	check(true)
+	m.Mode = "once"
+	check(false)
+	m.LoopIntervalMS = nil
+	check(true)
+	d := Document{SchemaVersion: 2, Macros: x.Macros, Profiles: x.Profiles}
+	if d.supportsMacroControls(nil) || !d.supportsMacroControls([]string{MacroControlsFeature}) {
+		t.Fatal("bare modifier capability")
+	}
+	*tr = Trigger{Type: "button", Device: "keyboard", Code: "KeyQ"}
+	if !d.supportsMacroControls(nil) {
+		t.Fatal("legacy single run should remain available")
+	}
+	m.OnPress = []MacroStep{{Op: "systemKey", Key: new("HOME")}, {Op: "systemKey", Key: new("BACK")}}
+	check(true)
+	if d.supportsMacroControls(nil) {
+		t.Fatal("sent navigation to an old window")
+	}
+	m.OnPress[0].Key = new("ESCAPE")
+	check(false)
+	m.OnPress[0].Key = new("HOME")
+	m.OnPress[0].Slot = new(0)
+	check(false)
+	m.OnPress[0] = MacroStep{Op: "touchDown", Slot: new(0), Point: []float64{.3, .3}}
+	m.OnRelease = []MacroStep{{Op: "systemKey", Key: new("BACK")}}
+	m.Mode = "pressRelease"
+	check(false)
+	m.OnPress = m.OnPress[:1]
+	check(true)
+	*tr = Trigger{Type: "modifier", Key: "Alt", Mode: "isolatedTap"}
+	check(false)
 }

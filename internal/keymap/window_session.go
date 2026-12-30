@@ -95,7 +95,7 @@ func WindowSnapshot(ctx context.Context, r *root.Root, index int, in io.Reader) 
 	c, err := CapabilitiesFor(r, index)
 	if err != nil || c.Runtime == nil || c.Runtime.State != "loading" || c.target.Session != req.Session ||
 		c.target.Epoch != req.GuestEpoch || !slices.Contains(c.Execute, "keymap.v1") ||
-		doc.SchemaVersion == MacroVersion && (!supportsMacros(c.Execute) || !doc.supportsPhases(c.Execute)) {
+		doc.SchemaVersion == MacroVersion && (!supportsMacros(c.Execute) || !doc.supportsPhases(c.Execute) || !doc.supportsMacroControls(c.Execute)) {
 		return Document{}, unverified
 	}
 	// Qt parses the selected profile even when disabled. Inactive profiles

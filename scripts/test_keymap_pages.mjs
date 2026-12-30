@@ -341,6 +341,40 @@ test('a swipe to the cursor shows only its start, while a fixed swipe still has 
   assert.deepEqual([doc().activeProfileId, doc().profiles[0]], ['', profile]);
 });
 
+test('macros distinguish a standalone modifier from a chord and require controls support', async () => {
+  const { macroTrigger, keyEar, needsMacroControls, takenBy } = await import('../internal/ui/web/js/keymap-bindings.js');
+  const { newStep } = await import('../internal/ui/web/js/keymap-macro-steps.js');
+  const record = { focus() {} };
+  const saved = [];
+  const ear = keyEar(record, { on() {}, hold() {}, wrong: assert.fail, done: key => saved.push(key) });
+  const event = (key, code, mods = []) => ({ key, code, preventDefault() {}, stopPropagation() {}, getModifierState: k => mods.includes(k) });
+  const ctrl = event('Control', 'ControlLeft', ['Control']);
+  ear.toggle();
+  record.onkeydown(ctrl);
+  record.onkeyup(ctrl);
+  assert.deepEqual(saved, [{ code: 'Control', modifiers: [] }]);
+  ear.toggle();
+  record.onkeydown(ctrl);
+  record.onkeydown(event('q', 'KeyQ', ['Control']));
+  record.onkeyup(ctrl);
+  record.onkeyup(event('q', 'KeyQ'));
+  assert.deepEqual(saved[1], { code: 'KeyQ', modifiers: ['Control'] });
+  const hold = macroTrigger({ mode: 'holdLoop' }, 'Control', []);
+  const toggle = macroTrigger({ mode: 'toggleLoop' }, 'Control', []);
+  assert.deepEqual(hold, { type: 'modifier', key: 'Control', mode: 'immediateHold' });
+  assert.equal(toggle.mode, 'isolatedTap');
+  assert.equal(macroTrigger({ onRelease: [] }, 'Control', []), null);
+  assert.equal(macroTrigger({}, 'Control', ['Shift']), null);
+  const chord = { trigger: macroTrigger({}, 'KeyQ', ['Control']) };
+  assert.equal(takenBy({ bindings: [chord] }, hold), chord);
+  assert.equal(takenBy({ bindings: [chord] }, toggle), undefined);
+  assert.deepEqual(newStep('BACK'), { op: 'systemKey', key: 'BACK' });
+  assert.equal(needsMacroControls({ macros: [{ onPress: [newStep('HOME')] }] }), true);
+  assert.equal(needsMacroControls({ macros: [{ onPress: [newStep()], reentry: 'ignore' }] }), false);
+  assert.equal(needsMacroControls({ macros: [{ onPress: [newStep()], reentry: 'restart' }] }), true);
+  assert.equal(needsMacroControls({ profiles: [{ bindings: [{ trigger: toggle, action: { type: 'macroRef' } }] }] }), true);
+});
+
 test('extended inputs retain physical codes and require the paired window', async () => {
   const { keyEar, keyLabel, reservedShortcut, usesExtendedKeys } = await import('../internal/ui/web/js/keymap-bindings.js');
   const record = { focus() {} };

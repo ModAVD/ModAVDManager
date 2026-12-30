@@ -367,6 +367,9 @@ func update(ctx context.Context, r *root.Root, index int, expected int64, change
 		}
 		kind, _ := engine.Of(r.InstanceMeta(index))
 		if doc.SchemaVersion == MacroVersion && !preservesMacros(prior, doc) {
+			if !doc.supportsMacroControls(caps.Execute) || !doc.supportsMacroControls(caps.Edit) {
+				return Document{}, errs.New(errs.NotReady, "请打开支持循环宏、系统按键和重按设置的新引擎窗口")
+			}
 			if !doc.supportsPhases(caps.Execute) || !doc.supportsPhases(caps.Edit) {
 				return Document{}, errs.New(errs.NotReady, "请打开支持按下与松开两段宏的新引擎窗口，再重新加载方案")
 			}

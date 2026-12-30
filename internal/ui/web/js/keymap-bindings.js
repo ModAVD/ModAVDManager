@@ -17,11 +17,34 @@ const extendedCodes = new Set([...extendedKeys.map(([code]) => code), 'MouseMidd
 export const usesExtendedKeys = (profile) => !!profile?.bindings.some(({ trigger: tr }) =>
   [tr?.code, tr?.up, tr?.down, tr?.left, tr?.right].some(code => extendedCodes.has(code)));
 
+const modifiers = ['Control', 'Shift', 'Alt'];
+export function macroTrigger(m, code, held) {
+  if (modifiers.includes(code)) {
+    if (held.length || m.onRelease) return null;
+    return { type: 'modifier', key: code, mode: m.mode === 'holdLoop' ? 'immediateHold' : 'isolatedTap' };
+  }
+  return { type: 'button', device: code.startsWith('Mouse') ? 'mouse' : 'keyboard', code, modifiers: held };
+}
+
+export function needsMacroControls({ macros = [], profiles = [] }) {
+  return macros.some(m => m.loopIntervalMs || m.reentry === 'restart' ||
+      [...m.onPress, ...(m.onRelease || [])].some(s => s.op === 'systemKey')) ||
+    profiles.some(p => p.bindings.some(b => b.action.type === 'macroRef' && b.trigger?.type === 'modifier'));
+}
+
+export function macroMode(m) {
+  if (m.mode === 'holdLoop') return t('按住循环');
+  if (m.mode === 'toggleLoop') return t('切换循环');
+  if (m.reentry === 'restart') return t('重按重启');
+  return '';
+}
+
 export const keys = () => [
   ...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(k => ['Key' + k, k]),
   ...[...'0123456789'].map(k => ['Digit' + k, k]),
   ['Space', t('空格')], ['Enter', 'Enter'], ['Tab', 'Tab'], ['Escape', 'Esc'], ['Backspace', 'Backspace'],
   ['ArrowUp', '↑'], ['ArrowDown', '↓'], ['ArrowLeft', '←'], ['ArrowRight', '→'],
+  ...modifiers.map(k => [k, k === 'Control' ? 'Ctrl' : k]),
   ...extendedKeys,
   ['MouseMiddle', t('鼠标中键')], ['MouseRight', t('鼠标右键')], ['MouseBack', t('鼠标后退键')], ['MouseForward', t('鼠标前进键')],
 ];
@@ -43,6 +66,8 @@ export function reservedShortcut(code, modifiers) {
 
 // The binding of the profile that has the trigger already.
 export const takenBy = (profile, trigger) => profile.bindings.find(({ trigger: tr }) => {
+  if (trigger.type === 'modifier') return tr.type === 'modifier' ? tr.key === trigger.key :
+    trigger.mode === 'immediateHold' && tr.modifiers?.includes(trigger.key);
   if (tr.type === 'directional') return !trigger.modifiers.length && [tr.up, tr.down, tr.left, tr.right].includes(trigger.code);
   if (tr.type === 'modifier') return tr.mode === 'immediateHold' && trigger.modifiers.includes(tr.key);
   return tr.code === trigger.code && [...(tr.modifiers || [])].sort().join() === [...trigger.modifiers].sort().join();
@@ -52,11 +77,11 @@ export const takenBy = (profile, trigger) => profile.bindings.find(({ trigger: t
 // modifiers at key-down, then wait for that same key's release to commit.
 // on(listening), hold(key that is down), wrong(reserved, code), done({code, modifiers})
 export function keyEar(record, { on, hold, wrong, done }) {
-  let listening = false, pending;
+  let listening = false, pending, bare;
   function cancel() {
     if (!listening) return;
     listening = false;
-    pending = null;
+    pending = bare = null;
     on(false);
   }
   record.onblur = cancel;
@@ -64,25 +89,37 @@ export function keyEar(record, { on, hold, wrong, done }) {
     if (!listening) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.repeat || pending || ['Shift', 'Control', 'Alt'].includes(e.key)) return;
+    if (e.repeat || pending) return;
+    if (modifiers.includes(e.key)) {
+      bare = !bare && !e.metaKey && !e.isComposing && !e.getModifierState('AltGraph') &&
+        !modifiers.some(k => k !== e.key && e.getModifierState(k)) ? { key: e.key, code: e.code } : null;
+      return;
+    }
+    bare = null;
     const code = e.code;
     if (e.isComposing || e.key === 'Process' || e.metaKey || e.getModifierState('AltGraph') ||
         !keys().some(([k]) => k === code && !k.startsWith('Mouse'))) {
       wrong(false);
       return;
     }
-    const modifiers = ['Control', 'Shift', 'Alt'].filter(key => e.getModifierState(key));
-    if (reservedShortcut(code, modifiers)) {
+    const held = modifiers.filter(key => e.getModifierState(key));
+    if (reservedShortcut(code, held)) {
       wrong(true, code);
       return;
     }
-    pending = { code, modifiers };
+    pending = { code, modifiers: held };
     hold(pending);
   };
   record.onkeyup = e => {
     if (!listening) return;
     e.preventDefault();
     e.stopPropagation();
+    if (bare && bare.code === e.code) {
+      const key = { code: bare.key, modifiers: [] };
+      cancel();
+      done(key);
+      return;
+    }
     if (!pending || e.code !== pending.code) return;
     const key = pending;
     cancel();
@@ -127,7 +164,8 @@ export function macroSummary(m) {
   if (m.onRelease) return t('按下 {down} 步（{pressMs} 毫秒）· 松开 {up} 步（{releaseMs} 毫秒）· {width} × {height}', {
     ...m.viewport, down: m.onPress.length, up: m.onRelease.length, pressMs: ms(m.onPress), releaseMs: ms(m.onRelease),
   });
-  return t('{count} 步 · {width} × {height} · {ms} 毫秒', { ...m.viewport, count: m.onPress.length, ms: ms(m.onPress) });
+  const detail = t('{count} 步 · {width} × {height} · {ms} 毫秒', { ...m.viewport, count: m.onPress.length, ms: ms(m.onPress) });
+  return [macroMode(m), detail].filter(Boolean).join(' · ');
 }
 
 function actionLabel(a, macro) {
@@ -141,7 +179,7 @@ function actionLabel(a, macro) {
     case 'systemKey': return a.key === 'HOME' ? t('Android 主页') : t('Android 返回');
     case 'guestKey': return a.mode === 'pulse' ? t('短按 Android 返回') : t('按住 Android 返回');
     case 'sequence': return t('连续点按') + ' · ' + a.steps.reduce((n, s) => n + s.durationMs, 0) + ' ms';
-    case 'macroRef': return (macro.onRelease ? t('两段宏') : t('宏')) + ' · ' + macro.name;
+    case 'macroRef': return (macroMode(macro) || (macro.onRelease ? t('两段宏') : t('宏'))) + ' · ' + macro.name;
     default: return a.type;
   }
 }

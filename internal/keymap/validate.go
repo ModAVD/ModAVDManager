@@ -320,7 +320,7 @@ func reserved(code string, mods int) bool {
 }
 
 func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
-	if action == "macroRef" && t.Type != "button" {
+	if action == "macroRef" && t.Type != "button" && t.Type != "modifier" {
 		return nil, invalid(field, "宏需要按键或鼠标按钮触发")
 	}
 	if action == "guestKey" && (t.Type != "button" || t.Device != "keyboard" || len(t.Modifiers) != 0 || !(t.Code == "Space" || strings.HasPrefix(t.Code, "Key") || strings.HasPrefix(t.Code, "Digit"))) {
@@ -361,7 +361,7 @@ func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
 		if modifierMasks[t.Key] == 0 {
 			return nil, invalid(field+".key", "不支持此修饰键")
 		}
-		if t.Mode == "immediateHold" && action != "hold" ||
+		if t.Mode == "immediateHold" && action != "hold" && action != "macroRef" ||
 			t.Mode == "isolatedTap" && action == "hold" ||
 			t.Mode != "immediateHold" && t.Mode != "isolatedTap" {
 			return nil, invalid(field+".mode", "单独轻按不能绑定按住，立即按住只能绑定按住")

@@ -6,7 +6,7 @@
 // between (the emulator's window has an editor too), the document is read again and the change is made to that one, unless
 // what it is about is not the same any more.
 
-import { usesExtendedKeys } from './keymap-bindings.js';
+import { usesExtendedKeys, needsMacroControls } from './keymap-bindings.js';
 import { api, ApiError } from './api.js';
 import { h, btn } from './dom.js';
 import { T } from './copy.js';
@@ -118,7 +118,9 @@ function make(i) {
   k.canExtendedKeys = () => next() && !!k.caps?.runtime && has('keymap.v1', 'extendedKeys.v1');
   k.canCursorSwipe = () => next() && !!k.caps?.runtime && has('keymap.v1', 'swipeToCursor.v1');
   // release: there is a macro that goes on when the key is let go
-  k.canMacro = (release = !!k.doc?.macros?.some((m) => m.onRelease)) => next() && !!k.caps?.runtime && has('keymap.v2', 'macro.once.v2', ...(release ? ['macro.pressRelease.v2'] : []));
+  k.canControls = () => next() && !!k.caps?.runtime && has('keymap.v2', 'macro.once.v2', 'macro.controls.v2');
+  k.canMacro = (release = !!k.doc?.macros?.some((m) => m.onRelease), controls = !!k.doc && needsMacroControls(k.doc)) =>
+    (!controls || k.canControls()) && next() && !!k.caps?.runtime && has('keymap.v2', 'macro.once.v2', ...(release ? ['macro.pressRelease.v2'] : []));
   // a scheme that can be neither chosen nor put back now: the server takes it only while the window says that it can do it
   k.locked = (profile) => (usesExtendedKeys(profile) && !k.canExtendedKeys()) || (usesBack(profile) && !k.canBack()) || (usesCursorSwipe(profile) && !k.canCursorSwipe()) || (usesMacros(profile) && !k.canMacro());
 

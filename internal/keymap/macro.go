@@ -11,19 +11,24 @@ import (
 // A release phase runs only on a matching physical release. Never discard
 // an unsupported phase, instruction or field to make an import fit.
 const PressReleaseFeature = "macro.pressRelease.v2"
+const MacroControlsFeature = "macro.controls.v2"
 
 type Macro struct {
-	ID        string      `json:"id"`
-	Name      string      `json:"name"`
-	Viewport  Viewport    `json:"viewport"`
-	Mode      string      `json:"mode"`
-	Reentry   string      `json:"reentry"`
-	OnPress   []MacroStep `json:"onPress"`
-	OnRelease []MacroStep `json:"onRelease,omitzero"`
+	ID             string      `json:"id"`
+	Name           string      `json:"name"`
+	Viewport       Viewport    `json:"viewport"`
+	Mode           string      `json:"mode"`
+	Reentry        string      `json:"reentry"`
+	LoopIntervalMS *int        `json:"loopIntervalMs,omitempty"`
+	LoopCount      *int        `json:"loopCount,omitempty"`
+	LoopDurationMS *int        `json:"loopDurationMs,omitempty"`
+	OnPress        []MacroStep `json:"onPress"`
+	OnRelease      []MacroStep `json:"onRelease,omitzero"`
 }
 
 type MacroStep struct {
 	Op         string    `json:"op"`
+	Key        *string   `json:"key,omitempty"`
 	Slot       *int      `json:"slot,omitempty"`
 	Point      []float64 `json:"point,omitempty"`
 	From       []float64 `json:"from,omitempty"`
@@ -62,8 +67,24 @@ func validateLibrary(version int, macros []Macro, profiles []Profile, uniqueName
 			return invalid(field+".viewport", "参考画面尺寸、显示器或旋转角度无效")
 		}
 		twoPhases := macro.Mode == "pressRelease"
-		if (!twoPhases && macro.Mode != "once") || macro.Reentry != "ignore" || twoPhases != (macro.OnRelease != nil) {
-			return invalid(field+".mode", "宏只支持单次或按下与松开两段，执行中忽略重按")
+		loop := macro.Mode == "holdLoop" || macro.Mode == "toggleLoop"
+		if (!twoPhases && !loop && macro.Mode != "once") || twoPhases != (macro.OnRelease != nil) {
+			return invalid(field+".mode", "宏的运行方式与松开阶段不匹配")
+		}
+		if macro.Reentry != "ignore" && !(macro.Mode == "once" && macro.Reentry == "restart") {
+			return invalid(field+".reentry", "只有单次宏可以在重按时重新开始")
+		}
+		if !loop && (macro.LoopIntervalMS != nil || macro.LoopCount != nil || macro.LoopDurationMS != nil) {
+			return invalid(field+".mode", "只有循环宏可以设置循环参数")
+		}
+		if loop && (macro.LoopIntervalMS == nil || *macro.LoopIntervalMS < 20 || *macro.LoopIntervalMS > 10000) {
+			return invalid(field+".loopIntervalMs", "循环间隔须为 20 至 10000 毫秒")
+		}
+		if n := macro.LoopCount; n != nil && (*n < 1 || *n > 10000 || macro.LoopDurationMS != nil) {
+			return invalid(field+".loopCount", "循环次数须为 1 至 10000，不能同时设置总时长")
+		}
+		if ms := macro.LoopDurationMS; ms != nil && (*ms < 1 || *ms > 86400000) {
+			return invalid(field+".loopDurationMs", "循环总时长须为 1 至 86400000 毫秒")
 		}
 		if len(macro.OnPress)+len(macro.OnRelease) > 256 {
 			return invalid(field, "宏的步骤合计不能超过 256 步")
@@ -82,17 +103,22 @@ func validateLibrary(version int, macros []Macro, profiles []Profile, uniqueName
 }
 
 func validateReferences(profiles []Profile, macros []Macro) error {
-	views := make(map[string]Viewport, len(macros))
+	library := make(map[string]Macro, len(macros))
 	for _, m := range macros {
-		views[m.ID] = m.Viewport
+		library[m.ID] = m
 	}
 	for i, p := range profiles {
 		for j, b := range p.Bindings {
 			if b.Action.Type != "macroRef" {
 				continue
 			}
-			if v, ok := views[b.Action.MacroID]; !ok || p.Viewport != v {
+			macro, ok := library[b.Action.MacroID]
+			if !ok || p.Viewport != macro.Viewport {
 				return invalid(fmt.Sprintf("profiles[%d].bindings[%d].action.macroId", i, j), "找不到引用的宏或参考画面与方案不一致")
+			}
+			if tr := b.Trigger; tr.Type == "modifier" && (macro.Mode == "pressRelease" ||
+				(tr.Mode == "immediateHold") != (macro.Mode == "holdLoop")) {
+				return invalid(fmt.Sprintf("profiles[%d].bindings[%d].trigger", i, j), "单独按修饰键时，按住循环须用立即按住，单次和切换循环须用单独轻按，两段宏请用普通按键")
 			}
 		}
 	}
@@ -101,12 +127,12 @@ func validateReferences(profiles []Profile, macros []Macro) error {
 
 func validateMacroSteps(steps []MacroStep, field string, allowHeld bool, total *int) error {
 	if len(steps) == 0 {
-		return invalid(field, "宏的每个阶段都需要触摸动作")
+		return invalid(field, "宏的每个阶段都需要触摸或系统按键动作")
 	}
 	// Store start+1 so zero is an unoccupied logical finger.
 	var held [8]int
 	at, active := 0, 0
-	touched := false
+	hasAction := false
 	for i, s := range steps {
 		where := fmt.Sprintf("%s[%d]", field, i)
 		timed := s.Op == "wait" || s.Op == "tap" || s.Op == "hold" || s.Op == "swipe"
@@ -118,6 +144,13 @@ func validateMacroSteps(steps []MacroStep, field string, allowHeld bool, total *
 			s.Op != "swipe" && (s.From != nil || s.To != nil) ||
 			s.Op == "swipe" && (!point(s.From) || !point(s.To) || slices.Equal(s.From, s.To)) {
 			return invalid(where, "宏步骤的坐标无效或与动作不匹配")
+		}
+		if s.Op == "systemKey" || s.Key != nil {
+			if s.Op != "systemKey" || s.Key == nil || (*s.Key != "BACK" && *s.Key != "HOME") || s.Slot != nil || active != 0 {
+				return invalid(where, "系统按键仅支持 BACK 和 HOME，执行前须松开全部指位")
+			}
+			hasAction = true
+			continue
 		}
 		if s.Op == "wait" || s.Op == "releaseMacroTouches" {
 			if s.Slot != nil {
@@ -143,7 +176,7 @@ func validateMacroSteps(steps []MacroStep, field string, allowHeld bool, total *
 			if held[slot] != 0 {
 				return invalid(where, "该宏指位已按下")
 			}
-			touched = true
+			hasAction = true
 			if timed {
 				at += *s.DurationMS
 			} else {
@@ -162,11 +195,11 @@ func validateMacroSteps(steps []MacroStep, field string, allowHeld bool, total *
 			return invalid(where+".op", "不支持此宏动作")
 		}
 	}
-	if !touched {
-		return invalid(field, "宏的每个阶段都需要触摸动作")
+	if !hasAction {
+		return invalid(field, "宏的每个阶段都需要触摸或系统按键动作")
 	}
 	if !allowHeld && active != 0 {
-		return invalid(field, "单次宏和松开阶段结束时必须松开全部指位")
+		return invalid(field, "单次宏、循环宏和松开阶段结束时必须松开全部指位")
 	}
 	*total += at
 	return nil

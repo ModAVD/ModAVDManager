@@ -28,6 +28,8 @@ With mapping enabled in a paired window, press the square stop button beside the
 
 ## Native macros in version 2
 
+In the window’s macro editor, select **Once** to change how a macro runs. Hold to repeat stops on release. Toggle repeat stops on the next press. The interval defaults to 100 ms. You can limit the run count or total duration. A single run can restart when pressed again. Remove any release phase before switching modes. Use **More** to insert Android Back or Home. The Manager macro editor offers the same settings. Preview shows one iteration of touches and sends no system keys.
+
 [Read the specification](../../docs/protocols/keymap.en.md#native-macros-in-version-2)
 
 See [macro validation](macro.go) and [upgrades, backups and recovery](macro_store.go).

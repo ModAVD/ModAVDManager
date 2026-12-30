@@ -90,15 +90,19 @@
 ## 版本 2 的原生宏
 
 - [双指示例](../../internal/keymap/testdata/two-fingers.modavd-macro.json) 使用 `format=modavd-macro`、`schemaVersion=2` 和非空的 `macros` 数组。0 和 40 毫秒分别按下两指，120 和 160 毫秒依次松开。可用 `validate --exchange` 校验。
-- v2 实例文档和 `modavd-keymap` 交换文件都要求 `macros` 数组，最多 128 个宏。绑定的 `trigger.type` 为 `button`，动作形如 `{"type":"macroRef","macroId":"two-fingers"}`。引用必须能在同一份文件内解析，且两个 `viewport` 完全相同。导入独立宏不会自动绑定。
-- 宏需要 `id`、`name`、`viewport`、`mode`、`reentry=ignore` 和 `onPress`。每个阶段至少有一次触摸，所有阶段合计最多 256 步。运行中忽略同一绑定的重按。失焦、暂停或断线会中止宏。暂不支持循环或脚本执行。
+- v2 实例文档和 `modavd-keymap` 交换文件都要求 `macros` 数组，最多 128 个宏。触发类型为 `button` 或 `modifier`，动作形如 `{"type":"macroRef","macroId":"two-fingers"}`。引用必须能在同一份文件内解析，且两个 `viewport` 完全相同。导入独立宏不会自动绑定。
+- 宏需要 `id`、`name`、`viewport`、`mode`、`reentry` 和 `onPress`。每个阶段至少有一次触摸或系统按键动作。每个宏合计最多 256 步，一轮的定时步骤合计最多 60 秒。失焦、暂停、断线、急停或切换方案会中止执行并抬起触点。
+- 运行中重按默认忽略（`reentry=ignore`）。只有单次宏可设为 `restart`，重按时先松开本次触点，从第一步开始，不排队。键盘自动重复不会重启或切换循环。
+- `mode=holdLoop` 按住时循环，松开主键或组合所需的任一修饰键就停止。`mode=toggleLoop` 再按一次停止。两者不带 `onRelease`，必须设置 `loopIntervalMs`（20～10000 毫秒），从本轮实际结束起算。可选 `loopCount`（1～10000 轮，含第一轮）或 `loopDurationMs`（1～86400000 毫秒，含间隔，到时立即停止并抬起触点），只能选一个。都省略时由按键或急停控制。
+- 单独绑定 Ctrl、Shift 或 Alt 时，按住循环用 `immediateHold`，不能与使用同一修饰键的组合共存。单次宏和切换循环用 `isolatedTap`。两段宏只能绑定普通键或鼠标按钮。
+- `{"op":"systemKey","key":"BACK"}` 和 `{"op":"systemKey","key":"HOME"}` 发送安卓返回和主页短按。指令文本写成 `systemKey BACK` 或 `systemKey HOME`。导航前必须松开当前宏的全部指位。窗口会结束其他映射输入，当前宏继续执行后续步骤。
 - 单次宏 `mode=once` 只有按下阶段，松键后仍执行到结束。[两段宏](../../internal/keymap/testdata/press-release.modavd-macro.json) 使用 `mode=pressRelease` 并增加 `onRelease`。点「添加松开阶段」可为当前宏添加这一段，两个阶段分别编辑和预演。正常松键时丢弃尚未执行的按下步骤，先抬起本次触点，再从空指位开始松开阶段。取消时只抬起，不补发松开动作。
 - `tap`、`hold` 使用 `slot`、`point`、`durationMs`，`swipe` 将位置换为不同的 `from`、`to`，坐标均归一化到 0 到 1。`wait` 只带时长。每个定时步骤为 1 到 10000 毫秒，合计最多 60000 毫秒，用户实际持键的等待时间不计入。
 - `touchDown`、`touchMove` 使用 `slot` 和 `point`。`touchUp` 只带 `slot`。`releaseMacroTouches` 无参数，只释放本次宏的触点。指位 0 到 7 可同时按下，移动或抬起前至少保持 1 毫秒。仅两段宏的按下阶段可留有触点等待松键，其他阶段结束时须松开全部触点。
 
 离线或保存冲突时可在宏编辑器中用「导出全部草稿」保留所有方案、宏和绑定。「导出所选宏」只包含这个宏。「从其他实例复制」按来源版本取一套方案，导入时重建方案、绑定及宏标识，保留副本内部的共享引用。替换后立即撤销会同时移除本次新增的宏。单独导出不引用宏的方案仍得到 v1 文件。
 
-首次保存 v2 需要确认升级。CLI 在 `save`、原生 `import` 或 `replace` 后加 `--upgrade-v2`。新增、修改或启用宏需要配对的新引擎窗口在 `execute` 和 `edit` 中都报告 `keymap.v2` 和 `macro.once.v2`。两段宏还要求两处都包含 `macro.pressRelease.v2`。旧组件无法读取 v2。仅使用 v1 不会触发升级。
+首次保存 v2 需要确认升级。CLI 在 `save`、原生 `import` 或 `replace` 后加 `--upgrade-v2`。新增、修改或启用宏需要配对的新引擎窗口在 `execute` 和 `edit` 中都报告 `keymap.v2` 和 `macro.once.v2`。循环、重按重启、宏内系统按键及单独修饰键绑定还要求两处都包含 `macro.controls.v2`。两段宏还要求两处都包含 `macro.pressRelease.v2`。旧组件无法读取 v2。仅使用 v1 不会触发升级。
 
 升级前在同目录保存 `modavd-keymap.json.v1-rN.json`，其中 N 是原修订号。用「恢复升级前的方案」或 `restore-v1` 恢复升级前的完整快照时，会先保存当前 `modavd-keymap.json.v2-rN.json`。备份失败时保留当前文档。这些备份是实例快照，分享方案请使用导出功能。
 

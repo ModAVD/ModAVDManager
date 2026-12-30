@@ -8,7 +8,7 @@ const formats = new Map([
   ['tap', ['slot', 'point', 'durationMs']], ['hold', ['slot', 'point', 'durationMs']],
   ['swipe', ['slot', 'from', 'to', 'durationMs']], ['wait', ['durationMs']],
   ['touchDown', ['slot', 'point']], ['touchMove', ['slot', 'point']],
-  ['touchUp', ['slot']], ['releaseMacroTouches', []],
+  ['systemKey', ['key']], ['touchUp', ['slot']], ['releaseMacroTouches', []],
 ]);
 
 export function commandsFor(steps) {
@@ -36,7 +36,10 @@ export function parseCommands(text) {
     };
     const step = { op };
     for (const field of fields) {
-      if (field === 'slot') step.slot = read(0, 7, true);
+      if (field === 'key') {
+        step.key = args.shift();
+        if (!['BACK', 'HOME'].includes(step.key)) fail(i + 1, t('指令参数无效'));
+      } else if (field === 'slot') step.slot = read(0, 7, true);
       else if (field === 'durationMs') step.durationMs = read(1, 10000, true);
       else step[field] = [read(0, 1), read(0, 1)];
     }

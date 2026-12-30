@@ -5,7 +5,7 @@ import { T } from './copy.js';
 import { openDialog } from './ui.js';
 import { newStep, stepEditor } from './keymap-macro-steps.js';
 import { editCommands } from './keymap-macro-commands.js';
-import { keys, keyLabel, macroSummary, captureKey, reservedShortcut, takenBy } from './keymap-bindings.js';
+import { keys, keyLabel, macroSummary, captureKey, reservedShortcut, takenBy, macroTrigger, needsMacroControls } from './keymap-bindings.js';
 
 export const compatible = (a, b) => a.width === b.width && a.height === b.height && a.rotation === b.rotation;
 const references = (doc, macro) => doc.profiles.flatMap(profile =>
@@ -87,11 +87,12 @@ function chooseBackup(revisions) {
 }
 
 // start: the macro it opens at
-export function openMacroLibrary({ start, saved, viewport, copyName, download, confirmChange, path, writable, releaseWritable, save }) {
+export function openMacroLibrary({ start, saved, viewport, copyName, download, confirmChange, path, writable, releaseWritable, controlsWritable, save }) {
   const doc = { ...structuredClone(saved), schemaVersion: 2 };
   doc.macros ||= [];
   delete doc.replacementBackup;
   const base = JSON.stringify(doc);
+  const missingControls = () => !controlsWritable && needsMacroControls(doc);
   const needsRelease = () => !releaseWritable && doc.macros.some(m => m.onRelease);
   let macro = doc.macros.find(m => m.id === start) || doc.macros[0], editor, profileId, committed = false;
   const dirty = () => JSON.stringify(doc) !== base;
@@ -162,7 +163,7 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
     notice.textContent = t('已导出全部方案和宏。重新加载后可导入为副本。');
   }));
   const saveButton = btn('btn btn-primary', t('保存到实例'), () => run(async () => {
-    if (!writable || needsRelease() || !dirty()) return;
+    if (!writable || needsRelease() || missingControls() || !dirty()) return;
     const affected = doc.macros.filter(m => {
       const old = saved.macros?.find(p => p.id === m.id);
       return old && JSON.stringify(old) !== JSON.stringify(m);
@@ -212,13 +213,71 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
   }
   function update(clear = true) {
     if (clear) error.hidden = true;
-    const missing = needsRelease();
+    const missing = needsRelease() || missingControls();
     offline.hidden = writable && !missing;
-    offline.textContent = missing ? t('可离线预演和导出。保存到实例需要打开支持两段宏的新引擎窗口。')
+    offline.textContent = missingControls() ? t('可离线预演和导出。保存需要打开支持循环宏的新引擎窗口。')
+      : missing ? t('可离线预演和导出。保存到实例需要打开支持两段宏的新引擎窗口。')
       : t('可离线预演和导出。保存到实例需要打开支持单次宏的新引擎窗口。');
     saveButton.disabled = ctl.busy || !writable || missing || !dirty();
     exportFile.disabled = ctl.busy || !macro;
     exportDraft.disabled = ctl.busy || (!doc.profiles.length && !doc.macros.length);
+  }
+  function runSettings() {
+    const select = (title, current, options, change) => {
+      const input = h('select', { class: 'input', 'aria-label': title },
+        options.map(([value, text]) => h('option', { value, text })));
+      input.value = current;
+      input.onchange = () => {
+        if (!valid() || change(input.value) === false) { input.value = current; return; }
+        render();
+      };
+      return h('label', null, title, input);
+    };
+    const number = (title, field, min, max) => {
+      const input = h('input', { type: 'number', class: 'input', required: true, min, max, step: 1,
+        'aria-label': title, value: macro[field] });
+      input.oninput = () => { macro[field] = Number(input.value); update(); };
+      return h('label', null, title, input);
+    };
+    const row = h('div', { class: 'macro-run' });
+    row.append(select(t('运行方式'), macro.mode, [
+      ['once', t('单次')], ['holdLoop', t('按住循环')], ['toggleLoop', t('切换循环')],
+    ], mode => {
+      const refs = references(doc, macro).filter(({ binding }) => binding.trigger.type === 'modifier');
+      const changes = refs.map(({ profile, binding }) => {
+        const trigger = macroTrigger({ mode }, binding.trigger.key, []);
+        const conflict = takenBy({ bindings: profile.bindings.filter(b => b !== binding) }, trigger);
+        return { binding, trigger, conflict };
+      });
+      if (changes.some(c => c.conflict)) {
+        showError(error, { message: t('此按键已被占用，请更换按键或先解绑。') });
+        return false;
+      }
+      for (const { binding, trigger } of changes) binding.trigger = trigger;
+      macro.mode = mode;
+      macro.reentry = 'ignore';
+      if (mode === 'once') {
+        delete macro.loopIntervalMs;
+        delete macro.loopCount;
+        delete macro.loopDurationMs;
+      } else macro.loopIntervalMs ??= 100;
+    }));
+    if (macro.mode === 'once') {
+      row.append(select(t('运行中重按'), macro.reentry, [['ignore', t('忽略')], ['restart', t('重新开始')]],
+        v => { macro.reentry = v; }));
+    } else {
+      const limit = macro.loopCount != null ? 'count' : macro.loopDurationMs != null ? 'duration' : 'none';
+      row.append(number(t('每轮间隔（毫秒）'), 'loopIntervalMs', 20, 10000),
+        select(t('停止条件'), limit, [['none', t('不限制')], ['count', t('按次数')], ['duration', t('按时长')]], v => {
+          delete macro.loopCount;
+          delete macro.loopDurationMs;
+          if (v === 'count') macro.loopCount = 3;
+          if (v === 'duration') macro.loopDurationMs = 10000;
+        }));
+      if (limit === 'count') row.append(number(t('循环次数'), 'loopCount', 1, 10000));
+      if (limit === 'duration') row.append(number(t('总时长（毫秒）'), 'loopDurationMs', 1, 86400000));
+    }
+    return row;
   }
   function render(phase = 'onPress') {
     editor?.stop();
@@ -253,6 +312,10 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
         delete macro.onRelease;
         render();
       } else {
+        if (references(doc, macro).some(({ binding }) => binding.trigger.type === 'modifier')) {
+          showError(error, { message: t('两段宏请先解除单独修饰键的绑定。') });
+          return;
+        }
         macro.mode = 'pressRelease';
         macro.onRelease = [newStep()];
         render('onRelease');
@@ -266,9 +329,9 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
     });
     const stage = macro.onRelease && h('div', { class: 'macro-phases' }, phases,
       h('p', { class: 'dlg-sub', text: t('正常松键时先抬起本次触点，再执行松开阶段。失焦时只抬起。') }));
-    editor.actions.append(changePhase);
+    if (macro.onRelease || (macro.mode === 'once' && macro.reentry === 'ignore')) editor.actions.append(changePhase);
     body.replaceChildren(h('div', { class: 'macro-grid' },
-      h('div', { class: 'macro-main' }, heading, stage, editor.controls),
+      h('div', { class: 'macro-main' }, heading, stage || runSettings(), editor.controls),
       h('div', { class: 'macro-side' }, editor.viewBox, bindingEditor())));
     editor.draw(0);
     update();
@@ -301,9 +364,12 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
     }
     const bind = btn('btn btn-secondary', t('绑定'), () => {
       if (!valid()) return;
-      const trigger = { type: 'button', code: code.value, device: code.value.startsWith('Mouse') ? 'mouse' : 'keyboard',
-        modifiers: mods.filter(m => m.checked).map(m => m.value) };
-      if (reservedShortcut(trigger.code, trigger.modifiers)) {
+      const trigger = macroTrigger(macro, code.value, mods.filter(m => m.checked).map(m => m.value));
+      if (!trigger) {
+        showError(error, { message: t('单独按修饰键时不能再选组合键或松开阶段。') });
+        return;
+      }
+      if (trigger.type === 'button' && reservedShortcut(trigger.code, trigger.modifiers)) {
         showError(error, { message: trigger.code === 'F11' ? T.keymap.f11 : t('该组合键由 Windows 保留') });
         return;
       }

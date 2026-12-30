@@ -4,10 +4,11 @@ import { t } from './i18n.js';
 const kinds = () => [
   ['tap', t('点按')], ['wait', t('等待')], ['hold', t('按住')], ['swipe', t('滑动')],
   ['touchDown', t('按下')], ['touchMove', t('移动')], ['touchUp', t('抬起')],
-  ['releaseMacroTouches', t('全部抬起')],
+  ['releaseMacroTouches', t('全部抬起')], ['BACK', t('安卓返回')], ['HOME', t('安卓主页')],
 ];
 
 export function newStep(op = 'tap') {
+  if (op === 'BACK' || op === 'HOME') return { op: 'systemKey', key: op };
   const step = { op };
   if (op !== 'wait' && op !== 'releaseMacroTouches') step.slot = 0;
   if (['tap', 'hold', 'touchDown', 'touchMove'].includes(op)) step.point = [0.5, 0.5];
@@ -227,7 +228,7 @@ export function stepEditor(macro, phase, changed, editText) {
     const label = name => t('第 {n} 步 · {name}', { n: i + 1, name });
     const op = h('select', { class: 'input', 'aria-label': label(t('动作')) },
       kinds().map(([value, text]) => h('option', { value, text })));
-    op.value = s.op;
+    op.value = s.op === 'systemKey' ? s.key : s.op;
     op.onchange = () => {
       checkpoint(i);
       const next = newStep(op.value);
