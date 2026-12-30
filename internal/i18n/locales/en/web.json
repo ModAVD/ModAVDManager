@@ -510,7 +510,7 @@
   "空格": "Space",
   "鼠标左键": "Left mouse button",
   "单按 F11 切换全屏。请搭配 Ctrl、Shift 或 Alt 录入。": "F11 toggles full screen. Hold Ctrl, Shift or Alt to bind it.",
-  "其中包含扩展键位，打开配套的新引擎窗口后才能导入": "Open a matching new engine window to import extended keys.",
+  "请打开支持扩展键位的新引擎窗口": "Open a Next window that supports extended keys.",
   "鼠标右键": "Right mouse button",
   "鼠标中键": "Middle mouse button",
   "鼠标后退键": "Mouse back button",
