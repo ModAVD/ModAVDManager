@@ -1,4 +1,5 @@
 {
+  "也能直接运行 modavd 的命令，比如 ModAVD.exe list。ModAVD.exe help 查看全部命令": "It also runs the commands of modavd, such as ModAVD.exe list. ModAVD.exe help lists them all",
   "FlutterUI 已经开着，不再打开新窗口": "FlutterUI is open already; no new window is opened",
   "FlutterUI 没有启动，改用浏览器: %v": "FlutterUI did not start; using the browser: %v",
   "已打开 FlutterUI": "Opened FlutterUI",

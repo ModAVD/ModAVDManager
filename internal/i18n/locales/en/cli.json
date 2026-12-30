@@ -1,4 +1,6 @@
 {
+  "ModAVD.exe 不能运行 %s": "ModAVD.exe cannot run %s",
+  "请改用 tools\\modavd.exe %v，选项不变": "Use tools\\modavd.exe %v instead, with the same options",
   "--resolution 请填写 1080、720 或宽x高，例如 1600x900": "For --resolution use 1080, 720 or WxH, such as 1600x900.",
   "分辨率：1080（默认）、720 或宽x高，如 1600x900。宽高为 160 到 4096 的偶数，宽度不小于高度": "Resolution: 1080 (default), 720 or WxH, e.g. 1600x900. Use even dimensions from 160 to 4096 with width at least height.",
   "分辨率 %v×%v": "Resolution %v×%v",

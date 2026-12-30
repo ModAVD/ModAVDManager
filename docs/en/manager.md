@@ -160,6 +160,20 @@ Use `ModAVD.exe` on Windows, `ModAVD` on macOS, or `modavd-gui` on Linux.
 (Start-Process .\ModAVD.exe '--help' -Wait -PassThru -RedirectStandardOutput help.txt).ExitCode
 ```
 
+**Running commands directly on Windows**:
+
+Given a command of the [command line](cli.md), `ModAVD.exe` runs only that command and does not open the manager. Commands, options, output and exit codes are those of `tools\modavd.exe`:
+
+```powershell
+.\ModAVD.exe --json status 3 | ConvertFrom-Json
+```
+
+- `update install`, `update recover` and `mcp` run only in `tools\modavd.exe`. Here they return `unsupported` (exit code `4`).
+- A program that calls it should redirect stdout, or wait for the process to end and read its exit code. With neither a terminal nor a redirection, no output and no dialog is shown.
+- PowerShell waits for it and sets `$LASTEXITCODE` only when its output goes into a pipeline. A plain assignment such as `$r = .\ModAVD.exe list` gets no output; write `$r = .\ModAVD.exe list | Out-String`.
+- Use `tools\modavd.exe` when you type commands in a terminal. A terminal shows its prompt again without waiting for `ModAVD.exe`, and a command that asks for `y` competes with it for the keyboard.
+- Keep using `--start` and `--launch` for desktop shortcuts. They open the manager and report errors.
+
 For the HTTP API specification see [internal/ui/API.en.md](../../internal/ui/API.en.md) (to build your own front end, start at [Connecting a third-party front end](../../internal/ui/API.en.md#connecting-a-third-party-front-end)). Web assets live in `internal/ui/web/`. For restrictions on icon use, see [Manager icons](../architecture/ui-assets.md) and [NOTICE](../../NOTICE).
 
 ## Importing games

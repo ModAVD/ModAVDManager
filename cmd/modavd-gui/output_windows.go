@@ -57,7 +57,7 @@ func writeText(msg string, isErr bool) bool {
 	}
 	// CONOUT$ rather than the standard handles, which stay empty after AttachConsole; os.File writes a console in
 	// UTF-16, whatever its code page.
-	con, err := os.OpenFile("CONOUT$", os.O_WRONLY, 0)
+	con, err := openConsole("CONOUT$")
 	if err != nil {
 		return false
 	}
@@ -66,6 +66,10 @@ func writeText(msg string, isErr bool) bool {
 	_, err = con.WriteString("\r\n" + text)
 	return err == nil
 }
+
+// openConsole opens CONIN$ or CONOUT$ of the attached console. Read and write for both: os.File knows a console, and
+// writes UTF-16 to it, only through a handle that may read its mode.
+func openConsole(name string) (*os.File, error) { return os.OpenFile(name, os.O_RDWR, 0) }
 
 // streamType is the file type of f's handle (0 when there is none) and whether it is a console.
 func streamType(f *os.File) (fileType uint32, isConsole bool) {

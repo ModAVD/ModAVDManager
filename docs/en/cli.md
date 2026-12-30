@@ -6,7 +6,7 @@
 modavd [--root <dir>] [--json] [--quiet] [--verbose] <command> [args]
 ```
 
-`modavd` refers to `.\tools\modavd.exe` in the Windows package or `./modavd` in the Linux build directory. `modavd help` lists only the commands that work on your build and platform, and `modavd help <command>` shows the options of one. A command that is not listed can still be run and answers why it is not supported.
+`modavd` refers to `.\tools\modavd.exe` in the Windows package or `./modavd` in the Linux build directory. On Windows `ModAVD.exe` runs these commands too, [with a few exceptions](manager.md#command-line-options). `modavd help` lists only the commands that work on your build and platform, and `modavd help <command>` shows the options of one. A command that is not listed can still be run and answers why it is not supported.
 
 Jump to: [Queries and help](#queries-and-help) · [Instance lifecycle](#instance-lifecycle) · [Start, stop and launch](#starting-stopping-and-launching-apps) · [Apps and guest tools](#apps-and-guest-tools) · [Disk management](#disk-management) · [Checks and diagnostics](#checks-and-diagnostics) · [Components and updates](#components-and-updates) · [Machine-readable output](#machine-readable-output-and-contracts) · [Exit and error codes](#exit-codes-and-error-codes)
 

@@ -160,6 +160,20 @@ Windows 使用 `ModAVD.exe`，macOS 使用 `ModAVD`，Linux 使用 `modavd-gui`�
 (Start-Process .\ModAVD.exe '--help' -Wait -PassThru -RedirectStandardOutput help.txt).ExitCode
 ```
 
+**在 Windows 上直接运行命令**：
+
+参数里给出[命令行](cli.md)的命令时，`ModAVD.exe` 只运行这条命令，不打开管理器。命令、选项、输出和退出码与 `tools\modavd.exe` 相同：
+
+```powershell
+.\ModAVD.exe --json status 3 | ConvertFrom-Json
+```
+
+- `update install`、`update recover` 和 `mcp` 只能用 `tools\modavd.exe` 运行，在这里返回 `unsupported`（退出码 `4`）。
+- 程序调用时重定向标准输出，或等进程结束后取退出码。没有终端也没有重定向时不显示输出，也不弹提示框。
+- PowerShell 只在后面接了管道时才等它结束并设置 `$LASTEXITCODE`。`$r = .\ModAVD.exe list` 这样直接赋值拿不到输出，写成 `$r = .\ModAVD.exe list | Out-String`。
+- 在终端里手动操作时用 `tools\modavd.exe`。终端不等 `ModAVD.exe` 结束就显示提示符，要按 `y` 确认的命令会和终端争抢键盘输入。
+- 桌面快捷方式仍用 `--start` 和 `--launch`，它们会打开管理器并报告错误。
+
 前后端接口规范见 [internal/ui/API.md](../../internal/ui/API.md)（自己做界面的，看其中的[第三方界面怎么连接](../../internal/ui/API.md#第三方界面怎么连接)），页面资源位于 `internal/ui/web/`，手机页面位于 `internal/ui/phone/web/`。图标的使用限制见[管理器图标说明](../architecture/ui-assets.md)和 [NOTICE](../../NOTICE)。
 
 ## 导入游戏

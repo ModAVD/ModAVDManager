@@ -12,6 +12,7 @@
 D:\ModAVD\tools\modavd.exe mcp --root D:\ModAVD
 ```
 
+- **程序**：只能用 `modavd` 启动，`ModAVD.exe` 不提供 MCP 服务。
 - **根目录锁定**：根目录在服务启动时由 `--root`（或环境变量 `MODAVD_ROOT`）确定，**不是**工具参数，防止模型越权操作其他目录。
 - **协议版本**：同一进程同时支持无状态 `2026-07-28`（`server/discover`）以及传统握手协议 `2025-11-25` 和 `2025-06-18`（`initialize`）。
 - **日志输出**：所有诊断与运行日志只写入 stderr，stdout 专用于 MCP 协议消息。

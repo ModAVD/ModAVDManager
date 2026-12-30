@@ -12,6 +12,7 @@ The examples below assume the Windows package lives at `D:\ModAVD` (with a stand
 D:\ModAVD\tools\modavd.exe mcp --root D:\ModAVD
 ```
 
+- **Program**: Only `modavd` starts the server; `ModAVD.exe` does not provide MCP.
 - **Fixed root**: The root folder is set at startup via `--root` (or `MODAVD_ROOT`) and is **not** a tool argument, preventing clients from addressing another root.
 - **Protocol versions**: One process serves both stateless `2026-07-28` (`server/discover`) and handshake-based `2025-11-25` / `2025-06-18` (`initialize`).
 - **Logging**: Diagnostics go to stderr only; stdout carries MCP messages exclusively.

@@ -14,6 +14,8 @@
 // --no-window.
 //
 //	ModAVD.exe [--root <dir>] [--port N] [--no-window] [--no-tray] [--dev] [--start <i> [--launch <package>[/<activity>]]]
+//	ModAVD.exe [--root <dir>] [--json] [--quiet] [--verbose] <command> ...   (Windows: a command of tools\modavd.exe,
+//	                                                                            see runCommand)
 //	ModAVD.exe __version      (hidden: version JSON on stdout, see versionArg)
 //
 // On Windows the usage (--help) and startup errors go to a redirected stdout / stderr, or else to the console of
@@ -49,7 +51,6 @@ import (
 
 	"modavd/internal/bootcount"
 	"modavd/internal/buildinfo"
-	"modavd/internal/cli"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -61,10 +62,6 @@ import (
 )
 
 func main() {
-	// The editor uses this exact argument prefix for its keymap callback.
-	if len(os.Args) >= 4 && os.Args[1] == "--root" && os.Args[3] == "keymap" {
-		os.Exit(cli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
-	}
 	// Hidden subcommands first, before any flag parsing or root lookup: emu and host re-run this executable as the
 	// spawn helper of host.StartOrphan, as the Vulkan probe child, as the boot watch and as the boot overlay (same routing as internal/cli
 	// Main).
@@ -90,6 +87,10 @@ func main() {
 		host.SetOrphanHelper(exe)
 	}
 	bootcount.Activate()
+	// `ModAVD.exe list` and the like; the key mapping editor calls back with `--root <dir> keymap ...`.
+	if code, ok := runCommand(os.Args[1:]); ok {
+		os.Exit(code)
+	}
 	os.Exit(run(os.Args[1:]))
 }
 
@@ -125,6 +126,9 @@ func helpText(fs *flag.FlagSet) string {
 		}
 		fmt.Fprintf(&b, "\n%s：%s", name, f.Usage)
 	})
+	if commandUsage != "" {
+		b.WriteString("\n\n" + commandUsage)
+	}
 	return b.String()
 }
 

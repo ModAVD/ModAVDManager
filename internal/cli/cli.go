@@ -240,6 +240,7 @@ type deps struct {
 	updateInstall func(ctx context.Context, u *update.Updater) (*update.Status, error)
 	updateHandoff func(ctx context.Context, u *update.Updater) (*update.Status, error)
 	reopen        func(exe string, args []string) error
+	managerExe    bool // this process is ModAVD.exe (ManagerMain)
 }
 
 func defaultDeps() deps {
@@ -408,6 +409,11 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	if err := inv.checkArgs(); err != nil {
 		return out.fail(err)
+	}
+	if d.managerExe {
+		if err := managerRefusal(inv); err != nil {
+			return out.fail(err)
+		}
 	}
 	c := &cmdCtx{ctx: ctx, inv: inv, log: log, stdin: stdin, stdout: stdout, stderr: stderr, deps: d}
 	// Deferred: runs after the output below is written, so the caller has its result at once.
