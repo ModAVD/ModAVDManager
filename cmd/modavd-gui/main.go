@@ -227,7 +227,7 @@ func run(args []string) (code int) {
 		ChromeWindow: a.chromeWindow,
 		Dev:          a.dev,
 		HandoffID:    a.handoffID,
-		// the tray icon and the boss keys (Windows): closing the window leaves the manager in the tray unless --no-tray
+		// tray icon and boss keys on Windows; --no-tray turns both off so the manager exits once idle
 		Tray: runtime.GOOS == "windows" && !a.noTray,
 		Ready: func(baseURL, token string) {
 			if err := inst.writeState(baseURL, token); err != nil {
@@ -317,7 +317,7 @@ func parseArgs(args []string, report func(msg string, isErr bool)) (a guiArgs, e
 	rootFlag := fs.String("root", "", "ModAVD 根目录")
 	port := fs.Int("port", 0, "监听端口（0 = 随机）")
 	noWindow := fs.Bool("no-window", false, "不打开窗口")
-	noTray := fs.Bool("no-tray", false, "不在托盘放图标，没有界面连着时自动退出")
+	noTray := fs.Bool("no-tray", false, "不放托盘图标，界面断开后自动退出")
 	var chromeWindow, browser bool
 	if browserFile {
 		fs.BoolVar(&browser, "browser", false, "用系统浏览器打开管理器")
