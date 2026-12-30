@@ -225,11 +225,14 @@ func NewProgress(i int, plan []Stage, bootLog func() string) *Progress {
 func (p *Progress) OnEvent(fn func(contract.Progress)) { p.fn = fn }
 func (p *Progress) Position() int                      { return p.pos }
 
-// NextPlan describes ordinary Next initialization and its optional extra boot.
-func NextPlan(boot float64, extended bool) []Stage {
+// NextPlan describes ordinary Next initialization, the modules it may install and the extra boot that activates them.
+func NextPlan(boot float64, modules, restart bool) []Stage {
 	plan := []Stage{{"create", StagePrepare}, {"launch", boot}}
-	if extended {
-		plan = append(plan, Stage{"ksu-install", StageTune}, Stage{"ksu-restart", StageShutdown}, Stage{"launch", StageColdBoot})
+	if modules {
+		plan = append(plan, Stage{"ksu-install", StageTune})
+		if restart {
+			plan = append(plan, Stage{"ksu-restart", StageShutdown}, Stage{"launch", StageColdBoot})
+		}
 	}
 	return append(plan, Stage{"first_boot", StageFirstBoot}, Stage{"ime", StageIme}, Stage{"create_stop", StageShutdown})
 }

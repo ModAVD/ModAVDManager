@@ -42,6 +42,8 @@ type SetupRequest struct {
 type SetupPlan struct {
 	Engine                                           engine.Kind
 	Initialized, Bridge, NextPlay, ExtendedNextSetup bool
+	// SingleBoot: the modules of ExtendedNextSetup are staged for the first start, without a restart
+	SingleBoot bool
 }
 
 // SetupEffects are the few operations that require the current Manager or guest.
@@ -106,12 +108,12 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 		what += "、arm64 执行桥"
 	}
 	if setupMode == engine.SetupModules {
-		plan = NextPlan(boot, false)
+		plan = NextPlan(boot, false, false)
 		what = "首次初始化（关蓝牙）"
 		if planInput.NextPlay {
 			what = "Google Play 系统首次初始化"
 			if planInput.ExtendedNextSetup {
-				plan = NextPlan(boot, true)
+				plan = NextPlan(boot, true, !planInput.SingleBoot)
 			}
 		}
 	}
