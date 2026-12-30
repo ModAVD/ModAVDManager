@@ -23,7 +23,8 @@ import (
 )
 
 // afterBootNext first checks KernelSU on rooted Play images and can request
-// a restart before setup. A boot that stays gets its qemu tuned on the host
+// a restart before setup, which create normally does without (createGoesOn).
+// A boot that stays gets its qemu tuned on the host
 // (tuneNextHost). It checks the host IME on every completed boot.
 // On the first boot it disables
 // Bluetooth (its stack otherwise keeps a core busy), disables the preinstalled
@@ -104,7 +105,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		// using, so pending work stays recorded and is reported instead.
 		// Installation can wait until the module is active.
 		mayRestart := mode == setupLaunched
-		restart := boot.restart
+		restart, revoked := boot.restart, false
 		r.bootTraceReason = boot.bootTraceReason
 		switch {
 		case !running:
@@ -136,7 +137,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			if revoke && r.bootTraceReason == "" {
 				r.bootTraceReason = "app-root-change"
 			}
-			restart = restart || revoke
+			restart, revoked = restart || revoke, revoke
 		}
 		translator, err := m.setupTranslator(ctx, inst, mode, restart, prog)
 		if err != nil {
@@ -153,12 +154,20 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		if installer && !restart {
 			restart, r.bootTraceReason = true, "installer-switch"
 		}
+		// What is left only puts staged modules to use, which the shutdown at the end of create and the first start
+		// do anyway. Taking back app root and leaving a broken translator cannot wait for that.
+		if restart && !revoked && !translator.Restart && m.createGoesOn(ctx, inst, mode, settings) {
+			restart, r.bootTraceReason = false, ""
+			r.modulesStaged = boot.restart
+			trace.Event("cold-restart", "skipped reason=creating")
+			m.Log.Infof("实例 %d 的模块已装好，第一次开机时生效，新建过程不再为此重启", i)
+		}
 		if restart {
 			r.nextRestart = true
 			return r, nil
 		}
 		needConsoleFallback = !boot.consoleQuiet
-		if mode == setupLaunched {
+		if mode == setupLaunched && !r.modulesStaged {
 			ksuService := m.ksuService()
 			ksuService.CheckBootModel(ctx, inst)
 			ksuService.CheckBootNames(ctx, inst, settings)
@@ -176,7 +185,13 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 				creating = m.creationAttempt().IsCreating(i)
 			}
 			wifi := func() {
-				trace.Run("wifi", func() { m.guestTune().SetupNextWiFi(ctx, i) })
+				trace.Run("wifi", func() {
+					if r.modulesStaged {
+						m.guestTune().SaveNextWiFi(ctx, i)
+					} else {
+						m.guestTune().SetupNextWiFi(ctx, i)
+					}
+				})
 			}
 			alerts := func() { m.guestTune().SetupNextDataAlerts(ctx, i) }
 			if initialized && settings.NextWiFi != "off" {
@@ -211,8 +226,10 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	// unconfirmed mount is not proof that the alias is in effect: the result
 	// carries it to the start's own interception, which does not report the
 	// instance as ready (start.go).
+	// Only games need the alias: a create waiting for its first start to
+	// activate the module runs none.
 	linkerUnknown := false
-	if rooted {
+	if rooted && !r.modulesStaged {
 		alias := trace.Begin("linker-alias")
 		linkerUnknown = m.EnsureLinkerAlias(ctx, inst) == linkerAliasUnknown
 		if linkerUnknown {

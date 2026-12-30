@@ -23,6 +23,21 @@ const nextWiFiCommand = `su 0 sh -c 'set -- /sys/class/net/wlan0/lower_*; [ -e "
 	`cmd wifi add-network VirtWifi open >/dev/null && { cmd wifi start-scan >/dev/null; echo restored; }; exit; fi; ` +
 	`cmd wifi add-network VirtWifi open >/dev/null && echo added'`
 
+// saveNextWiFiCommand saves the same network while there is no wlan0 yet. The list decides, not add-network's own words.
+const saveNextWiFiCommand = `su 0 sh -c 'cmd wifi list-networks | grep -qw VirtWifi || ` +
+	`cmd wifi add-network VirtWifi open >/dev/null; cmd wifi list-networks | grep -qw VirtWifi && echo saved'`
+
+// SaveNextWiFi is for a create that shuts down before the module has made wlan0: with the network saved, Android joins
+// it while the first start boots, not some time after it. SetupNextWiFi saves it then if this did not.
+func (m Service) SaveNextWiFi(ctx context.Context, i int) {
+	res := m.Shell(ctx, i, saveNextWiFiCommand, 0)
+	if strings.TrimSpace(res.Out) == "saved" {
+		m.Log.Infof("实例 %d 网络: 已存好 Wi-Fi，第一次开机时安卓会自动连接", i)
+	} else {
+		m.Log.Infof("实例 %d 网络: 还没存上 Wi-Fi，第一次开机时再存: %s", i, contract.Tail(res.Out, 200))
+	}
+}
+
 // SetupNextWiFi lets the new engine's guest join its Wi-Fi (ModAVD/ModAVD#834). Without it the guest stays on mobile
 // data, so nothing here fails a boot.
 func (m Service) SetupNextWiFi(ctx context.Context, i int) {

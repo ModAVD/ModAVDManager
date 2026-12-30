@@ -29,9 +29,11 @@ type afterBootResult struct {
 	// translatorFallback: the restart goes back to the Google translator (ksu/translator.go or ksu/stock_modules.go)
 	translatorFallback bool
 	nextServices       nextServiceExpect
-	FirstBoot          bool
-	HostIME            bool
-	ZygoteRestarted    bool
+	// modulesStaged: create went on without the restart, so the KernelSU modules are not active in this boot
+	modulesStaged   bool
+	FirstBoot       bool
+	HostIME         bool
+	ZygoteRestarted bool
 	// GuestFixes: the guest library fixes this boot's setup mounted (their short names); the boot's early pass may
 	// have mounted some before this (Start unions the two).
 	GuestFixes      []string
@@ -120,9 +122,10 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 				return r, err
 			}
 		}
-		if rooted && inst.NextPlay() && !r.nextRestart {
+		if rooted && inst.NextPlay() && !r.nextRestart && !r.modulesStaged {
 			// The receipt comes last: an optional worker must not skip the
 			// normal setup, and untuned boots must not appear proxy-enabled.
+			// A module that is only staged started no services.
 			expect := r.nextServices
 			var bootID []string
 			if tracked, ok := ctx.Value(nextServiceBootKey{}).(*nextServiceBootRecord); ok {

@@ -7,6 +7,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -202,6 +204,53 @@ func TestNextInstallerSharesTheKernelSURestart(t *testing.T) {
 	ab, err := m.afterBoot(ctx, in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
 	if err != nil || !ab.nextRestart || ab.bootTraceReason != "kernel-su-module-missing" || guest.pending != plan.IDs()[0] {
 		t.Fatal(ab, err, guest.pending)
+	}
+}
+
+// A create only stages the installer: the first start runs it without a restart. That also holds for a resumed create
+// whose first try got no further than KernelSU's own module.
+func TestNextInstallerStagedByCreate(t *testing.T) {
+	for _, resumed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("resumed=%t", resumed), func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			noQemuProcesses(t)
+			fakeNextQemu(t)
+			fastDebloatWait(t)
+			packInstaller(t, m)
+			in := nextBootInstance(t, m, CreateRequest{})
+			guest := &installerGuest{nextBootFake: nextBootFake{ksuRestart: !resumed}}
+			m.ADB.Exec = guest.exec
+			boot := func() afterBootResult {
+				t.Helper()
+				settings := m.bootSettings(in)
+				plan := m.installerXService().PlanNext(in, &settings, false)
+				m.installerXService().NextLaunched(in, plan)
+				guest.boot(plan.IDs())
+				ab, err := m.afterBoot(context.WithValue(t.Context(), installerPlanKey{}, plan), in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
+				if err != nil || ab.nextRestart {
+					t.Fatal(ab, err)
+				}
+				return ab
+			}
+			if err := m.creationAttempt().Set(in.Index, creationCreating, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			if ab := boot(); ab.modulesStaged == resumed || guest.pending == "" || LastInstallerStatus(in.Dir).Reason != "next_boot" {
+				t.Fatal(ab, guest.pending, LastInstallerStatus(in.Dir))
+			}
+			if err := m.creationAttempt().Set(in.Index, "", "", ""); err != nil {
+				t.Fatal(err)
+			}
+			guest.ksuRestart = false
+			boot()
+			if s := LastInstallerStatus(in.Dir); s.Text() != "InstallerX "+emuinstallerx.PinnedVersion || s.Failed {
+				t.Fatal(s)
+			}
+			if b, err := os.ReadFile(filepath.Join(in.Dir, "modavd-installer.json")); err != nil || strings.Contains(string(b), "stages") {
+				t.Fatalf("still counted as never active: %s, %v", b, err)
+			}
+		})
 	}
 }
 

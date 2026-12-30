@@ -76,3 +76,42 @@ dumpsys() { cat ./dump; }
 		})
 	}
 }
+
+// Before the module has made wlan0 the network is saved all the same, once.
+func TestSaveNextWiFiCommand(t *testing.T) {
+	testutil.SkipGuestShellOnWindows(t)
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	body, ok := strings.CutPrefix(saveNextWiFiCommand, "su 0 sh -c '")
+	if !ok || strings.Count(body, "'") != 1 || !strings.HasSuffix(body, "'") {
+		t.Fatalf("not one quoted script: %s", saveNextWiFiCommand)
+	}
+	run := func(dir, fake string) string {
+		cmd := exec.Command(sh, "-c", fake+strings.TrimSuffix(body, "'"))
+		cmd.Dir = dir
+		out, _ := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out))
+	}
+	const works = `
+cmd() {
+	case $2 in
+	list-networks) [ ! -f ./calls ] || echo '1  VirtWifi  open' ;;
+	*) shift; echo "$*" >> ./calls ;;
+	esac
+}
+`
+	dir := t.TempDir()
+	for range 2 {
+		if got := run(dir, works); got != "saved" {
+			t.Fatalf("got %q", got)
+		}
+	}
+	if calls, _ := os.ReadFile(filepath.Join(dir, "calls")); string(calls) != "add-network VirtWifi open\n" {
+		t.Errorf("calls: %q", calls)
+	}
+	if got := run(t.TempDir(), "cmd() { echo 'No networks'; }\n"); got == "saved" {
+		t.Error("a network that is not in the list counts as saved")
+	}
+}

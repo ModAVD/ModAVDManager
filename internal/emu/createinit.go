@@ -10,6 +10,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/emu/provision"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -91,6 +92,9 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 				if plan.NextPlay {
 					settings, _ := instsettings.Load(avd.Dir(m.Root, i), os.Getenv)
 					plan.ExtendedNextSetup = settings.NextKernelSU != "off"
+					if in, err := m.instance(i); err == nil {
+						plan.SingleBoot = m.createSingleBoot(in, settings)
+					}
 				}
 			}
 			return plan
@@ -290,6 +294,35 @@ func (m *Manager) waitLaunchRegistration(ctx context.Context, i int) (registered
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// createSingleBoot: create does not restart the instance to activate the modules it has just staged. Its first-boot
+// setup needs root, which works as soon as ksud is in place, but none of the modules: create shuts the instance down
+// anyway, and the first start activates them. The restart stays where create has to see a module work: Digitalis pinned
+// in modavd.toml either runs or fails the create, and so does the app proxy.
+func (m *Manager) createSingleBoot(in *avd.Instance, s instsettings.Settings) bool {
+	if !ksu.WindowsTranslator(in) || in.NextBridge != "" || s.NextKernelSU == "off" || s.NextControl == "off" ||
+		ksu.TranslatorSetting(s) == "digitalis" ||
+		avd.DataEncryptionMeta(m.Root.InstanceMeta(in.Index)) != avd.DataEncryptionNone {
+		return false
+	}
+	services, err := m.readNextServices(in.Index)
+	return err == nil && len(services.proxy) == 0
+}
+
+// createGoesOn: this is a create's boot that can finish the setup without the restart it would ask for. The restart is
+// still right when Digitalis or InstallerX is not staged, since the boot after it tries again, and when su does not
+// work, since the rest of the setup runs commands as root.
+func (m *Manager) createGoesOn(ctx context.Context, in *avd.Instance, mode bootSetup, s instsettings.Settings) bool {
+	if mode != setupLaunched || !m.creationAttempt().IsCreating(in.Index) || !m.createSingleBoot(in, s) {
+		return false
+	}
+	for _, reason := range []string{LastTranslatorStatus(in.Dir).Reason, LastInstallerStatus(in.Dir).Reason} {
+		if reason == "install_failed" || reason == "unconfirmed" {
+			return false
+		}
+	}
+	return m.shell(ctx, in.Index, "su 0 true", 0).Code == 0
 }
 
 func (m *Manager) createProgressStore() provision.ProgressStore {

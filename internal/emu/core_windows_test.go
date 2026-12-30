@@ -4872,9 +4872,17 @@ func TestCreateNextRunsSetup(t *testing.T) {
 	h.install(t)
 	createCheck = (*Manager).checkCreated // the next setup's own check
 
-	info, err := m.Create(ctx, CreateRequest{Engine: engine.Next})
+	var first Progress
+	info, err := m.Create(ctx, CreateRequest{Engine: engine.Next, Progress: func(ev Progress) {
+		if first.Step == "" {
+			first = ev
+		}
+	}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if first.CreateETA.TotalMS != 50000 { // one boot: no restart to activate the modules
+		t.Errorf("estimate at the start: %+v", first)
 	}
 	if info.Engine != "next" || info.Status != StatusOffline || info.Creation != "" || !info.Initialized {
 		t.Fatalf("info = %+v, want a next instance set up and stopped", info)

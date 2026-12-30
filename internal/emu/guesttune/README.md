@@ -12,7 +12,7 @@
 - [dataalerts/DataAlerts.java](dataalerts/DataAlerts.java)：新引擎关闭系统默认流量提醒和上限。`quietnotifs.go` 嵌入编好的 DEX，日常编译不需要 Android SDK。
 - [vkmode.go](vkmode.go) / [renderer.go](renderer.go) / [gles32.go](gles32.go)：Vulkan 模式、GLES/软件渲染检测及记录过期判定，以及 `GLES32Service` 客体 GLES 3.2 能力检查与切换。
 - [refresh.go](refresh.go) / [refresh_mode.go](refresh_mode.go) / [refresh_record.go](refresh_record.go)：按实例刷新率同步 Android 最低和最高刷新率，高刷时关闭内容帧率匹配。Linux Next 在同一个客体备份中记录原值、写入值和未完成写入的目标。当前值与记录不符时保留客体设置。写入前复核失败时仅撤回本次未生效的记录，首次写入已开始时保留中断恢复能力。旧备份只有原值，首次迁移还接受旧版写入的相同高刷值，见 [Linux 说明](../../../docs/zh/linux.md)。
-- [orientation.go](orientation.go) / [runtime.go](runtime.go) / [preinstalled.go](preinstalled.go)：屏幕方向与运行中画布调整、客体回写/气球/忙等预算、两代引擎预装应用停用清单。Windows 新引擎首次启动带 KernelSU 的 Play 镜像时，[开机流程](../afterboot_next.go)在确认无需重启后，先读取一次包列表，用网络设置和关蓝牙的时间抵扣两次读取之间的等待。网络等准备工作超过两个采样间隔时重新取样。仍须关蓝牙后复查两次读到的列表一致、满足完整性条件，才会停用应用。
+- [orientation.go](orientation.go) / [runtime.go](runtime.go) / [preinstalled.go](preinstalled.go)：屏幕方向与运行中画布调整、客体回写/气球/忙等预算、两代引擎预装应用停用清单。Windows 新引擎首次启动带 KernelSU 的 Play 镜像时，[开机流程](../afterboot_next.go)在确认这次开机不重启后，先读取一次包列表，用网络设置和关蓝牙的时间抵扣两次读取之间的等待。网络等准备工作超过两个采样间隔时重新取样。仍须关蓝牙后复查两次读到的列表一致、满足完整性条件，才会停用应用。
 
 ## 边界
 
