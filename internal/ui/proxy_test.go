@@ -458,6 +458,11 @@ func TestE25R2PendingMarkEvenWhenSavedOff(t *testing.T) {
 		if !watched(in) {
 			t.Fatal("stopped observing a saved Next proxy")
 		}
+		cut := in
+		cut.AdbUnavailable = true
+		if watched(cut) {
+			t.Fatal("asks a guest that adb does not reach")
+		}
 		m := markOf(res, true, func() error { t.Fatal("should not probe"); return nil })
 		if m == nil || m.Tone != "info" || !strings.Contains(m.Text, "下次开机") || markOf(res, false, nil) != nil {
 			t.Fatalf("mark %+v", m)
