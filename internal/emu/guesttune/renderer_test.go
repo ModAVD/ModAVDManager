@@ -6,18 +6,25 @@ import (
 	"testing"
 )
 
-func TestGlesRenderer(t *testing.T) {
+func TestParseRenderer(t *testing.T) {
 	out := "------------RE GLES------------\r\nGLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0\r\n"
 	want := "GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0"
-	if got := glesRenderer(out); got != want {
-		t.Errorf("glesRenderer = %q", got)
+	if got := parseRenderer(out); got != want {
+		t.Errorf("parseRenderer = %q", got)
 	}
-	if got := glesRenderer("------------RE GLES------------"); got != "" {
+	if got := parseRenderer("------------RE GLES------------"); got != "" {
 		t.Errorf("header only: %q", got)
 	}
-	sw := glesRenderer("  GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (Google SwiftShader), OpenGL ES 3.0")
+	sw := parseRenderer("  GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (Google SwiftShader), OpenGL ES 3.0")
 	if !strings.Contains(strings.ToLower(sw), "swiftshader") {
 		t.Errorf("swiftshader line: %q", sw)
+	}
+	// Android 17 composes with Vulkan (ModAVD/ModAVD#1079).
+	if got := parseRenderer("  Name: Virtio-GPU GFXStream (AMD Radeon(TM) 8060S Graphics)\n"); got != "Vulkan: Virtio-GPU GFXStream (AMD Radeon(TM) 8060S Graphics)" {
+		t.Errorf("Vulkan device: %q", got)
+	}
+	if got := parseRenderer("  Name:\n"); got != "" {
+		t.Errorf("no name: %q", got)
 	}
 }
 
@@ -30,6 +37,8 @@ func TestIsSoftwareRenderer(t *testing.T) {
 		"GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (llvmpipe (Mesa 24.2)), OpenGL ES 3.2":                     true,
 		"GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0": false,
 		"GLES: Google (Intel), Android Emulator OpenGL ES Translator (Intel(R) UHD Graphics), OpenGL ES 3.2":                          false,
+		"Vulkan: Virtio-GPU GFXStream (llvmpipe (LLVM 21.1.2, 256 bits))":                                                             true,
+		"Vulkan: Virtio-GPU GFXStream (AMD Radeon(TM) 8060S Graphics)":                                                                false,
 		"": false,
 	} {
 		if got := isSoftwareRenderer(in); got != want {

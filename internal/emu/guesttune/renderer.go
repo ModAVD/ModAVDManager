@@ -10,7 +10,11 @@ import (
 	"strings"
 )
 
-// RendererState reads the guest's GLES renderer and says whether it is a software implementation, and whether the
+// readRenderer prints what SurfaceFlinger draws with. Up to Android 16 that is a line "GLES: vendor, renderer, version".
+// Android 17 composes with Vulkan and names the device in the block "RE Vulkan" instead.
+const readRenderer = `dumpsys SurfaceFlinger | sed -n -e '/GLES:/p' -e '/RE Vulkan/,/^]/{/^ *Name:/p;}'`
+
+// RendererState reads the guest's renderer and says whether it is a software implementation, and whether the
 // read gave a renderer at all. Without a usable GPU driver the guest falls back to software (SwiftShader on the
 // classic engine, lavapipe on the new one): the picture is right, but the title screen alone takes 6.6 cores. Record
 // it and say so instead of putting up with it silently. mode is the render setting this boot runs with
@@ -23,9 +27,9 @@ func (m Service) RendererState(ctx context.Context, inst *avd.Instance, settings
 		}
 	}
 	i := inst.Index
-	res := m.Shell(ctx, i, "dumpsys SurfaceFlinger | grep GLES", 0)
+	res := m.Shell(ctx, i, readRenderer, 0)
 	if res.Code == 0 {
-		renderer = glesRenderer(res.Out)
+		renderer = parseRenderer(res.Out)
 	}
 	software = isSoftwareRenderer(renderer)
 	ok = res.Code == 0 && renderer != ""
@@ -39,7 +43,7 @@ func (m Service) RendererState(ctx context.Context, inst *avd.Instance, settings
 	return renderer, software, ok
 }
 
-// isSoftwareRenderer: the GLES renderer string names a software implementation: SwiftShader (the classic engine's
+// isSoftwareRenderer: the renderer string names a software implementation: SwiftShader (the classic engine's
 // fallback) or lavapipe / llvmpipe (the new engine's software Vulkan device, libvulkan_lvp.dll; the same
 // "device type 4 = CPU" judgement vkprobe.go makes of a probe). Any other string is a hardware driver's own.
 func isSoftwareRenderer(renderer string) bool {
@@ -53,12 +57,16 @@ func SoftwareSetting(mode string) bool {
 	return strings.EqualFold(strings.TrimSpace(mode), "software")
 }
 
-// glesRenderer picks the "GLES: vendor, renderer, version" line (the first line of the output is the
-// "------------RE GLES------------" header).
-func glesRenderer(out string) string {
+// parseRenderer picks the renderer from the output of readRenderer. The Vulkan device of the guest is called
+// "Virtio-GPU GFXStream (<the GPU of the computer>)".
+func parseRenderer(out string) string {
 	for _, line := range contract.OutputLines(out) {
-		if line = strings.TrimSpace(line); strings.HasPrefix(line, "GLES:") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "GLES:") {
 			return line
+		}
+		if name, ok := strings.CutPrefix(line, "Name:"); ok && strings.TrimSpace(name) != "" {
+			return "Vulkan: " + strings.TrimSpace(name)
 		}
 	}
 	return ""
