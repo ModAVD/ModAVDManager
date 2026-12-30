@@ -36,3 +36,30 @@ func TestNextControlPort(t *testing.T) {
 		}
 	}
 }
+
+func TestNextWorkArg(t *testing.T) {
+	work := guestctl.WorkPlan{DownloadDisk: "on"}.Arg()
+	full := ArgsOptions{NextPlay: true, NextRamdisk: "ksu.img", NextControl: "4.sock", NextWork: work, GPUMode: "host"}
+	noPort, stock := full, full
+	noPort.NextControl, stock.NextRamdisk = "", ""
+	for _, c := range []struct {
+		name    string
+		process engine.ProcessModel
+		o       ArgsOptions
+		want    bool
+	}{
+		{"Windows", engine.WindowsNextProcess, full, true},
+		{"no port to read the result from", engine.WindowsNextProcess, noPort, false},
+		{"stock ramdisk", engine.WindowsNextProcess, stock, false},
+		{"Linux", engine.LinuxNextProcess, full, false},
+	} {
+		args, err := nextArgsFor(c.process, "mas_4", 20020, 4096, c.o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := slices.Index(args, "-append")
+		if got := at >= 0 && slices.Contains(strings.Fields(args[at+1]), work); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}

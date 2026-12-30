@@ -130,6 +130,7 @@ type ArgsOptions struct {
 	NextSystemGPUMemory bool     // let the guest allocate graphics memory from every heap, not only the device-local ones
 	NextWiFi            bool     // give this Next boot a second NIC that the guest module turns into Wi-Fi
 	NextControl         string   // file name of the control socket in the launcher's folder (guestctl); "" for none
+	NextWork            string   // what the guest program does by itself after the boot (guestctl.WorkPlan.Arg), "" for nothing
 	Headless            bool     // no window
 	Sound               bool     // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
 	SavePath            string   // -save-path; "" leaves it out
@@ -228,6 +229,9 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 			}
 			if o.NextMinitouch {
 				boot = append(boot, contract.NextMinitouchBootArg)
+			}
+			if o.NextWork != "" && o.NextControl != "" && process == engine.WindowsNextProcess {
+				boot = append(boot, o.NextWork)
 			}
 		}
 	}

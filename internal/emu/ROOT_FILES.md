@@ -9,6 +9,7 @@
 | 启动、接管和游戏会话 | [start.go](start.go)、[process_lifecycle.go](process_lifecycle.go) | 选择进程、持启动锁、协调取消与重启。[game](game/) 确认窗口就绪后释放游戏启动锁，再按需等待退出 |
 | 进度、就绪和状态 | [boot_state.go](boot_state.go)、[boot_wait.go](boot_wait.go)、[start_progress.go](start_progress.go)、[status.go](status.go) | 将同一轮的进程、开机标识、ADB 通知和进度交给 [boot](boot/)，汇总状态与计数 |
 | 宿主启动与镜像 | [launch.go](launch.go) | 在修改启动标记前调用 [disk](disk/) 核对后备镜像，固定本次 Next 启动的 SDK 和端口，交给 [hostlaunch](hostlaunch/) 准备参数、环境和系统镜像 |
+| 客体程序的开机后工作 | [guestwork.go](guestwork.go) | 决定这次启动把哪些脚本交给客体程序（[guestctl](../guestctl/) 的 WorkPlan），开机后读一次结果；没有应答或它没接的部分仍由 [afterboot_lanes.go](afterboot_lanes.go) 经 adb 启动 |
 | 窗口与旋转 | [window.go](window.go)、[window_orientation.go](window_orientation.go) | 核验窗口归属，绑定标题栏旋转回调。窗口进程、关窗事件、排列与老板键在 [window](window/) |
 | macOS Next 生命周期 | [next_lease.go](next_lease.go)、[display_darwin.go](display_darwin.go)、[display_other.go](display_other.go) | 按同一实例和进程绑定 ADB 会话、窗口和启停锁。租约在 [boot](boot/next_lease.go)，同步关机在 [shutdown](shutdown/next.go)，窗口授权在 [window](window/display_darwin.go) |
 | 创建、复制与归档 | [crud.go](crud.go)、[create_reservation.go](create_reservation.go)、[createinit.go](createinit.go)、[clone.go](clone.go)、[instance_archive.go](instance_archive.go) | 在锁内安排首次启停、注册和回滚，批量创建先占住编号。创建事务在 [provision](provision/)，复制计划在 [clonetree](clonetree/)，单实例归档和还原在 [instancearchive](instancearchive/) |
@@ -28,7 +29,7 @@
 | 范围 | 集成测试 |
 | --- | --- |
 | 跨平台 | [core_logic_test.go](core_logic_test.go)、[bridge_logic_test.go](bridge_logic_test.go)、[guest_logic_test.go](guest_logic_test.go)、[next_logic_test.go](next_logic_test.go)、[next_wifi_test.go](next_wifi_test.go)、[host_gpu_test.go](host_gpu_test.go)、[next_host_composer_test.go](next_host_composer_test.go) |
-| Windows 核心与生命周期 | [core_windows_test.go](core_windows_test.go)、[flow_windows_test.go](flow_windows_test.go)、[next_windows_test.go](next_windows_test.go) |
+| Windows 核心与生命周期 | [core_windows_test.go](core_windows_test.go)、[flow_windows_test.go](flow_windows_test.go)、[guestwork_windows_test.go](guestwork_windows_test.go)、[next_windows_test.go](next_windows_test.go) |
 | Windows 专项 | [guest_windows_test.go](guest_windows_test.go)、[disk_windows_test.go](disk_windows_test.go)、[storage_windows_test.go](storage_windows_test.go)、[bridge_next_windows_test.go](bridge_next_windows_test.go)、[translator_windows_test.go](translator_windows_test.go)、[installer_next_windows_test.go](installer_next_windows_test.go)、[refresh_afterboot_windows_test.go](refresh_afterboot_windows_test.go)、[app_root_noroot_windows_test.go](app_root_noroot_windows_test.go)、[app_icons_windows_test.go](app_icons_windows_test.go) |
 | Windows 外部测试包 | [create_report_windows_test.go](create_report_windows_test.go) |
 | Windows 创建、复制与归档 | [create_reservation_windows_test.go](create_reservation_windows_test.go)、[create_copy_collision_windows_test.go](create_copy_collision_windows_test.go)、[instance_archive_windows_test.go](instance_archive_windows_test.go)、[archive_export_mode_windows_test.go](archive_export_mode_windows_test.go) |

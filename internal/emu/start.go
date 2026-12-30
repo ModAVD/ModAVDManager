@@ -21,6 +21,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/framegen"
+	"modavd/internal/guestctl"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
 	"modavd/internal/logx"
@@ -423,6 +424,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	defer func() { endDataPrefetch() }()
 	var nextIntent *nextServiceExpect
 	var stock ksu.StockModules
+	var work guestctl.WorkPlan
 	attempt, err := emuboot.StartRounds(opt.bootTraceReason, shutdownExitWait, func(reason string) (emuboot.Attempt, error) {
 		trace.EnterRound()
 		nextIntent = nil
@@ -528,7 +530,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				emudiag.WarnStaleScreenshotShm(m.Log, i, m.Root.Ports().Console(i))
 			}
 			prepare := trace.Begin("launch-prepare")
-			plan, err := startPrepareLaunch(m, ctx, inst, settings, launchWindow, opt.kernelSURamdisk)
+			plan, err := startPrepareLaunch(m, context.WithValue(ctx, launchAppKey{}, opt.prefetchPackage), inst, settings, launchWindow, opt.kernelSURamdisk)
 			prepare.Finish(err)
 			if err != nil {
 				return emuboot.Attempt{}, err
@@ -591,7 +593,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			res.LogFile = plan.logPath
 			bootReport = plan.bootReport
 			nextIntent = plan.nextServices
-			stock = plan.stock
+			stock, work = plan.stock, plan.work
 			if stock.Withheld {
 				// Only this boot, which then does not look for what KernelSU would have set up.
 				settings.NextKernelSU = "off"
@@ -865,6 +867,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	setupTiming := trace.Begin("after-boot")
 	setupCtx := context.WithValue(ctx, stockModulesKey{}, stock)
+	setupCtx = context.WithValue(setupCtx, guestWorkKey{}, work)
 	ab, err := m.afterBoot(setupCtx, inst, settings, mode, orientation, owedUntil, res.LogFile, opt.prefetchPackage, prog)
 	switch {
 	case err != nil:

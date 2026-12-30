@@ -6,6 +6,7 @@ import (
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/engine"
+	"modavd/internal/guestctl"
 	"modavd/internal/instsettings"
 )
 
@@ -20,6 +21,8 @@ func (m *Manager) afterBootNextLanes(ctx context.Context, inst *avd.Instance, se
 	// A create shuts down without launching any apps. Start the
 	// per-boot prefetch watcher on the first real start instead.
 	creating := m.creationAttempt().IsCreating(i)
+
+	work := m.guestWork(ctx, i, mode)
 
 	// Windows Next Play advertises the virtual display mode through QEMU,
 	// but Android can still select its default 60 Hz render vote.
@@ -40,7 +43,13 @@ func (m *Manager) afterBootNextLanes(ctx context.Context, inst *avd.Instance, se
 			if creating && m.createSingleBoot(inst, settings) {
 				return
 			}
-			trace.Run("captive-portal", func() { m.startCaptivePortalFallback(ctx, i) })
+			trace.Run("captive-portal", func() {
+				if part, mine := work(guestctl.NetProbe); !mine {
+					m.startCaptivePortalFallback(ctx, i)
+				} else if !part.Pending {
+					m.guestTune().ReportCaptivePortalFallback(i, part.Code)
+				}
+			})
 		} else {
 			trace.Run("captive-portal", func() { m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL) })
 		}
@@ -63,17 +72,37 @@ func (m *Manager) afterBootNextLanes(ctx context.Context, inst *avd.Instance, se
 	dlDisk := func() {
 		if rooted && !creating {
 			disk := trace.Begin("download-disk")
-			disk.Finish(m.setupDownloadDisk(ctx, i, settings)) // fails only when the start is canceled
+			part, mine := work(guestctl.DownloadDisk)
+			switch {
+			case !mine:
+				disk.Finish(m.setupDownloadDisk(ctx, i, settings)) // fails only when the start is canceled
+				return
+			case !part.Pending:
+				m.diskService().ReportDownloadDisk(i, settings, part.Code, part.Out, part.Status)
+			}
+			disk.Finish(ctxErr(ctx))
 		}
 	}
 	resWatch := func() {
 		if rooted && !creating {
-			trace.Run("resource-watch", func() { m.setupResWatch(ctx, i, settings) })
+			trace.Run("resource-watch", func() {
+				if part, mine := work(guestctl.ResourceWatch); !mine {
+					m.setupResWatch(ctx, i, settings)
+				} else if !part.Pending {
+					m.watchService().ReportResWatch(i, settings, part.Out, part.Status)
+				}
+			})
 		}
 	}
 	prefetch := func() {
 		if rooted && !creating {
-			trace.Run("launch-prefetch", func() { m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage) })
+			trace.Run("launch-prefetch", func() {
+				if part, mine := work(guestctl.Prefetch); !mine {
+					m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage)
+				} else if !part.Pending {
+					m.prefetcher().ReportLaunchPrefetch(i, settings, part.Out, part.Status)
+				}
+			})
 		}
 	}
 	trim := func() {

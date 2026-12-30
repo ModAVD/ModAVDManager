@@ -2064,6 +2064,8 @@
   "请先补全新引擎和原版 Google Play 系统镜像": "Install the Next engine and stock Google Play system image first",
   "请选择本地磁盘上的 .modavd 文件": "Choose a .modavd file on a local drive",
   "实例 %d 设置 adb 授权不过期失败（settings put global adb_allowed_connection_time 0，退出码 %d）：%s；下次开机会继续尝试": "Instance %d: failed to disable adb authorization expiry (settings put global adb_allowed_connection_time 0, exit code %d): %s; will retry on the next boot.",
+  "实例 %d 的客体程序没有应答（%v），开机后的脚本改经 adb 启动": "The guest program of instance %d does not answer (%v), so the scripts that run after a boot are started through adb",
+  "实例 %d 的客体程序还没有报告这些开机后的步骤: %s": "The guest program of instance %d has not reported these steps after the boot yet: %s",
   "或在 modavd.toml 里把 next_kernelsu 设为 off，再重新开机": "or set next_kernelsu to off in modavd.toml and start again",
   "或将 next_translator 改为 google 后冷启动": "or set next_translator to google and perform a cold start",
   "或将 next_linker_alias 设为 false 后冷启动": "or set next_linker_alias to false and perform a cold start",

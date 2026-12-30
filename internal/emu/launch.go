@@ -56,6 +56,7 @@ type launchPlan struct {
 	memoryMB     int
 	nextServices *nextServiceExpect // snapshot of the rooted Next launch, not its later settings
 	presentPipe  *hostlaunch.PresentPipePair
+	work         guestctl.WorkPlan // what the guest program does after the boot
 }
 
 // prepareLaunch is AUTO-MAS _launch up to the Popen: the root's ports, components, another root's instance on our
@@ -270,12 +271,17 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o.NextMinitouch = m.nextMinitouchEnabled(modules, settings, ramdisk)
 	o.NextWiFi = m.nextWiFiEnabled(modules, settings, ramdisk)
 	var dir, socket string
+	var work guestctl.WorkPlan
 	if modules && ramdisk != "" && spec.Process == engine.WindowsNextProcess && settings.NextControl == "on" {
 		var err error
 		if socket, err = guestctl.Prepare(m.Root.Dir, i); err != nil {
 			m.Log.Infof("实例 %d 这次开机没有不经 adb 的关机通道: %v", i, err)
 		} else {
 			dir, o.NextControl = filepath.Split(socket)
+			if GuestPrepares(m.Root, i, spec.Process, settings) {
+				work = m.guestWorkPlan(ctx, inst, settings)
+				o.NextWork = work.Arg()
+			}
 		}
 	} else {
 		guestctl.Clear(m.Root.Dir, i)
@@ -311,7 +317,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		env = append(env, guestctl.EnvSocket+"="+socket)
 	}
 	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, dir: dir, memoryMB: memoryMB,
-		nextRuntime: nextRuntime, nextServices: nextServices, stock: stock}, nil
+		nextRuntime: nextRuntime, nextServices: nextServices, stock: stock, work: work}, nil
 }
 
 // guestADBKey is the key Android is to trust from the start (ModAVD/ModAVD#1079), "" to leave that to the engine, which
@@ -332,7 +338,7 @@ func (m *Manager) guestADBKey(ctx context.Context, i int, process engine.Process
 }
 
 // GuestPrepares: the guest program does part of the setup of instance i, a Google Play one, by itself: it has Android
-// trust this computer's adb. An encrypted /data stays as it is.
+// trust this computer's adb and starts the scripts that run after a boot. An encrypted /data stays as it is.
 func GuestPrepares(r *root.Root, i int, process engine.ProcessModel, settings instsettings.Settings) bool {
 	if process != engine.WindowsNextProcess || settings.NextKernelSU == "off" || settings.NextControl != "on" {
 		return false
