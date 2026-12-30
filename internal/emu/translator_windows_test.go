@@ -525,6 +525,70 @@ func TestTranslatorCutShort(t *testing.T) {
 	google("chosen again", false)
 }
 
+// One unfinished boot counts once, however many starts take over the boot after it.
+func TestTranslatorCutShortTakenOver(t *testing.T) {
+	for _, set := range []string{"auto", "digitalis"} {
+		f := newTranslatorFixture(t)
+		packDigitalis(t, f.m, "2.0.0")
+		f.set(fmt.Sprintf("next_translator = %q", set))
+		_, _, _ = f.boot(false)
+		_, _, _ = f.boot(false)
+		f.hang()
+		settings := f.m.bootSettings(f.in)
+		plan := f.m.ksuService().PlanTranslator(f.in, &settings, false, false)
+		f.guest.boot(plan.Digest(), plan.PreviousDigest())
+		f.m.ksuService().TranslatorLaunched(f.in, plan)
+		for n := 1; n <= 4; n++ {
+			got, err := f.m.setupTranslator(context.WithValue(t.Context(), translatorPlanKey{}, plan), f.in, setupOwed, false, &progressor{})
+			if err != nil || got.Restart || f.guest.starting || f.record().Failed != nil {
+				t.Fatal(set, n, err, got, f.guest.starting)
+			}
+		}
+		if p, _, err := f.boot(false); err != nil || p.Digest() == "" {
+			t.Fatal(set, err)
+		}
+		f.expect(set, "digitalis", "", false, 0)
+	}
+}
+
+// Digitalis brings Android down and the guest comes back up by itself, inside the same QEMU and on Google. A start
+// restarts for that once, then names Digitalis and not the KernelSU setup.
+func TestTranslatorCutShortTwiceInOneStart(t *testing.T) {
+	f := newTranslatorFixture(t)
+	packDigitalis(t, f.m, "2.0.0")
+	f.set(`next_translator = "digitalis"`)
+	_, _, _ = f.boot(false)
+	_, _, _ = f.boot(false)
+	current := host.Process{}
+	withVar(t, &qemuScan, func([]int) map[int]host.Process {
+		if current.PID == 0 {
+			return nil
+		}
+		return map[int]host.Process{f.in.Index: current}
+	})
+	withVar(t, &stopOpsOf, func(*Manager, context.Context, int, host.Process) stopOps {
+		return (&stopFake{syncOK: true, onGraceful: func() { current = host.Process{} }}).ops()
+	})
+	f.guest.outcome = "hang"
+	boots := 0
+	withVar(t, &startInstanceStep, func(_ *Manager, ctx context.Context, _ *avd.Instance, opt StartOptions, _ time.Time) (*StartResult, error) {
+		boots++
+		current = fakeProcessAt(uint32(4216+8*boots), time.Now())
+		settings := f.m.bootSettings(f.in)
+		plan := f.m.ksuService().PlanTranslator(f.in, &settings, false, opt.translatorGoogle)
+		plan.Restarted = opt.nextRestarted
+		f.guest.boot(plan.Digest(), plan.PreviousDigest())
+		f.m.ksuService().TranslatorLaunched(f.in, plan)
+		f.guest.boot(plan.Digest(), plan.PreviousDigest())
+		ab, err := f.m.afterBoot(context.WithValue(ctx, translatorPlanKey{}, plan), f.in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
+		return &StartResult{Launched: true, qemu: current, nextRestart: ab.nextRestart, translatorFallback: ab.translatorFallback}, err
+	})
+	_, err := f.m.Start(t.Context(), f.in.Index, StartOptions{NoBridge: true})
+	if boots != 2 || errs.CodeOf(err) != errs.LaunchFailed || !strings.Contains(fmt.Sprint(err), "Digitalis") || f.guest.starting {
+		t.Fatalf("%d boots, %v", boots, err)
+	}
+}
+
 // Managers up to 1.11.0 left instances on Google for good after one canceled start.
 func TestTranslatorCutShortOldRecord(t *testing.T) {
 	f := newTranslatorFixture(t)

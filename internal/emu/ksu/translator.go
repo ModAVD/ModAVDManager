@@ -307,6 +307,7 @@ type TranslatorPlan struct {
 	status    TranslatorStatus   // without a component: why it is Google
 	warning   string             // said once the instance is up
 	Err       error              // an explicit choice that cannot be met; stops a launch, never an adoption
+	Restarted bool               // this start has already restarted the instance once and cannot do it again
 }
 
 // Digest is the boot argument for Digitalis, empty when the guest should keep its current translator.
@@ -463,6 +464,7 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 		status.Actual, status.Version = translatorDigitalis, running.Version
 	}
 
+	var counted *translatorCutShort // set once this boot is known to follow an unfinished one
 	// fail ends this boot's attempt. sticky: this component is not tried again by itself.
 	fail := func(reason, detail string, sticky bool) (TranslatorBoot, error) {
 		status.Reason, status.Detail, status.Fallback = reason, translatorWord(detail), status.Actual == translatorGoogle
@@ -470,6 +472,9 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 		leave := state.Selected() && launched && !t.explicit
 		recorded := m.editTranslatorState(in, func(s *translatorState) {
 			s.TranslatorStatus = status
+			if counted != nil {
+				s.CutShort = counted
+			}
 			if sticky && (!t.explicit || state.Previous) {
 				s.Failed = &translatorFailure{Component: running.Digest, Reason: reason, Detail: status.Detail, At: time.Now().Format(time.RFC3339)}
 			}
@@ -502,20 +507,25 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 	// cutShort handles a boot on Google because the one before never finished. Digitalis is back at the next cold
 	// boot, which a pinned choice gets at once.
 	cutShort := func() (TranslatorBoot, error) {
-		boots := 1
+		counted = &translatorCutShort{Component: running.Digest, Boots: 1}
 		if before := readTranslatorState(in.Dir).CutShort; before != nil && before.Component == running.Digest {
-			boots += before.Boots
+			counted.Boots = before.Boots
+			// Without the marker this boot has been counted already: another start took the same boot over.
+			if state.Starting {
+				counted.Boots++
+			}
 		}
 		status.Reason, status.Fallback = whyInterrupted, true
-		recorded := m.editTranslatorState(in, func(s *translatorState) {
-			s.TranslatorStatus, s.CutShort = status, &translatorCutShort{Component: running.Digest, Boots: boots}
-		}) == nil
+		recorded := m.editTranslatorState(in, func(s *translatorState) { s.TranslatorStatus, s.CutShort = status, counted }) == nil
 		// Uncounted, or with the marker still there, another try could go on forever.
-		if boots >= translatorMaxCutShort || !recorded || !ClearStarting(g) {
-			return fail(whyInterrupted, "", boots >= translatorMaxCutShort)
+		if counted.Boots >= translatorMaxCutShort || !recorded || !ClearStarting(g) {
+			return fail(whyInterrupted, "", counted.Boots >= translatorMaxCutShort)
 		}
-		if t.explicit && launched {
+		if launched && (t.explicit || setup.Restarting) {
 			if !setup.Restarting {
+				if t.Restarted {
+					return fail(whyInterrupted, "", false)
+				}
 				boot = TranslatorBoot{Restart: true, TraceReason: "translator-switch"}
 			}
 			m.Log.Infof("实例 %d：%s，重启后恢复 Digitalis", i, status.why())

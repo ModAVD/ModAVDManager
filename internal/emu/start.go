@@ -375,6 +375,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	modules := m.ksuService()
 	translator := modules.PlanTranslator(inst, &settings, bridged, opt.translatorGoogle)
+	if translator != nil {
+		translator.Restarted = opt.nextRestarted
+	}
 	ctx = context.WithValue(ctx, translatorPlanKey{}, translator)
 	installer := m.installerXService().PlanNext(inst, &settings, opt.nextRestarted)
 	ctx = context.WithValue(ctx, installerPlanKey{}, installer)
