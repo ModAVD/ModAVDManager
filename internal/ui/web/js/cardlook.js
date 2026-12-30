@@ -2,7 +2,7 @@
 // here, so they always say the same. No DOM.
 
 import { T } from './copy.js';
-import { S, lastJob, jobsSorted } from './store.js';
+import { S, lastJob, jobsSorted, hostCan } from './store.js';
 import { can, engineCapsOf } from './enginecaps.js';
 import { pct } from './format.js';
 import { needText, progressOf } from './steps.js';
@@ -214,11 +214,11 @@ export function look(inst, v, { gate = null, shot = '', now = Date.now() } = {})
   const why = cannot(inst, 'boot');
   if (inst.legacy_next_image) {
     return { st: 'warn', word: T.st.old, sun: 'alert', note: { text: T.st.old, more: '' }, screenWhy: T.card.old,
-      power: { act: 'folder', text: T.act.folder, icon: 'folder' }, show: trash };
+      power: hostCan('open_folders') ? { act: 'folder', text: T.act.folder, icon: 'folder' } : { act: '', text: T.act.boot, icon: 'power', off: true, why: T.card.old }, show: trash };
   }
   // the computer is not ready for this engine: whatever else there is to say, the button leads to what is missing
   const fix = gate && !why && { act: 'gate', text: gate.fetch ? T.act.getComp : T.act.how, icon: 'puzzle', go: true, why: gate.why };
-  const log = { act: 'log', text: T.act.log, icon: 'download' };
+  const log = hostCan('reports') ? { act: 'log', text: T.act.log, icon: 'download' } : noView;
   if (inst.bridge_recovery && !inst.bridge_retry && !why) {
     const power = fix || { act: 'start', text: inst.engine === 'next' ? T.act.unbridge : T.act.mend, icon: 'refresh', go: true };
     // putting it back failed, or the boot after it did: why is behind the picture

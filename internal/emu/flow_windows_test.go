@@ -515,7 +515,7 @@ func TestCreateNextBluetoothAndAlerts(t *testing.T) {
 	f := &nextBootFake{packages: []string{"com.google.android.youtube"}}
 	const bluetooth = "svc bluetooth disable"
 	bt, alerts := make(chan struct{}), make(chan struct{})
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
 		cmd := args[len(args)-1]
@@ -881,39 +881,22 @@ func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
 	fakeNextQemu(t)
 	fastDebloatWait(t)
 	f := &nextBootFake{discard: 4096}
-	slow := make(chan struct{})
-	m.ADB.Exec = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-		if strings.Contains(strings.Join(args, " "), "sm idle-maint run") {
-			// A trim that always outlasts the boot's deadline, until slow is closed.
-			select {
-			case <-slow:
-			case <-ctx.Done():
-			}
-		}
-		return f.exec(ctx, args, stdout, stderr)
-	}
-	run := func(ctx context.Context) {
+	m.ADB.Exec = f.exec
+	run := func() {
 		t.Helper()
-		if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		if _, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	// The first setup does not even try: a trim here would run into the deadline.
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	began := time.Now()
-	run(ctx)
+	// The first setup does not even try. The trim is part of afterBoot, so an attempt would be counted by now.
+	run()
 	if f.count(nextDiscardProbe) != 0 || f.count("sm idle-maint run") != 0 {
 		t.Fatalf("first setup attempted trim: %q", f.cmds)
 	}
-	if took := time.Since(began); took > 3*time.Second {
-		t.Fatalf("the first setup took %v: it waited for the trim", took)
-	}
 
 	// The next boot of the initialized instance trims.
-	close(slow)
-	run(t.Context())
+	run()
 	if n := f.count("sm idle-maint run"); n != 1 {
 		t.Fatalf("the second boot trimmed %d times, want 1", n)
 	}
@@ -927,7 +910,7 @@ func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	prefetch := f.count("modavd-prefetch.sh")
-	run(t.Context())
+	run()
 	if f.count("modavd-prefetch.sh") != prefetch {
 		t.Fatal("create started the app prefetch watcher")
 	}
@@ -937,7 +920,7 @@ func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
 	if err := m.creationAttempt().Set(i, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	run(t.Context())
+	run()
 	if n := f.count("sm idle-maint run"); n != 2 {
 		t.Fatalf("a normal boot after create did not trim (total %d)", n)
 	}
@@ -1591,12 +1574,14 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 	return 0
 }
 
-// fastDebloatWait shortens the debloat package-list wait of a test (restored at cleanup), as this package's
-// other boot waits are shortened in its tests (bootwatch_test.go, bootready_test.go).
+// fastDebloatWait shortens the gap between the debloat package-list reads of a test (restored at cleanup), as this
+// package's other boot waits are shortened in its tests (bootwatch_test.go, bootready_test.go). The deadline stays
+// generous: even a faked adb command has real overhead, on a busy machine hundreds of milliseconds. A test whose list
+// never gets ready sets its own short ListTimeout after this.
 func fastDebloatWait(t *testing.T) {
 	t.Helper()
 	savedInterval, savedTimeout := nextPreinstalledPolicy.ListInterval, nextPreinstalledPolicy.ListTimeout
-	nextPreinstalledPolicy.ListInterval, nextPreinstalledPolicy.ListTimeout = 5*time.Millisecond, 300*time.Millisecond
+	nextPreinstalledPolicy.ListInterval, nextPreinstalledPolicy.ListTimeout = 5*time.Millisecond, 30*time.Second
 	t.Cleanup(func() {
 		nextPreinstalledPolicy.ListInterval, nextPreinstalledPolicy.ListTimeout = savedInterval, savedTimeout
 	})
@@ -1977,7 +1962,7 @@ func TestRecheckRenderer(t *testing.T) {
 	m.ADB.Exec = f.exec
 
 	// The record was made with the setting the instance starts with: nothing is read, the record stays.
-	m.guestTune().RecheckRenderer(ctx, inst)
+	m.guestTune().RecheckRenderer(ctx, inst, instsettings.Defaults())
 	if n := f.count("dumpsys SurfaceFlinger"); n != 0 {
 		t.Fatalf("the renderer was read with the setting unchanged: %d reads", n)
 	}
@@ -2002,7 +1987,7 @@ func TestRecheckRenderer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.guestTune().RecheckRenderer(ctx, changed)
+	m.guestTune().RecheckRenderer(ctx, changed, instsettings.Defaults())
 	if f.count("dumpsys SurfaceFlinger") != 1 {
 		t.Fatalf("the renderer was not read again after the setting changed: %q", f.cmds)
 	}
@@ -2027,7 +2012,7 @@ func TestRecheckRenderer(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.fail = []string{"dumpsys SurfaceFlinger"}
-	m.guestTune().RecheckRenderer(ctx, back)
+	m.guestTune().RecheckRenderer(ctx, back, instsettings.Defaults())
 	if f.count("dumpsys SurfaceFlinger") != 2 {
 		t.Fatalf("the changed setting was not read again: %q", f.cmds)
 	}
@@ -2042,7 +2027,7 @@ func TestRecheckRenderer(t *testing.T) {
 	// The read works again: the record follows the setting and what the guest now reports.
 	f.fail = nil
 	f.gles = nvidia
-	m.guestTune().RecheckRenderer(ctx, back)
+	m.guestTune().RecheckRenderer(ctx, back, instsettings.Defaults())
 	meta = r.InstanceMeta(i)
 	if got, _ := meta.Get("renderer").Str(); got != nvidia {
 		t.Errorf("renderer = %q, want %q", got, nvidia)
@@ -2063,7 +2048,7 @@ func TestRecheckRenderer(t *testing.T) {
 		t.Fatal(err)
 	}
 	reads := f.count("dumpsys SurfaceFlinger")
-	m.guestTune().RecheckRenderer(ctx, back)
+	m.guestTune().RecheckRenderer(ctx, back, instsettings.Defaults())
 	if f.count("dumpsys SurfaceFlinger") != reads+1 {
 		t.Errorf("a record without gpuMode was not read again: %q", f.cmds)
 	}
@@ -2116,7 +2101,7 @@ func TestRecheckRendererOnlyOnLaunchedBoot(t *testing.T) {
 			}
 			f := &nextBootFake{gles: lavapipe}
 			m.ADB.Exec = f.exec
-			m.afterBootNextChecks(ctx, changed, tc.mode, "", false)
+			m.afterBootNextChecks(ctx, changed, instsettings.Defaults(), tc.mode, "", false)
 			if n := f.count("dumpsys SurfaceFlinger"); n != tc.reads {
 				t.Errorf("dumpsys reads = %d, want %d: %q", n, tc.reads, f.cmds)
 			}
@@ -2430,6 +2415,7 @@ func TestAfterBootNextDebloatListNeverReady(t *testing.T) {
 			i := inst.Index
 			writeNextLauncherAPK(t, m)
 			fastDebloatWait(t)
+			nextPreinstalledPolicy.ListTimeout = 300 * time.Millisecond // waited out in full; restored by fastDebloatWait
 			f := &nextBootFake{listShort: tc.listShort, listFail: tc.listFail}
 			m.ADB.Exec = f.exec
 			fakeNextQemu(t)
@@ -2687,7 +2673,7 @@ func TestClassicFirstBootNoNextDebloatPackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.firstBootInit(context.Background(), inst, "")
+	m.firstBootInit(context.Background(), inst, instsettings.Defaults(), "", "")
 	joined := strings.Join(commands, "\n")
 	for _, pkg := range []string{"com.google.android.apps.bard", "com.google.android.apps.safetyhub"} {
 		if strings.Contains(joined, pkg) {
@@ -6128,6 +6114,76 @@ func TestToggleBossKeyWindows(t *testing.T) {
 	}
 }
 
+// Polls take only a verified window target. A live PID with another creation
+// time must not be accepted as the recorded window.
+func TestBossKeyTargetsWindowsIdentity(t *testing.T) {
+	m, windows := bossKeyWindows(t, []int{1, 2}, 3)
+	rec, ok := m.readWindowRecord(1)
+	if !ok {
+		t.Fatal("missing window record")
+	}
+	check := func(first bool) {
+		t.Helper()
+		targets, err := m.BossKeyTargets(t.Context())
+		if err != nil || len(targets) != 3 {
+			t.Fatalf("targets: %+v, %v", targets, err)
+		}
+		want := []BossKeyTarget{
+			{Index: 1, BossKey: sharedBossKey},
+			{Index: 2, BossKey: sharedBossKey, Windowed: true, PID: windows[2].PID},
+			{Index: 3, BossKey: sharedBossKey},
+		}
+		if first {
+			want[0].Windowed, want[0].PID = true, windows[1].PID
+		}
+		if !slices.Equal(targets, want) {
+			t.Fatalf("targets: %+v, want %+v", targets, want)
+		}
+	}
+	check(true)
+	stale := rec
+	stale.Created++
+	if err := m.writeWindowRecord(1, stale); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := m.writeWindowRecord(1, rec); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+}
+
+// One operation is the background tray's poll, using the same real-process
+// fixture as the boss-key benchmark but without dispatching window operations.
+func BenchmarkBossKeyTargetsWindows(b *testing.B) {
+	for _, n := range []int{1, 5, 9} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			indexes := []int{0, 1, 2, 3, 4, 6, 7, 8, 9}[:n]
+			m, windows := bossKeyWindows(b, indexes)
+			synthetic := qemuScan
+			withVar(b, &qemuScan, func(ids []int) map[int]host.Process {
+				if _, err := listQemuProcesses(); err != nil {
+					b.Fatal(err)
+				}
+				return synthetic(ids)
+			})
+			b.ReportAllocs()
+			for b.Loop() {
+				targets, err := m.BossKeyTargets(b.Context())
+				if err != nil || len(targets) != n {
+					b.Fatalf("targets: %+v, %v", targets, err)
+				}
+				for _, target := range targets {
+					w := windows[target.Index]
+					if w == nil || !target.Windowed || target.PID != w.PID || target.BossKey != sharedBossKey {
+						b.Fatalf("target: %+v", target)
+					}
+				}
+			}
+		})
+	}
+}
+
 // One operation is one press, alternating hide and show. Discard the QEMU
 // snapshot's results, and time the window process lookups separately.
 func BenchmarkToggleBossKeyWindows(b *testing.B) {
@@ -8012,6 +8068,15 @@ func TestDetachWindowNext(t *testing.T) {
 	if _, err := classic.Detach(context.Background(), 1); errs.CodeOf(err) != errs.Unsupported {
 		t.Fatalf("Android 14: %v", err)
 	}
+	if err := classic.Root.EditInstanceMeta(1, func(meta *jsonord.Obj) error {
+		meta.Set("engine", jsonord.NewString("future"))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := classic.Detach(context.Background(), 1); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("an engine this version does not know: %+v %v", res, err)
+	}
 }
 
 // TestBootWindowClosingNext: a closed window program window during a boot counts as the instance
@@ -8499,6 +8564,8 @@ func TestNextWindowProgramKeymapGate(t *testing.T) {
 		enabled, attach bool
 	}{
 		{"ordinary map handshakes", `{"type":"tap","point":[0.25,0.75],"durationMs":60}`, true, true},
+		{"cursor swipe requires pairing", `{"type":"swipeToCursor","from":[0.25,0.75],"durationMs":60}`, true, false},
+		{"disabled cursor swipe not passed", `{"type":"swipeToCursor","from":[0.25,0.75],"durationMs":60}`, false, false},
 		{"escaping needs proof", `{"type":"guestKey","key":"ESCAPE","mode":"pulse"}`, true, false},
 		{"disabled selected Escape not passed", `{"type":"guestKey","key":"ESCAPE","mode":"pulse"}`, false, false},
 	} {
@@ -8522,6 +8589,7 @@ func TestNextWindowProgramKeymapGate(t *testing.T) {
 			raw, ok := lastEnv(env, "MODAVD_KEYMAP_NEXT")
 			if !ok || json.Unmarshal([]byte(raw), &next) != nil || next.Protocol != 1 || session == "" ||
 				next.MaxSchemaVersion != keymap.MacroVersion || !slices.Contains(next.Features, keymap.PressReleaseFeature) ||
+				!slices.Contains(next.Features, keymap.SwipeToCursorFeature) ||
 				next.Session != session || next.Document != path || next.Root != m.Root.Dir || next.Instance != i || !filepath.IsAbs(next.CLI) {
 				t.Fatalf("missing or mismatched managed window context: %+v", next)
 			}

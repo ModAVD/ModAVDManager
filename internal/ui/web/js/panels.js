@@ -5,7 +5,7 @@ import { stop, gap, enumComma } from './i18n.js';
 import { attr } from './dom.js';
 import { T } from './copy.js';
 import { api } from './api.js';
-import { S, update } from './store.js';
+import { S, update, canFetchComponents } from './store.js';
 import { unseenProblems } from './problems.js';
 import { requiredComponents, hasNextEngine, partName } from './images.js';
 import { activeJob } from './diagnostics.js';
@@ -56,7 +56,7 @@ export function openComponentFetch(opts) {
   const next = hasNextEngine(S.list);
   const files = engine ? String(engine) : next ? 'next' : 'classic';
   if (files === 'classic' && next) return; // Windows: Android 14 downloads are retired
-  if (S.list?.manual_sdk_advice || activeJob('components') || activeJob('playstore-import')) return void openComponents();
+  if (!canFetchComponents() || activeJob('components') || activeJob('playstore-import')) return void openComponents();
   show({ kind: 'comp', page: 'lic', field: { files, named: !!engine, playStore, pick } });
 }
 

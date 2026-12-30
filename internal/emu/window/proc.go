@@ -70,7 +70,7 @@ type ProcessOps struct {
 
 func (p *ProcessOps) useDefaults() {
 	if p.Find == nil {
-		p.Find = host.FindProcess
+		p.Find = host.ProcessIdentity
 	}
 	if p.Image == nil {
 		p.Image = host.Process.ImagePath

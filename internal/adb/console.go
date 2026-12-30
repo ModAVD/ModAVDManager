@@ -75,28 +75,14 @@ func Console(ctx context.Context, port int, command string, timeout time.Duratio
 	defer stop()
 
 	s := consoleSession{w: conn, r: bufio.NewReader(conn)}
-	ok, text, err := s.readUntilStatus()
-	if err != nil {
-		return "", ioFailed(err)
-	}
-	if !ok {
-		return "", errs.Newf(errs.Internal, "控制台 %d 没有就绪: %s", port, text)
-	}
-	if token := ConsoleToken(); token != "" {
-		if err := s.send("auth " + token); err != nil {
-			return "", ioFailed(err)
-		}
-		if ok, text, err = s.readUntilStatus(); err != nil {
-			return "", ioFailed(err)
-		}
-		if !ok {
-			return "", errs.Newf(errs.Internal, "控制台 %d 鉴权失败: %s", port, text)
-		}
+	if err := s.greet(port, ioFailed); err != nil {
+		return "", err
 	}
 	if err := s.send(command); err != nil {
 		return "", ioFailed(err)
 	}
-	if ok, text, err = s.readUntilStatus(); err != nil {
+	ok, text, err := s.readUntilStatus()
+	if err != nil {
 		return "", ioFailed(err)
 	}
 	if !ok {
@@ -111,6 +97,81 @@ type consoleSession struct {
 	r *bufio.Reader
 }
 
+// greet waits for the banner and gives the token when there is one.
+func (s consoleSession) greet(port int, ioFailed func(error) error) error {
+	ok, text, err := s.readUntilStatus()
+	if err != nil {
+		return ioFailed(err)
+	}
+	if !ok {
+		return errs.Newf(errs.Internal, "控制台 %d 没有就绪: %s", port, text)
+	}
+	token := ConsoleToken()
+	if token == "" {
+		return nil
+	}
+	if err := s.send("auth " + token); err != nil {
+		return ioFailed(err)
+	}
+	if ok, text, err = s.readUntilStatus(); err != nil {
+		return ioFailed(err)
+	}
+	if !ok {
+		return errs.Newf(errs.Internal, "控制台 %d 鉴权失败: %s", port, text)
+	}
+	return nil
+}
+
+// ConsoleConn is a console connection for many commands in a row. It is for one goroutine at a time.
+type ConsoleConn struct {
+	conn net.Conn
+	s    consoleSession
+	port int
+}
+
+// OpenConsole connects as Console does, within timeout.
+func OpenConsole(ctx context.Context, port int, timeout time.Duration) (*ConsoleConn, error) {
+	d := net.Dialer{Timeout: timeout}
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	c := &ConsoleConn{conn: conn, port: port}
+	if err != nil {
+		return nil, c.failed(err)
+	}
+	conn.SetDeadline(time.Now().Add(timeout))
+	c.s = consoleSession{w: conn, r: bufio.NewReader(conn)}
+	if err := c.s.greet(port, c.failed); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+func (c *ConsoleConn) failed(err error) error {
+	return errs.Wrap(errs.Internal, err, fmt.Sprintf("连不上控制台 %d: %v", c.port, err))
+}
+
+// Command sends one command and waits for its OK, within timeout. After an error the connection is of no more use. The
+// command is in no error.
+func (c *ConsoleConn) Command(command string, timeout time.Duration) error {
+	c.conn.SetDeadline(time.Now().Add(timeout))
+	if err := c.s.send(command); err != nil {
+		return c.failed(err)
+	}
+	ok, text, err := c.s.readUntilStatus()
+	if err != nil {
+		return c.failed(err)
+	}
+	if !ok {
+		return errs.Newf(errs.Internal, "控制台 %d 拒绝了命令: %s", c.port, text)
+	}
+	return nil
+}
+
+func (c *ConsoleConn) Close() error {
+	c.conn.SetDeadline(time.Now().Add(time.Second))
+	c.s.send("quit") // best effort
+	return c.conn.Close()
+}
 func (s consoleSession) send(line string) error {
 	_, err := io.WriteString(s.w, line+"\r\n")
 	return err

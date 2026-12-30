@@ -15,8 +15,6 @@ import (
 	"modavd/internal/root"
 )
 
-const nativeDarwinComponents = true
-
 // A component install owns these real directories. Following a mutable SDK,
 // staging, log or download link could write outside the selected package.
 func (f *fetcher) platformPaths() error {

@@ -322,7 +322,8 @@ def platform_notes(states, preview=False):
         lines.append("- macOS: 仅 ad-hoc 完整性签名，未经 Developer ID 签名或公证。 "
                      "Ad-hoc integrity signature only; not Developer ID signed or notarized.")
     if states["linux-x64"] == "success":
-        lines.append("- Linux: 实验性 GTK 管理器与 CLI，不含整包。 Experimental GTK manager and CLI, not an emulator bundle.")
+        lines.append("- Linux: 实验性管理器后端（命令行、HTTP API 和 MCP），管理页面在浏览器里打开，不含整包。 "
+                     "Experimental manager back end (CLI, HTTP API and MCP) with its page in the browser, not an emulator bundle.")
     return "\n".join(lines)
 
 

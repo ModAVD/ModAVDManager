@@ -15,7 +15,27 @@ func releaseVersion(major, minor, patch int) Version {
 	return Version{Major: major, Minor: minor, Patch: patch}
 }
 
+// setSupported makes this computer one where the package can, or cannot, be updated.
+func setSupported(t *testing.T, can bool) {
+	t.Helper()
+	previous := supported
+	supported = func() bool { return can }
+	t.Cleanup(func() { supported = previous })
+}
+
+// The channel is one of the update settings: refused with them, and nothing is written.
+func TestSaveChannelUnsupported(t *testing.T) {
+	setSupported(t, false)
+	r := &root.Root{Dir: t.TempDir()}
+	for _, channel := range []string{ChannelBeta, ChannelStable} {
+		if err := SaveChannel(r, channel); errs.CodeOf(err) != errs.Unsupported || isFile(r.MetadataPath()) {
+			t.Errorf("%s: %v", channel, err)
+		}
+	}
+}
+
 func TestSavedChannel(t *testing.T) {
+	setSupported(t, true)
 	r := &root.Root{Dir: t.TempDir()}
 	if got := SavedChannel(r); got != ChannelStable {
 		t.Fatalf("no metadata: %q", got)
@@ -55,6 +75,7 @@ func TestSavedChannel(t *testing.T) {
 
 // This run's channel counts before the root's; a calling program that names none gets releases.
 func TestChannelInEffect(t *testing.T) {
+	setSupported(t, true)
 	r := &root.Root{Dir: t.TempDir()}
 	if err := SaveChannel(r, ChannelBeta); err != nil {
 		t.Fatal(err)

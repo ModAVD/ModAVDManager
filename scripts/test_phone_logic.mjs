@@ -6,7 +6,6 @@ import { SLOP, gestureOf, makeFinger } from '../internal/ui/phone/web/js/gesture
 import { arrange, toPage, toPicture } from '../internal/ui/phone/web/js/geometry.js';
 import { digitsOf, secretOf, typedOver, verdict } from '../internal/ui/phone/web/js/pairing.js';
 import { TIMES, makeLink, waitOf } from '../internal/ui/phone/web/js/link.js';
-import { makeTyping } from '../internal/ui/phone/web/js/typing.js';
 import { DEFAULT, arranged, autoSizes, orderOf, place, readLayout, writeLayout } from '../internal/ui/phone/web/js/layout.js';
 import { CHOICES, LEVELS, makeAuto } from '../internal/ui/phone/web/js/quality.js';
 import { leftText, progressOf } from '../internal/ui/phone/web/js/steps.js';
@@ -331,96 +330,7 @@ test('turned off on the computer: said at once. Stopped: no try and no clock is 
   assert.equal(link.state, 'idle');
 });
 
-// ---- typing
-
-function field({ answer = async () => {} } = {}) {
-  const f = { text: '', sent: [], waits: [], commits: 0 };
-  f.keys = makeTyping({
-    value: () => f.text, put: (v) => { f.text = v; },
-    send: (text) => { f.sent.push(text); return answer(text); },
-    commit: () => { f.commits++; },
-    wait: (g) => f.waits.push(g),
-  });
-  return f;
-}
 const settled = () => new Promise((r) => setTimeout(r, 0));
-
-test('typing: nothing is sent while a word is composed; the button finishes it first', async () => {
-  const f = field();
-  f.keys.start();
-  f.text = 'ni hao';
-  assert.equal(f.keys.enter({ isComposing: true, keyCode: 229 }), false, 'the keyboard\'s own Enter');
-  f.keys.submit();
-  assert.deepEqual([f.sent, f.commits], [[], 1]);
-  f.text = '你好';
-  f.keys.end();
-  assert.deepEqual(f.sent, ['你好']);
-  for (const g of f.waits) g();
-  await settled();
-  assert.deepEqual([f.sent, f.text], [['你好'], '']);
-  assert.equal(f.keys.enter({ isComposing: false, keyCode: 13 }), true);
-});
-
-test('typing: a keyboard that never says the word is finished', () => {
-  const f = field();
-  f.keys.start();
-  f.text = 'hello';
-  f.keys.submit();
-  assert.deepEqual(f.sent, []);
-  f.waits[0]();
-  assert.deepEqual(f.sent, ['hello']);
-});
-
-test('typing: the text goes when the instance has it, stays when it has not, and what was typed since is kept', async () => {
-  let done;
-  const f = field({ answer: () => new Promise((res, rej) => { done = { res, rej }; }) });
-  f.keys.submit();
-  assert.deepEqual(f.sent, [], 'an empty field');
-  f.text = 'one';
-  f.keys.submit();
-  f.keys.submit();
-  assert.deepEqual([f.sent, f.text], [['one'], 'one'], 'not twice');
-  f.text = 'one tw';
-  f.keys.start();
-  done.res();
-  await settled();
-  assert.equal(f.text, 'one tw', 'a word that is composed is not touched');
-  f.text = 'one two';
-  f.keys.end();
-  assert.equal(f.text, ' two');
-  f.keys.submit();
-  done.rej(new Error('no_field'));
-  await settled();
-  assert.equal(f.text, ' two');
-  f.keys.submit();
-  assert.deepEqual(f.sent, ['one', ' two', ' two']);
-});
-
-test('typing: a second text that is sent while the first is on its way goes after it, unless that one fails', async () => {
-  const calls = [];
-  const f = field({ answer: () => new Promise((res, rej) => calls.push({ res, rej })) });
-  f.text = 'one';
-  f.keys.submit();
-  f.text = 'one two';
-  f.keys.submit();
-  assert.deepEqual(f.sent, ['one']);
-  calls[0].res();
-  await settled();
-  assert.deepEqual([f.sent, f.text], [['one', ' two'], ' two']);
-  f.keys.submit(); // the same text once more: nothing is left of it when it has arrived
-  calls[1].res();
-  await settled();
-  assert.deepEqual([f.sent, f.text], [['one', ' two'], '']);
-  f.text = 'three';
-  f.keys.submit();
-  f.text = 'three four';
-  f.keys.submit();
-  calls[2].rej(new Error('no_field'));
-  await settled();
-  assert.deepEqual([f.sent.length, f.text], [3, 'three four'], 'it says why, and nothing is sent by itself');
-  f.keys.submit();
-  assert.deepEqual(f.sent.at(-1), 'three four');
-});
 
 // ---- the cards
 

@@ -41,6 +41,7 @@ type Outcome struct {
 	Synced           bool
 	Seconds          float64
 	UnverifiedPID    uint32
+	SystemCrashed    bool
 }
 
 // Execute selects the current target, applies the existing expected-process
@@ -125,6 +126,7 @@ func Execute(ctx context.Context, log *logx.Logger, req StopRequest, fx StopEffe
 	}
 	ops := fx.Ops(ctx, p, trace)
 	ops.Trace = trace
+	ops.OnCrash = func() { res.SystemCrashed = true }
 	if prepare := ops.Prepare; prepare != nil {
 		ops.Prepare = func() (string, string) {
 			state, problem := prepare()

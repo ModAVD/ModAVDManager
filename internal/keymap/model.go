@@ -19,7 +19,10 @@ const (
 	maxName        = 128
 )
 
-const ldPlayerJoystickAction = "ldPlayerJoystick"
+const (
+	ldPlayerJoystickAction = "ldPlayerJoystick"
+	swipeToCursorAction    = "swipeToCursor"
+)
 
 // Document holds the settings requested by the user. The emulator tracks
 // the revision it has actually applied separately.

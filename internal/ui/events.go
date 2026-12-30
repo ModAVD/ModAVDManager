@@ -120,7 +120,7 @@ func (h *hub) requestRefresh() {
 	}
 }
 
-// hostMemory is the memory of this computer, for the page's status line; only where the system says it (Windows).
+// hostMemory is the memory of this computer, for the page's status line; only where the system says it.
 type hostMemory struct {
 	Total     uint64 `json:"total_bytes"`
 	Available uint64 `json:"available_bytes"`
@@ -223,7 +223,8 @@ func (s *server) pollLoop() {
 		select {
 		case <-s.ctx.Done():
 			return
-		case <-t.C:
+		case now := <-t.C:
+			s.shots.expireIdle(now)
 		case <-s.hub.refresh:
 		}
 		if s.hub.count() == 0 && !s.phone.Watching() {

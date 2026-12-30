@@ -64,7 +64,10 @@ var failures = []string{errs.PrecheckFailed, errs.NotReady, errs.PortConflict, e
 var failureSubResults = map[string][]string{
 	errs.LaunchFailed: {
 		errs.HypervisorAccessDenied,
+		errs.GraphicsDriverTooOld,
+		errs.GraphicsCardTooOld,
 		errs.BootResultLaunchSpawnFailed,
+		errs.BootResultEmulatorCrashedBeforeBoot,
 		errs.BootResultEmulatorExitedBeforeBoot,
 		errs.BootResultEmulatorExitedDuringSetup,
 		errs.BootResultKernelSUSetupFailed,

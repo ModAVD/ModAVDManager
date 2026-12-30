@@ -246,7 +246,7 @@ beforeEach(async () => {
   for (const i of [0, 1, 2, 3]) edits.discard(i);
   for (const x of collect({}).filter((q) => q.key.startsWith('told'))) dropReceipt(Number(x.key.slice(4)));
   Object.assign(S, { jobs: new Map(), pending: {}, check: null, conn: 'open', info: null, components: { kernelsu: { install_supported: true, ready: true } }, proxyMarks: {} });
-  Object.assign(server, { sent: [], refuse: {}, answer: { 'GET /api/instances/0/keymap': { enabled: true, activeProfileId: 'a', profiles: [{ id: 'a', name: '基建' }] } } });
+  Object.assign(server, { sent: [], refuse: {}, answer: { 'GET /api/boss-keys': { supported: true, taken: [] }, 'GET /api/instances/0/keymap': { enabled: true, activeProfileId: 'a', profiles: [{ id: 'a', name: '基建' }] } } });
   opened = null;
   steps.length = 0;
   document.activeElement = app;
@@ -397,6 +397,15 @@ test('后台运行 and 打开窗口: the window of an Android 17 instance goes a
   assert.ok(!quickRows(S.list.instances[1]).some((x) => x.key === 'window'), 'Android 14 cannot');
   S.list.arrange_windows_supported = false;
   assert.equal(row(), undefined, 'only on Windows');
+});
+
+test('老板键: on Windows also without a tray icon for an instance that has one, else where the manager has them', async () => {
+  await show(next(0), next(1, { boss_key: '' }));
+  const there = (boss) => S.list.instances.map((x) => moreRows(x, { boss }).some((row) => row.key === 'boss'));
+  for (const [capabilities, has] of [[undefined, true], [{ windows_features: true }, true], [{ windows_features: false }, false]]) { // undefined: an older back end
+    S.list = { ...S.list, capabilities };
+    assert.deepEqual([there(null), there(true), there(false)], [[has, false], [true, true], [has, false]], JSON.stringify(capabilities));
+  }
 });
 
 test('Android 14: KernelSU, Play Store and OpenGL ES instead of what only the new one has', async () => {
@@ -1478,4 +1487,35 @@ test('host GPU: an empty list is not a failed probe, and a failed probe says why
   await pick('显卡', 'auto');
   await click(button('保存'));
   assert.deepEqual(patches(), [[0, { host_gpu: 'auto' }]]);
+});
+
+test('graphics backend: there where it is declared and KernelSU is ready for OpenGL, and one that is set can be taken back', async () => {
+  S.info = {};
+  const linux = (config) => next(0, { engine_caps: { ...NEXT, graphics_backends: ['vulkan', 'opengl'] }, config });
+  const open = async (instance, options) => {
+    server.sent.length = 0;
+    server.answer['GET /api/instances/0/device-options'] = { profile_available: false, device_profiles: [], ...options };
+    closePane();
+    await show(instance);
+    openPane({ id: 0 });
+    await settle();
+  };
+  await open(next(0), { opengl_available: true });
+  assert.equal(line(T.set.gfx), undefined, 'not declared');
+  await open(linux({}), { opengl_available: true });
+  assert.equal(line(T.set.gfx), undefined, 'this instance has no choice');
+  await open(linux({ graphics_backend: 'vulkan' }), {});
+  assert.equal(line(T.set.gfx), undefined, 'only one to choose from');
+
+  await open(linux({ graphics_backend: 'vulkan' }), { opengl_available: true });
+  assert.deepEqual(values(control(T.set.gfx)), ['vulkan', 'opengl']);
+  await pick(T.set.gfx, 'opengl');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { graphics_backend: 'opengl' }]]);
+
+  await open(linux({ graphics_backend: 'opengl' }), {});
+  assert.equal(control(T.set.gfx).value, 'opengl');
+  await pick(T.set.gfx, 'vulkan');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { graphics_backend: 'vulkan' }]]);
 });

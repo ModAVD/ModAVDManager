@@ -12,6 +12,7 @@ import (
 	"modavd/internal/emu/shutdown"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/guestctl"
 	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -97,6 +98,12 @@ func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) shutdow
 			return nil
 		},
 		Alive: alive,
+		Direct: func() *shutdown.Direct {
+			if !packaged {
+				return nil
+			}
+			return m.directStop(ctx, i, waitExit)
+		},
 		ForceKill: func(wait time.Duration) error {
 			return qemuKill{
 				alive:    alive,
@@ -126,6 +133,53 @@ func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) shutdow
 		}
 	}
 	return ops
+}
+
+// directProbe is how long the guest may take to answer at all. It looks for a client five times a second.
+const directProbe = 1500 * time.Millisecond
+
+// directStop is the way to instance i's guest without adb, nil when nothing answers there: an instance started by an
+// older version, one without KernelSU, or a guest that is not up yet. The connection ends with ctx or qemu.
+func (m *Manager) directStop(ctx context.Context, i int, waitExit func(time.Duration) bool) *shutdown.Direct {
+	c, err := guestctl.Dial(ctx, guestctl.Find(m.Root.Dir, i))
+	if err == nil {
+		if _, err = c.Call(ctx, guestctl.Status, directProbe); err != nil {
+			c.Close()
+		}
+	}
+	if err != nil {
+		m.Log.Debugf("实例 %d 没有不经 adb 的关机通道: %v", i, err)
+		return nil
+	}
+	return &shutdown.Direct{
+		Home: func(timeout time.Duration) (bool, string) {
+			r, err := c.Call(ctx, guestctl.Home, timeout)
+			if err != nil {
+				return false, err.Error()
+			}
+			return r["home"] == "app", ""
+		},
+		Sync: func(timeout time.Duration) (bool, string) {
+			if _, err := c.Call(ctx, guestctl.Sync, timeout); err != nil {
+				return false, err.Error()
+			}
+			return true, ""
+		},
+		Shutdown: func(timeout time.Duration) string {
+			r, err := c.Shutdown(ctx, timeout)
+			if err != nil {
+				return err.Error()
+			}
+			m.Log.Debugf("实例 %d 的安卓开始关机（%s）", i, r["via"])
+			if r["framework"] == "silent" {
+				m.Log.Warnf("ModAVD 实例 %d 的安卓系统没有及时响应关机，已直接关闭。数据盘会正常关闭，但应用最后的更改可能没有保存", i)
+			}
+			return ""
+		},
+		WaitExit: func(d time.Duration) { waitExit(d) },
+		Crashed:  c.Crashed,
+		Close:    c.Close,
+	}
 }
 
 // qemuKill are the side effects of AUTO-MAS _force_kill on one qemu, separated for tests: alive (Process.Alive), kill

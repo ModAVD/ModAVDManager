@@ -6,11 +6,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/ui"
+	"modavd/internal/update"
 )
 
 func TestLinuxDisplayPolicy(t *testing.T) {
@@ -107,23 +110,55 @@ func TestLinuxBrowserRequiresPrivateLocalState(t *testing.T) {
 func TestLinuxWindowModes(t *testing.T) {
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "wayland-test")
+	plain, withFlutter := &root.Root{Dir: t.TempDir()}, &root.Root{Dir: t.TempDir()}
+	exe := filepath.Join(withFlutter.Dir, "ui", "flutter", "modavd_fluent")
+	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if flutterUI(withFlutter) != "" {
+		t.Error("a FlutterUI that cannot be run")
+	}
+	if err := os.Chmod(exe, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if flutterUI(withFlutter) != exe || flutterUI(plain) != "" {
+		t.Error("FlutterUI of the package not found")
+	}
+	inst := &instance{path: filepath.Join(t.TempDir(), "ui.json")}
+	pkg := update.NewLinuxUpdate(withFlutter, nil)
+	if openDesktop(plain, inst, true, pkg, logx.Nop()) != nil || openDesktop(withFlutter, inst, true, pkg, logx.Nop()) == nil {
+		t.Error("the front end does not follow the package")
+	}
+	// FlutterUI refuses a manager that is not the root's own and would wait for another one forever
+	if useDesktop(withFlutter, false, false, false) || openDesktop(withFlutter, inst, false, pkg, logx.Nop()) != nil {
+		t.Error("a manager from another folder opens FlutterUI")
+	}
 	for _, tc := range []struct {
+		r       *root.Root
 		args    []string
 		desktop bool
 	}{
-		{nil, newDesktop != nil},
-		{[]string{"--browser"}, false},
-		{[]string{"--no-window"}, false},
-		{[]string{"--browser", "--no-window"}, false},
+		{plain, nil, false},
+		{withFlutter, nil, true},
+		{withFlutter, []string{"--browser"}, false},
+		{withFlutter, []string{"--no-window"}, false},
+		{withFlutter, []string{"--browser", "--no-window"}, false},
 	} {
 		var out reported
 		a, _, ok := parseArgs(tc.args, out.report)
-		if !ok || useDesktop(a.noWindow, a.browser) != tc.desktop {
+		if !ok || useDesktop(tc.r, true, a.noWindow, a.browser) != tc.desktop {
 			t.Errorf("mode %v, parsed %+v, reports %v", tc.args, a, out.msgs)
+		}
+		// an update opens the manager again the way it was started
+		if got := reopenArgs(tc.r, a, logx.Nop()); got == nil || !slices.Equal(got.Args, append([]string{"--root", tc.r.Dir}, tc.args...)) {
+			t.Errorf("reopen %+v, want %q", got, tc.args)
 		}
 	}
 	t.Setenv("WAYLAND_DISPLAY", "")
-	if useDesktop(false, false) {
+	if useDesktop(withFlutter, true, false, false) {
 		t.Fatal("headless manager requested a desktop window")
 	}
 }

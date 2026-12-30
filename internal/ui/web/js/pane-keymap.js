@@ -12,7 +12,7 @@ import { section, line, choice, tip, entries, question, gate, showIn } from './p
 import { toastError } from './ui.js';
 import { inspectBindings } from './keymap-bindings.js';
 import { state, option, roam, minis, fold, moreButton, keyPicture, told, toldFile, attempt, undoing } from './keymap-parts.js';
-import { keymapOf, inUse, byId, same, usesBack, usesMacros, misfit, reference, freeName, isThere, useScheme, useAgain, addedTo, without, swap, applied,
+import { keymapOf, inUse, byId, same, usesBack, usesCursorSwipe, needsLiveSelection, usesMacros, misfit, reference, freeName, isThere, useScheme, useAgain, addedTo, without, swap, applied,
   download, fileName, MOST, MAX_FILE } from './keymap.js';
 
 const isNext = (inst) => inst?.engine === 'next';
@@ -28,11 +28,12 @@ function stateOf(k, inst) {
   const drawn = run?.state === 'active' && byId(doc.profiles, run.activeProfileId); // the one the window has
   if (!use) return drawn ? wrong(T.keymap.still(drawn.name), T.keymap.off) : { tone: 'idle', title: T.keymap.off };
   const name = i18n.quote(use.name);
+  if (!isNext(inst) && usesCursorSwipe(use)) return wrong(T.keymap.lockedOld, name);
   if (inst.status !== 'online') return { tone: 'idle', title: name, text: T.keymap.boot };
   if (isBare(inst)) return { tone: 'idle', title: name, text: T.keymap.winLater };
   const good = { tone: 'ok', title: T.keymap.using(use.name), text: T.keymap.keys(use.bindings.length) };
   if (!isNext(inst) || applied(k)) return good; // the window of Android 14 does not say
-  if (!run) return caps && caps.source !== 'offline' && (usesBack(use) || usesMacros(use)) ? wrong(T.keymap.oldWin, name) : { tone: 'idle', title: name, text: T.keymap.unsure };
+  if (!run) return caps && caps.source !== 'offline' && (needsLiveSelection(use) || usesMacros(use)) ? wrong(T.keymap.oldWin, name) : { tone: 'idle', title: name, text: T.keymap.unsure };
   if (run.state === 'active') return wrong(drawn && drawn.id !== use.id ? T.keymap.still(drawn.name) : T.keymap.later, name);
   return wrong(run.state === 'unsupported' ? T.keymap.oldWin : T.keymap.run[run.state] || T.keymap.unsure, name);
 }
@@ -117,10 +118,10 @@ export const keymap = {
       });
     }
     // switched off, but still selected: an older window could not read the document then
-    const cleared = () => !k.doc.enabled && isNext(ctx.inst()) && usesBack(byId(k.doc.profiles, k.doc.activeProfileId));
+    const cleared = () => !k.doc.enabled && isNext(ctx.inst()) && needsLiveSelection(byId(k.doc.profiles, k.doc.activeProfileId));
 
     // ---- the tools of the one that is opened: one set of them, it lies under its row
-    const facts = [tip(), tip(), tip()];
+    const facts = [tip(), tip(), tip(), tip()];
     const acts = minis();
     const ask = question(() => { doing = ''; draw(); focusMore(); }, () => void remove());
     const nameIn = h('input', { class: 'input', maxlength: '128', autocomplete: 'off', spellcheck: 'false', 'aria-label': T.keymap.name });
@@ -337,14 +338,14 @@ export const keymap = {
       const inst = ctx.inst();
       const upgrade = x.schemaVersion === 2 && k.doc.schemaVersion !== 2;
       checking = { ...x, over, said, upgrade };
-      const plain = !upgrade && !blockedBy(checking) && x.profiles.length <= 1 && !x.profiles.some((p) => (isNext(inst) && usesBack(p)) || misfit(p, inst.config));
+      const plain = !upgrade && !blockedBy(checking) && x.profiles.length <= 1 && !x.profiles.some((p) => (isNext(inst) && needsLiveSelection(p)) || misfit(p, inst.config));
       if (plain) { await bring(); return true; }
       const fact = (words) => words && h('p', { class: 'tip', text: words });
       check.replaceChildren(h('b', { text: over ? T.keymap.checkOver(over.name) : T.keymap.checkNew }),
         ...x.profiles.map((p) => h('div', { class: 'km-found' },
           h('div', { class: 'km-two' }, h('span', { class: 'line-name' }, h('span', { text: p.name }), h('small', { text: T.keymap.size(p.bindings.length, p.viewport.width, p.viewport.height) })),
             p.bindings.length > 0 && btn('btn btn-sm', T.keymap.points, () => inspectBindings(p, x.macros))),
-          fact(isNext(inst) && usesBack(p) && T.keymap.back), fact(misfit(p, inst.config) && T.keymap.fit))),
+          fact(isNext(inst) && usesBack(p) && T.keymap.back), fact(usesCursorSwipe(p) && T.keymap.cursorHint), fact(misfit(p, inst.config) && T.keymap.fit))),
         ...x.macros.map((m) => h('div', { class: 'km-found' }, h('span', { class: 'line-name' }, h('span', { text: m.name }), h('small', { text: macroInfo(m) })))),
         fact(over && inUse(k.doc)?.id === over.id && T.keymap.checkUse) || '', fact(upgrade && T.keymap.upgrade) || '', checkOff.el,
         h('div', { class: 'km-answer' }, btn('btn', T.act.cancel, drop), checkYes));
@@ -359,6 +360,7 @@ export const keymap = {
       const is17 = isNext(ctx.inst());
       if (schemaVersion === 2 && !k.canMacro(macros.some((m) => m.onRelease) || !!k.doc.macros?.some((m) => m.onRelease))) return !is17 ? T.keymap.noMacro : hasWindow() ? T.keymap.oldWin : T.keymap.openMacro;
       if (profiles.some(usesBack) && !k.canBack()) return !is17 ? T.keymap.lockedOld : hasWindow() ? T.keymap.oldWin : T.keymap.openBack;
+      if (profiles.some(usesCursorSwipe) && !k.canCursorSwipe()) return !is17 ? T.keymap.lockedOld : hasWindow() ? T.keymap.oldWin : T.keymap.openCursor;
       return '';
     }
     async function bring() {
@@ -398,7 +400,7 @@ export const keymap = {
       await attempt(async () => {
         try { await k.post('restore-v1', off ? { params: { disabled: 1 } } : {}); } catch (e) {
           if (off || e.details?.reason !== 'restore_requires_disable') throw e;
-          restoring = 'off'; // the window cannot say that it knows 返回: with the mapping off, or not now
+          restoring = 'off'; // the window did not confirm support for the selected profile
           return draw();
         }
         told('undo', off ? T.keymap.v1DoneOff : T.keymap.v1Done);
@@ -459,6 +461,7 @@ export const keymap = {
         facts[0].set(omitted ? T.keymap.omitted(omitted) : '');
         facts[1].set(is17 && usesBack(p) ? T.keymap.back : '');
         facts[2].set(misfit(p, inst.config) && p.id !== use?.id ? T.keymap.fit : '');
+        facts[3].set(usesCursorSwipe(p) ? T.keymap.cursorHint : '');
         acts.set(toolsOf(p));
         showIn(naming, doing === 'rename');
         if (doing !== 'rename') nameBad.set('');

@@ -602,6 +602,10 @@ test('a file that is too large for GitHub, and an export that failed', async () 
     assert.equal(boxes()[0][0], tone);
   }
   assert.match(boxes()[0][2], /超过 GitHub 附件 25 MB 的上限/);
+  for (const [folder, said] of [[undefined, /^已保存到桌面，/], ['/home/bob', /^已保存到「\/home\/bob」，/]]) {
+    await task('j7', 'collect-info', -1, 'done', { result: { zip_path: '/home/bob/a.zip', folder, zip_bytes: 1 } });
+    assert.match(boxes()[0][2], said);
+  }
   await task('j7', 'collect-info', -1, 'failed', { error: { message: '无法写入桌面' } });
   assert.deepEqual([boxes()[0].slice(0, 2), acts()[0]], [['err', '导出失败'], '重试']);
   assert.match(boxes()[0][2], /^无法写入桌面\n/);
@@ -1460,4 +1464,192 @@ test('the remote access module: a refusal is said, one that has changed is impor
   assert.equal(text('p', one('.ask', mine)), T.comp.modAskOut);
   await click(button(T.comp.modOut, one('.ask', mine)));
   assert.deepEqual([S.phone.remote, all('button', one('.line', mine)).map((x) => bare(x.textContent))], [undefined, [T.comp.modSrc, T.comp.file]]);
+});
+
+// ---- the same pages on other computers: what a page offers is what the back end declares
+const on = (name, more = {}) => {
+  const { root, info, caps } = p.HOSTS[name];
+  S.info = { ...S.info, bug_report_supported: name === 'windows', ...info, ...more.info };
+  if (!info.window_start) delete S.info.window_start;
+  return (...list) => p.show(...list.map((x) => ({ ...x, engine_caps: x.engine === 'next' ? { ...x.engine_caps, ...caps, ...more.caps } : x.engine_caps })))
+    .then(() => { S.list = { root: 'X:\\ModAVD', instances: S.list.instances, preview_engines: true, engines: [{ kind: 'next' }], ...root, ...(root.capabilities && { capabilities: { ...root.capabilities, ...more.capabilities } }) }; notify(); return settle(); });
+};
+const FRAMES = { frame_generation: { supported: true, runtimes: [{ id: 'fsr', name: 'AMD FSR', version: '1', ready: true, download_bytes: 1 }] } };
+const PICTURE = { frame_generation: 'off', frame_multiplier: 2, super_resolution: 'off' };
+
+test('组件 without virtualization: the steps of Windows on Windows only, elsewhere the advice of the check', async () => {
+  for (const [name, steps] of [['older', 2], ['windows', 2], ['linux', 0], ['macos', 0]]) {
+    closePane();
+    await on(name)(next(0));
+    S.check = check({ items: { acceleration: { ...NO_VIRT, reason: '硬件虚拟化（KVM）不可用', advice: '请确认已启用 KVM' } } });
+    openComponents();
+    await settle();
+    assert.equal(all('.ways li').length, steps, name);
+    const said = collect({}).find((x) => x.key === 'root');
+    if (steps) assert.deepEqual([boxes().length, said.title, said.text], [1, T.strip.noVirt, T.strip.virtWhy], name);
+    else assert.deepEqual([boxes()[1], said.title, said.text], [['err', '硬件虚拟化', '硬件虚拟化（KVM）不可用\n请确认已启用 KVM'], T.strip.notReady, '硬件虚拟化（KVM）不可用\n请确认已启用 KVM'], name);
+  }
+});
+
+test('组件: a download only where the manager can fetch the files, also without words about putting them there by hand', async () => {
+  for (const [name, more, there] of [['older', {}, true], ['windows', {}, true], ['macos', {}, true], ['linux', {}, false], ['macos', { capabilities: { components_fetch: false } }, false]]) {
+    closePane();
+    await on(name, more)(next(0));
+    S.check = check(NO_IMAGE);
+    openComponents();
+    await settle();
+    assert.equal(!!button('下载组件'), there, name);
+    openComponentFetch({ engine: 'next' });
+    await settle();
+    assert.equal(paneAt().page, there ? 'lic' : '', name);
+  }
+});
+
+test('the runtimes of 补帧 and the settings with them: on Windows only', async () => {
+  for (const [name, there] of [['older', true], ['windows', true], ['linux', false], ['macos', false]]) {
+    closePane();
+    await on(name)(next(0, { config: PICTURE }));
+    S.components = { ...FILES, ...FRAMES };
+    server.answer['GET /api/components'] = S.components;
+    openComponents();
+    await settle();
+    assert.equal(!!row('AMD FSR'), there, name);
+    openPane({ id: 0 });
+    await settle();
+    assert.equal(groups().includes('窗口画面'), there, name);
+  }
+});
+
+test('问题反馈: without an export the folder of the logs, without a desktop not even that', async () => {
+  for (const [name, more, logs, folder] of [['older', {}, true, false], ['windows', {}, true, false], ['macos', {}, true, false], ['linux', {}, true, false],
+    ['linux', { capabilities: { reports: false } }, false, true], ['linux', { capabilities: { reports: false, open_folders: false } }, false, false]]) {
+    closePane();
+    await on(name, more)(next(0));
+    openFeedback();
+    await settle();
+    assert.deepEqual([button('导出日志'), row('复制配置信息'), row('包含的实例')].map(Boolean), [logs, logs, logs], name);
+    assert.deepEqual([!!row('打开日志文件夹'), !!row('查看反馈方法')], [folder, true], name);
+    assert.equal(all('.tip').some((x) => x.textContent === T.feed.before), logs, name);
+  }
+  closePane();
+  await on('linux', { capabilities: { reports: false } })(next(0));
+  openFeedback();
+  await settle();
+  await click(row('打开日志文件夹'));
+  assert.deepEqual(posts().at(-1), ['/api/open', { what: 'logs' }]);
+});
+
+// a Linux package: the manager in it installs the exact package that the check found
+const LINUX = { linux_package: true, package_id: '' };
+
+test('更新: a Linux package, without what needs a saved secret', async () => {
+  await on('linux')(next(0));
+  server.answer['POST /api/update/check'] = () => ({ ...S.update, ...NEWER, package_id: 'v0.58.0@digest' });
+  await openSettings(LINUX);
+  await settle();
+  assert.deepEqual(boxes(), [['ok', '可更新到 0.58.0', '当前版本 0.57.0，更新包大小 338 MB']]);
+  // the source, and the CDK or token for it, are what is missing; the rest is there
+  assert.deepEqual([row('更新源'), one('.field-row input[type="password"]'), row('CDK')], [undefined, null, undefined]);
+  assert.deepEqual([row('更新通道'), row('更新代理'), row('GitHub 下载镜像')].map(Boolean), [true, true, true]);
+  server.answer['POST /api/update/apply'] = { id: 'j120', kind: 'update', index: -1, state: 'running', created_at: at(1) };
+  await click(button('更新'));
+  assert.deepEqual(posts().at(-1), ['/api/update/apply', { confirmed: [], package_id: 'v0.58.0@digest' }]);
+  await drop('j120');
+  // a check that failed offers nothing old
+  await openSettings({ ...LINUX, update_available: false, latest_version: '', error: { message: '请先关闭 modavd mcp（pid 12）', advice: '' } });
+  assert.deepEqual([button('更新'), acts()], [undefined, ['重试']]);
+  S.update.error = null;
+});
+
+test('更新: a Linux root that is no package is up to the user, with the reason', async () => {
+  await on('linux')(next(0));
+  Object.assign(S.update, { ...LINUX, can_install: false, updatable: false, current_version: '', not_updatable_reason: '这个根目录不是整包', advice: '请手动替换' });
+  server.sent.length = 0;
+  openManagerSettings();
+  await settle();
+  assert.deepEqual([boxes(), acts(), posts()], [[['idle', '此安装需要手动更新', '这个根目录不是整包\n请手动替换']], [], []]);
+  assert.deepEqual([all('.radios'), row('更新源'), row('更新通道'), row('更新代理'), row('GitHub 下载镜像'), button('保存')], [[], undefined, undefined, undefined, undefined, undefined]);
+  assert.deepEqual(groups(), ['更新', '颜色', '通用', '存储空间']);
+});
+
+test('更新: where the manager cannot update nothing is asked and nothing is offered but the words', async () => {
+  await on('macos', { capabilities: { update: false } })(next(0));
+  server.sent.length = 0;
+  openManagerSettings();
+  await settle();
+  assert.deepEqual([boxes(), acts()], [[['idle', '此平台需要手动更新', '当前版本 0.57.0']], []]);
+  assert.deepEqual(posts(), []);
+  assert.deepEqual([all('.radios'), row('更新源'), row('更新通道'), row('更新代理'), row('GitHub 下载镜像'), button('保存')], [[], undefined, undefined, undefined, undefined, undefined]);
+  notify(); // whatever comes later
+  await settle();
+  assert.equal(row('更新源'), undefined);
+  assert.deepEqual(groups(), ['更新', '颜色', '通用', '存储空间']);
+  for (const name of ['older', 'windows', 'macos']) {
+    closePane();
+    await on(name)(next(0));
+    server.sent.length = 0;
+    openManagerSettings();
+    await settle();
+    assert.deepEqual([posts().map(([path]) => path), !!row('更新源'), !!row('更新代理')], [['/api/update/check'], true, true], name);
+  }
+});
+
+test('更新: a manager that cannot install says what the server found, not that the network is to blame', async () => {
+  await on('macos')(next(0));
+  await openSettings({ can_install: false, error: { code: 'update_unavailable', message: '最近的发布里没有本机能用的整包', advice: '' } });
+  assert.deepEqual([boxes(), acts()], [[['err', '无法检查更新', '最近的发布里没有本机能用的整包']], ['重试']]);
+  S.update.error = null;
+});
+
+test('folders: a button for them only where the manager can open one', async () => {
+  for (const [name, more, there] of [['older', {}, true], ['windows', {}, true], ['linux', {}, true], ['macos', {}, true], ['linux', { capabilities: { open_folders: false } }, false]]) {
+    closePane();
+    await on(name, more)(next(0, { path: 'X:\\a.avd' }));    openPane({ id: 0 });
+    await settle();
+    assert.equal(!!button('打开文件夹'), there, name);
+    openPane({ id: 0, page: 'info' });
+    await settle();
+    assert.equal(!!button('打开文件夹'), there, name);
+    openManagerSettings();
+    await settle();
+    assert.equal(!!button('打开安装位置'), there, name);
+  }
+});
+
+test('the settings of an instance: what each computer can do with it', async () => {
+  const seen = {};
+  for (const name of ['older', 'windows', 'linux', 'macos']) {
+    closePane();
+    await on(name)(next(0, ON));
+    openPane({ id: 0 });
+    await settle();
+    seen[name] = ['后台运行', '强制关机', '显示帧率', '机型', '应用 root 权限', '应用代理', '复制实例'].filter((x) => button(x) || row(x));
+  }
+  assert.deepEqual(seen, {
+    older: ['后台运行', '强制关机', '显示帧率', '机型', '应用 root 权限', '应用代理', '复制实例'],
+    windows: ['后台运行', '强制关机', '显示帧率', '机型', '应用 root 权限', '应用代理', '复制实例'],
+    linux: ['后台运行', '强制关机', '显示帧率', '机型'],
+    macos: ['后台运行'],
+  });
+  assert.ok(button('删除'));
+  // a device that came with a copied instance can be taken back
+  await on('macos')(next(0, { config: { device_profile: 'pixel-9' } }));
+  assert.ok(row('机型'));
+});
+
+test('the window of a running instance: opened where its program is there, closed also when it has gone since', async () => {
+  const shown = async (name, more, window) => {
+    closePane();
+    await on(name, more)(next(0, { ...ON, window }));
+    openPane({ id: 0 });
+    await settle();
+    return ['后台运行', '打开窗口'].filter((x) => button(x)).join();
+  };
+  for (const name of ['older', 'windows', 'linux', 'macos']) assert.deepEqual([await shown(name, {}, true), await shown(name, {}, false)], ['后台运行', '打开窗口'], name);
+  for (const name of ['linux', 'macos']) assert.deepEqual([await shown(name, { info: { window_start: false } }, true), await shown(name, { info: { window_start: false } }, false)], ['后台运行', ''], name);
+  const none = { caps: { window_show: false, window_detach: false } };
+  assert.deepEqual([await shown('linux', none, true), await shown('linux', none, false)], ['', ''], 'no display');
+  // off, 后台开机 is there everywhere
+  await on('macos')(next(0));
+  assert.ok(button('后台开机'));
 });

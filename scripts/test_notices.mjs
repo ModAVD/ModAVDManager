@@ -448,6 +448,26 @@ test('an instance that stopped answering, unless it is being shut down', () => {
   assert.deepEqual(all(later + 30000).map((q) => q.k), ['busy']);
 });
 
+test('it cannot be shut down by force: only waiting is offered', () => {
+  const now = Date.now();
+  show(online(1, '主号', { busy: 'stopping', closing_itself: true, started_at: 'mac', engine: 'next', engine_caps: { known: true, force_stop: false } }));
+  all(now);
+  const [x] = all(now + 13000);
+  assert.deepEqual([x.acts.map((a) => a.text), x.text], [['继续等待'], '安卓系统已停止响应，可以继续等待']);
+});
+
+test('logs and folders are offered only where the manager can export and open them', () => {
+  show(inst(1, '主号'), inst(2, '旧的', { legacy_next_image: true }));
+  failed('start', 1, { code: 'launch_failed', message: 'emulator.exe 退出' });
+  const seen = () => all().map((x) => [x.acts.map((a) => a.text), x.text.includes('导出日志')]);
+  const before = [[['导出日志', '重新开机', '查看详情'], true], [['打开文件夹', '新建实例', '删除'], false]];
+  assert.deepEqual(seen(), before);
+  S.list.capabilities = { reports: true, open_folders: true };
+  assert.deepEqual(seen(), before);
+  S.list.capabilities = { reports: false, open_folders: false };
+  assert.deepEqual(seen(), [[['重新开机', '查看详情'], false], [['新建实例', '删除'], false]]);
+});
+
 test('software rendering is news only where the driver is to blame', () => {
   const soft = (more) => online(1, '主号', { software_renderer: true, ...more });
   for (const [more, n] of [[{}, 1], [{ renderer_stale: true }, 0], [{ engine: 'next', gpu_mode: 'software' }, 0], [{ status: 'offline' }, 0]]) {
@@ -593,6 +613,7 @@ test('a shutdown is worth a word only when it was not a normal one', () => {
   assert.deepEqual(brief(end('stop', 1, { result: { method: 'sync_kill', synced: true } }))[2], '安卓系统未能正常关机，数据已保存');
   assert.match(end('stop', 1, { result: { method: 'sync_kill', synced: false } }).text, /可能丢失/);
   assert.match(end('stop', 1, { result: { method: 'console_kill' } }).text, /可能丢失/);
+  assert.deepEqual(brief(end('stop', 1, { result: { method: 'graceful', synced: true, system_crashed: true } })), ['warn', '「主号」已关机', '安卓系统在关机途中崩溃，最后的更改可能未保存', ['查看详情']]);
 });
 
 test('other tasks name the instance and what came of it', () => {

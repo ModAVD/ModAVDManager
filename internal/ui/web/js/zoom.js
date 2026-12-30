@@ -6,13 +6,19 @@
 import { T } from './copy.js';
 import { h, icon, btn, attr } from './dom.js';
 import { S, instance, update } from './store.js';
+import { canShowWindow } from './enginecaps.js';
 import { livePicture } from './live.js';
 import { previewFPS, previewFPSChoices, choosePreviewFPS } from './pagestate.js';
 import { toast } from './ui.js';
+import { makeOutbox, CANCELED } from './outbox.js';
+import { makeTyping } from './typing.js';
+import { makeFingers } from './fingers.js';
 import * as A from './actions.js';
 
 // The cards are moving to other places: for this long a click is the second one of a double click, meant for what was there.
 const QUIET_MS = 400;
+const SAY_MS = 5000; // the same reason why nothing can be typed is not said again before
+const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Home: 'line_start', End: 'line_end', Delete: 'delete' };
 
 let host = null;
 let at = null; // the number of the large one
@@ -120,6 +126,14 @@ export function ratioOf(inst, c) {
   return cfg.orientation === 'portrait' ? 9 / 16 : 16 / 9;
 }
 
+// Each instance has one for good: what was typed before the picture was put away arrives before anything that is done after it
+// has been opened again.
+const boxes = new Map();
+function boxOf(i) {
+  if (!boxes.has(i)) boxes.set(i, makeOutbox());
+  return boxes.get(i);
+}
+
 // ---- what only the large card has. dress is called with every card before it is drawn, so whatever made another one the
 // large one, or none, the parts are where they belong.
 export function dress(c) {
@@ -131,22 +145,32 @@ export function dress(c) {
     const b = btn('key', icon(name), () => { if (b.getAttribute('aria-disabled') !== 'true') run(b); }, { title: text, 'aria-label': text });
     return b;
   };
-  // As on the phone, a tap or key must not overtake a swipe that is still being sent to Android.
-  let inputs = Promise.resolve();
+  // As on the phone, nothing overtakes what was done before it: a swipe that is still being sent, or typing for another field.
+  const box = boxOf(c.i);
   const send = (body) => {
     const current = live.inputGuard();
-    inputs = inputs.then(() => {
-      if (on?.live === live && c.acts.screen === 'tap' && current()) return A.input(c.i, body);
-    }).catch(() => {});
+    // A.input answers nothing when it has failed, and has said why
+    const run = async () => (on?.live === live && c.acts.screen === 'tap' && current() && (await A.input(c.i, body))) || CANCELED;
+    box.add({ kind: 'do', of: live, leads: true, run });
   };
-  const press = (name, text) => key(name, text, () => send({ type: 'key', key: name }));
+  // The new engine takes the fingers while they move, several at a time; for the others a gesture is sent when it is over.
+  const lively = () => S.info?.live_touch && instance(c.i)?.engine === 'next';
+  const fingers = makeFingers({
+    box,
+    send: (on, layout) => A.type(c.i, { type: 'touch', layout, fingers: on }),
+    failed: (e) => toast({ tone: 'info', title: e.status >= 400 && e.message ? e.message : T.stage.unsent }),
+  });
+  const typing = typingAt(c, live, box);
+  const press = (name, text) => key(name, text, () => { typing.reset(); send({ type: 'key', key: name }); });
   // while it runs a second click asks for nothing new
   const once = (run) => async (b) => {
     if (b.getAttribute('aria-busy')) return;
     attr(b, 'aria-busy', 'true');
     try { await run(c.i); } finally { attr(b, 'aria-busy', null); }
   };
-  const needs = [press('back', T.act.back), press('home', T.stage.home), press('recents', T.stage.recents), key('camera', T.stage.shot, once(A.saveShot))];
+  const needs = [press('back', T.act.back), press('home', T.stage.home), press('recents', T.stage.recents),
+    // without a touch screen Windows brings no screen keyboard, and the real one works after a tap on the picture
+    navigator.maxTouchPoints > 0 && key('keyboard', T.stage.keyboard, () => typing.open(true)), key('camera', T.stage.shot, once(A.saveShot))].filter(Boolean);
   const win = key('window', T.act.win, once(A.showWindow));
   const rate = S.info?.live_screenshots === false ? null : h('select', { class: 'choice preview-rate', title: T.stage.previewFPSNote,
     'aria-label': T.stage.previewFPS, onchange: () => choosePreviewFPS(Number(rate.value)) },
@@ -154,35 +178,136 @@ export function dress(c) {
   if (rate) rate.value = String(previewFPS());
   const keys = h('div', { class: 'card-keys' }, needs, win, rate);
   c.screen.insertBefore(live.el, c.sun);
+  c.screen.append(typing.el);
   const listeners = {
+    mousedown(e) { if (typing.active()) e.preventDefault(); }, // it keeps the focus
     pointerdown(e) {
-      if (c.acts.screen !== 'tap' || performance.now() < quiet || !live.press(e)) return;
+      if (c.acts.screen !== 'tap' || performance.now() < quiet) return;
+      if (lively()) {
+        if (e.button !== 0 || !live.state.drawn) return;
+        c.previewPress = true;
+        const at = live.spot(e);
+        if (!at) { if (!live.spot(e, true)) toast({ tone: 'info', title: T.stage.waitingRotation }); return; }
+        if (!fingers.down(e.pointerId, at.x, at.y, at.layout)) return;
+        c.screen.setPointerCapture(e.pointerId);
+        ripple(c.screen, e);
+        return;
+      }
+      if (!live.press(e)) return;
       c.previewPress = true; // its click must not become a card action if the screen state changes during the gesture
       c.screen.setPointerCapture(e.pointerId);
     },
-    pointermove: live.move,
+    pointermove(e) {
+      if (!fingers.has(e.pointerId)) { live.move(e); return; }
+      const at = c.acts.screen === 'tap' && live.spot(e, true);
+      if (at) fingers.move(e.pointerId, at.x, at.y);
+      else fingers.cancel();
+    },
     pointerup(e) {
+      if (fingers.has(e.pointerId)) {
+        fingers.up(e.pointerId);
+        if (!fingers.size) typing.open(false);
+        return;
+      }
       const point = live.release(e, () => toast({ tone: 'info', title: T.stage.waitingRotation }));
       if (!point || c.acts.screen !== 'tap') return;
       if (point.type === 'tap') ripple(c.screen, e);
       send(point);
+      typing.open(false);
     },
-    pointercancel: live.cancel,
-    lostpointercapture: live.cancel,
+    pointercancel(e) { fingers.up(e.pointerId); live.cancel(e); },
+    lostpointercapture(e) { fingers.up(e.pointerId); live.cancel(e); },
   };
   for (const [type, fn] of Object.entries(listeners)) c.screen.addEventListener(type, fn);
+  // minimized: what has not been sent is not made up for, as when the picture is put away
+  const hidden = () => { if (document.visibilityState !== 'visible') fingers.cancel(); };
+  document.addEventListener('visibilitychange', hidden);
   c.foot.insertBefore(keys, c.power.parentNode);
   c.live = live;
-  on = { c, live, keys, needs, win, rate, listeners };
+  on = { c, live, keys, needs, win, rate, listeners, typing, fingers, hidden };
+}
+
+// typingAt is the field behind the large picture that takes the keyboard: el, open(shown), active(), reset(), close(). After a tap on
+// the picture the keys go to Android; shown, the screen keyboard of Windows comes as well (a tablet has no other). A tap
+// alone does not bring it: it would cover the game.
+function typingAt(c, live, box) {
+  const el = h('textarea', { class: 'typing', tabindex: '-1', rows: '1', inputmode: 'none', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'aria-label': T.stage.typing });
+  let said = '';
+  let saidAt = 0;
+  const failed = (e) => {
+    const reason = e.details?.reason;
+    const title = reason === 'no_field' ? T.stage.noField : e.status >= 400 && e.message ? e.message : T.stage.unsent;
+    if (title === said && performance.now() - saidAt < SAY_MS) return;
+    [said, saidAt] = [title, performance.now()];
+    toast({ tone: 'info', title });
+  };
+  const keyboard = makeTyping({
+    value: () => el.value,
+    put(text) { if (el.value !== text) el.value = text; },
+    commit() { el.blur(); el.focus({ preventScroll: true }); },
+    box,
+    sender: () => ({
+      to: c.i,
+      send: (ops) => A.type(c.i, { type: 'typing', ops }),
+      over: () => A.type(c.i, { type: 'typing_end' }), // a window can have the instance's IME again
+    }),
+    failed,
+    lost: () => failed(new Error('canceled')),
+  });
+  let begun = false;
+  let leaving = 0;
+  const rested = () => { if (begun) { begun = false; keyboard.done(); } };
+  const on = {
+    // the letters of a word that is composed are nowhere else to be seen
+    compositionstart() { el.classList.add('is-composing'); keyboard.start(); },
+    compositionend() { el.classList.remove('is-composing'); keyboard.end(); },
+    input: keyboard.input,
+    focus() { clearTimeout(leaving); if (!begun) { begun = true; keyboard.begin(); } },
+    // a moment later: finishing a word takes the focus away and gives it back
+    blur() { leaving = setTimeout(rested, 60); },
+    keydown(e) {
+      const mine = keyboard.mine(e);
+      if (mine && (e.key === 'Escape' || e.key === 'Tab')) return; // the page's: back to the cards, and on to the buttons
+      e.stopPropagation(); // the card is a button for Enter and the space bar
+      if (!mine || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.key === 'Enter') keyboard.submit();
+      else if (KEYS[e.key]) keyboard.key(KEYS[e.key]);
+      else return;
+      e.preventDefault();
+    },
+    click(e) { e.stopPropagation(); }, // the browser clicks it for some keyboards
+  };
+  for (const [type, fn] of Object.entries(on)) el.addEventListener(type, fn);
+  return {
+    el,
+    open(shown) {
+      if (c.acts.screen !== 'tap' || !live.state.drawn) return;
+      const active = document.activeElement === el;
+      if (active && !shown) { keyboard.reset(); return; } // the cursor in Android may be somewhere else now
+      const mode = shown ? 'text' : 'none';
+      const same = el.inputMode === mode;
+      if (active) el.blur(); // the screen keyboard comes with the focus only
+      if (active && same) return; // the button once more puts it away
+      el.inputMode = mode;
+      el.focus({ preventScroll: true });
+    },
+    active: () => document.activeElement === el,
+    reset() { if (begun) keyboard.reset(); },
+    close() { clearTimeout(leaving); rested(); el.remove(); },
+  };
 }
 
 // undress: the last picture stays until the card has one of its own again (dropStill)
 export function undress() {
   if (!on) return;
-  const { c, live, keys, listeners } = on;
+  const { c, live, keys, listeners, typing, fingers, hidden } = on;
   const { drawn } = live.state;
   for (const [type, fn] of Object.entries(listeners)) c.screen.removeEventListener(type, fn);
+  document.removeEventListener('visibilitychange', hidden);
   live.run(false);
+  typing.close();
+  boxOf(c.i).cancel((q) => q.of === live); // what was done on this picture and has not been sent is not made up for
+  fingers.cancel();
   keys.remove();
   on = c.live = null;
   c.next = 0;
@@ -198,7 +323,8 @@ export function dropStill(c) {
 
 // refresh, after the large card was drawn: showing, there is a picture to be had
 export function refresh(inst, showing) {
-  const { c, live, keys, needs, win, rate } = on;
+  const { c, live, keys, needs, win, rate, fingers } = on;
+  if (!showing) fingers.cancel();
   if (rate) {
     if (rate.value !== String(previewFPS())) rate.value = String(previewFPS());
     live.setFPS(previewFPS());
@@ -210,10 +336,10 @@ export function refresh(inst, showing) {
   keys.hidden = !showing;
   for (const b of needs) attr(b, 'aria-disabled', live.state.drawn ? null : 'true');
   // An instance of the old engine that runs in the background cannot get a window without a restart (emu SetWindowVisible).
-  win.hidden = !S.list?.arrange_windows_supported || (inst.window === false && inst.engine !== 'next');
+  win.hidden = !canShowWindow(inst) || (inst.window === false && inst.engine !== 'next');
 }
 
-// feedback for a tap on its picture; a swipe is sent once when the pointer is lifted.
+// feedback for a tap on its picture
 function ripple(screen, e) {
   const box = screen.getBoundingClientRect();
   const ripple = h('span', { class: 'ripple', 'aria-hidden': 'true' });

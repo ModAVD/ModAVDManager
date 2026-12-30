@@ -104,7 +104,7 @@ export async function pass(ms) {
 export const LIST = { device: { name: 'Pixel', control: true }, instances: [{ index: 0, title: 'one', state: 'on' }, { index: 1, title: 'two', state: 'off' }] };
 export const no = (status, code, more) => [status, { error: { code, ...more } }];
 export const pc = {
-  reset() { this.asked = []; this.inputs = []; this.events = []; this.streams = []; this.paired = true; this.control = true; this.answer = {}; },
+  reset() { this.asked = []; this.inputs = []; this.events = []; this.streams = []; this.paired = true; this.control = true; this.answer = {}; this.hold = null; },
   count(path) { return this.asked.filter((x) => x.split('?')[0] === path).length; },
 };
 const json = (status, body) => new Response(JSON.stringify(body), { status });
@@ -112,7 +112,10 @@ const message = (kind, body) => { const b = new TextEncoder().encode(body); cons
 async function fetch(path, { signal, body: payload } = {}) {
   pc.asked.push(path);
   const bare = path.split('?')[0];
-  if (bare.endsWith('/input')) pc.inputs.push(JSON.parse(payload));
+  if (bare.endsWith('/input')) {
+    pc.inputs.push(JSON.parse(payload));
+    if (pc.hold) await pc.hold(bare); // the answer is slow, or fails
+  }
   const own = pc.answer[bare.split('/').pop()];
   if (own) return json(...(typeof own === 'function' ? own(path) : own));
   if (bare === '/r/hello') return json(200, { wait_s: 120 });
