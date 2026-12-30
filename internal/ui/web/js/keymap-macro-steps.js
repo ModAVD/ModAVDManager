@@ -1,11 +1,5 @@
 import { h, btn } from './dom.js';
-import { t } from './i18n.js';
-
-const kinds = () => [
-  ['tap', t('点按')], ['wait', t('等待')], ['hold', t('按住')], ['swipe', t('滑动')],
-  ['touchDown', t('按下')], ['touchMove', t('移动')], ['touchUp', t('抬起')],
-  ['releaseMacroTouches', t('全部抬起')], ['BACK', t('安卓返回')], ['HOME', t('安卓主页')],
-];
+import { T } from './copy.js';
 
 export function newStep(op = 'tap') {
   if (op === 'BACK' || op === 'HOME') return { op: 'systemKey', key: op };
@@ -75,17 +69,17 @@ export function stepEditor(macro, phase, changed, editText) {
   const view = macro.viewport;
   const scale = Math.min(720 / view.width, 416 / view.height);
   const canvas = h('canvas', { width: Math.max(1, Math.round(view.width * scale)),
-    height: Math.max(1, Math.round(view.height * scale)), 'aria-label': t('宏触点预演') });
-  const timeline = h('canvas', { class: 'macro-timeline', width: 640, 'aria-label': t('按指位显示按住时间') });
-  const play = btn('btn btn-secondary', t('预演'), toggle);
-  const slider = h('input', { type: 'range', min: 0, value: '0', 'aria-label': t('预演时间') });
+    height: Math.max(1, Math.round(view.height * scale)), 'aria-label': T.macroSteps.contacts });
+  const timeline = h('canvas', { class: 'macro-timeline', width: 640, 'aria-label': T.macroSteps.timeline });
+  const play = btn('btn btn-secondary', T.macroSteps.preview, toggle);
+  const slider = h('input', { type: 'range', min: 0, value: '0', 'aria-label': T.macroSteps.time });
   const counter = h('output', { class: 'macro-time' });
   const rows = h('tbody');
   if (!histories.has(steps)) histories.set(steps, { past: [], future: [] });
   const { past, future } = histories.get(steps);
-  const undo = btn('btn btn-secondary', t('撤销'), () => restore(past, future));
-  const redo = btn('btn btn-secondary', t('重做'), () => restore(future, past));
-  const commands = btn('btn btn-secondary', t('编辑指令…'), () => {
+  const undo = btn('btn btn-secondary', T.act.undo, () => restore(past, future));
+  const redo = btn('btn btn-secondary', T.macroSteps.redo, () => restore(future, past));
+  const commands = btn('btn btn-secondary', T.macroCommands.edit, () => {
     stop();
     editText(next => {
       if (JSON.stringify(next) === JSON.stringify(steps)) return;
@@ -106,20 +100,20 @@ export function stepEditor(macro, phase, changed, editText) {
     steps.splice(0, steps.length, ...item.steps);
     render(Math.min(item.index, steps.length - 1));
   }
-  const add = btn('btn btn-secondary', t('添加步骤'), () => {
+  const add = btn('btn btn-secondary', T.macro.addStep, () => {
     checkpoint(steps.length - 1);
     steps.push(newStep());
     render(steps.length - 1);
   });
   const table = h('div', { class: 'macro-table' }, h('table', null,
-    h('thead', null, h('tr', null, [t('步骤'), t('动作'), t('指位'), t('位置（%）'), t('毫秒'), t('调整')].map(
+    h('thead', null, h('tr', null, [T.macroSteps.step, T.macroSteps.action, T.macroSteps.slot, T.macroSteps.percent, T.macroSteps.ms, T.macroSteps.adjust].map(
       text => h('th', { scope: 'col', text })))), rows));
   let frame, duration, pick, spans;
   const position = i => steps.slice(0, i).reduce((n, s) => n + (s.durationMs || 0), 0);
   function stop() {
     if (frame != null) cancelAnimationFrame(frame);
     frame = null;
-    play.textContent = t('预演');
+    play.textContent = T.macroSteps.preview;
   }
   function draw(ms) {
     slider.value = Math.max(0, Math.min(duration, Math.round(ms)));
@@ -192,7 +186,7 @@ export function stepEditor(macro, phase, changed, editText) {
   timeline.onpointermove = event => { if (timeline.hasPointerCapture(event.pointerId)) seek(event); };
   function toggle() {
     if (frame != null) { stop(); return; }
-    play.textContent = t('暂停预演');
+    play.textContent = T.macroSteps.pause;
     const start = performance.now();
     function step(now) {
       const ms = now - start;
@@ -209,7 +203,7 @@ export function stepEditor(macro, phase, changed, editText) {
     duration = position(steps.length);
     spans = contactSpans(steps, phase === 'onPress' && !!macro.onRelease);
     timeline.hidden = !spans.length;
-    timeline.title = spans.some(([, times]) => times.at(-1)[1] === null) ? t('箭头表示保持到松键') : '';
+    timeline.title = spans.some(([, times]) => times.at(-1)[1] === null) ? T.macroSteps.untilRelease : '';
     timeline.height = spans.length * 38 + 14;
     slider.max = duration;
     play.disabled = !duration || duration > 60000;
@@ -225,9 +219,9 @@ export function stepEditor(macro, phase, changed, editText) {
   });
 
   function row(s, i) {
-    const label = name => t('第 {n} 步 · {name}', { n: i + 1, name });
-    const op = h('select', { class: 'input', 'aria-label': label(t('动作')) },
-      kinds().map(([value, text]) => h('option', { value, text })));
+    const label = name => T.macroSteps.stepLabel(i + 1, name);
+    const op = h('select', { class: 'input', 'aria-label': label(T.macroSteps.action) },
+      Object.entries(T.macro.kind).map(([value, text]) => h('option', { value, text })));
     op.value = s.op === 'systemKey' ? s.key : s.op;
     op.onchange = () => {
       checkpoint(i);
@@ -270,14 +264,14 @@ export function stepEditor(macro, phase, changed, editText) {
     const action = (text, title, fn, disabled) => btn('icon-btn', text, fn, { disabled, title: label(title), 'aria-label': label(title) });
     return h('tr', null,
       h('th', { scope: 'row', text: i + 1 }), h('td', null, op),
-      h('td', null, 'slot' in s && number(t('指位'), s.slot, 0, 7, 1, n => { s.slot = n; })),
-      h('td', null, positionInputs('point', t('位置')), positionInputs('from', t('起点')), positionInputs('to', t('终点'))),
-      h('td', null, 'durationMs' in s && number(t('毫秒'), s.durationMs, 1, 10000, 1, n => { s.durationMs = n; })),
+      h('td', null, 'slot' in s && number(T.macroSteps.slot, s.slot, 0, 7, 1, n => { s.slot = n; })),
+      h('td', null, positionInputs('point', T.macroSteps.point), positionInputs('from', T.macroSteps.from), positionInputs('to', T.macroSteps.to)),
+      h('td', null, 'durationMs' in s && number(T.macroSteps.ms, s.durationMs, 1, 10000, 1, n => { s.durationMs = n; })),
       h('td', null, h('div', { class: 'macro-actions' },
-        action('↑', t('上移'), () => move(i - 1), !i),
-        action('↓', t('下移'), () => move(i + 1), i === steps.length - 1),
-        action('+', t('复制步骤'), () => { checkpoint(i); steps.splice(i + 1, 0, structuredClone(s)); render(i + 1); }, steps.length >= limit),
-        action('×', t('删除步骤'), () => { checkpoint(i); steps.splice(i, 1); render(Math.min(i, steps.length - 1)); }, steps.length === 1))));
+        action('↑', T.macroSteps.up, () => move(i - 1), !i),
+        action('↓', T.macroSteps.down, () => move(i + 1), i === steps.length - 1),
+        action('+', T.macroSteps.copy, () => { checkpoint(i); steps.splice(i + 1, 0, structuredClone(s)); render(i + 1); }, steps.length >= limit),
+        action('×', T.macroSteps.remove, () => { checkpoint(i); steps.splice(i, 1); render(Math.min(i, steps.length - 1)); }, steps.length === 1))));
   }
 
   function render(i) {

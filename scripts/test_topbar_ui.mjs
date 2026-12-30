@@ -885,7 +885,7 @@ test('backup recovery previews the selected revision as an unbound draft until s
     save: async doc => { committed = doc; return true; } });
   const { body, actions } = r.dialogs[0].options;
   all(body).find(el => el.tagName === 'FIELDSET').querySelectorAll = () => [];
-  const recover = all(body).find(el => el.textContent === '从备份取回…');
+  const recover = all(body).find(el => el.textContent === '从备份取回');
   for (const accept of [false, true]) {
     const pending = recover.dispatch('click');
     await turns();

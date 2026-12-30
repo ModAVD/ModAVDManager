@@ -49,6 +49,13 @@ test('in English, a count of one reads right', () => {
   for (const key of ['{n} 台正在开机', '{n} 台正在新建', '{n} 台正在关机']) assert.doesNotMatch(en[key].replace('{n}', '1'), /\b1 \w+s\b/, key);
 });
 
+test('macro dialogs use the shared copy catalog', () => {
+  for (const file of ['keymap-macros', 'keymap-macro-commands', 'keymap-macro-steps', 'keymap-bindings']) {
+    const source = readFileSync(new URL('js/' + file + '.js', web), 'utf8');
+    assert.doesNotMatch(source, /\bt\(\s*['"`]/, file);
+  }
+});
+
 test('index.html has no words of its own', () => {
   const html = readFileSync(new URL('index.html', web), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
   assert.doesNotMatch(html, /[\u4e00-\u9fff]/);

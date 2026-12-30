@@ -1,6 +1,5 @@
 import { h, btn, showError } from './dom.js';
 import { T } from './copy.js';
-import { t } from './i18n.js';
 import { openDialog } from './ui.js';
 
 const extendedKeys = [
@@ -33,20 +32,20 @@ export function needsMacroControls({ macros = [], profiles = [] }) {
 }
 
 export function macroMode(m) {
-  if (m.mode === 'holdLoop') return t('按住循环');
-  if (m.mode === 'toggleLoop') return t('切换循环');
-  if (m.reentry === 'restart') return t('重按重启');
+  if (m.mode === 'holdLoop') return T.macroEditor.holdLoop;
+  if (m.mode === 'toggleLoop') return T.macroEditor.toggleLoop;
+  if (m.reentry === 'restart') return T.macroEditor.restartBadge;
   return '';
 }
 
 export const keys = () => [
   ...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(k => ['Key' + k, k]),
   ...[...'0123456789'].map(k => ['Digit' + k, k]),
-  ['Space', t('空格')], ['Enter', 'Enter'], ['Tab', 'Tab'], ['Escape', 'Esc'], ['Backspace', 'Backspace'],
+  ['Space', T.macroEditor.space], ['Enter', 'Enter'], ['Tab', 'Tab'], ['Escape', 'Esc'], ['Backspace', 'Backspace'],
   ['ArrowUp', '↑'], ['ArrowDown', '↓'], ['ArrowLeft', '←'], ['ArrowRight', '→'],
   ...modifiers.map(k => [k, k === 'Control' ? 'Ctrl' : k]),
   ...extendedKeys,
-  ['MouseMiddle', t('鼠标中键')], ['MouseRight', t('鼠标右键')], ['MouseBack', t('鼠标后退键')], ['MouseForward', t('鼠标前进键')],
+  ['MouseMiddle', T.macroEditor.middle], ['MouseRight', T.macroEditor.right], ['MouseBack', T.macroEditor.back], ['MouseForward', T.macroEditor.forward],
 ];
 
 export function keyLabel(tr) {
@@ -135,21 +134,21 @@ export function keyEar(record, { on, hold, wrong, done }) {
 
 export function captureKey(select, mods, error) {
   const label = h('span', { class: 'dlg-sub', role: 'status', hidden: true });
-  const record = btn('btn btn-secondary', t('录入按键'), () => ear.toggle());
+  const record = btn('btn btn-secondary', T.macroEditor.record, () => ear.toggle());
   const ear = keyEar(record, {
     on(listening) {
       if (listening) error.hidden = true;
-      record.textContent = listening ? t('取消录入') : t('录入按键');
+      record.textContent = listening ? T.macroEditor.cancelRecord : T.macroEditor.record;
       record.setAttribute('aria-pressed', String(listening));
       label.hidden = !listening;
-      label.textContent = listening ? t('按下再松开一个键，可同时按 Ctrl、Shift 或 Alt。') : '';
+      label.textContent = listening ? T.macroEditor.recordHint : '';
     },
     hold(key) {
       error.hidden = true;
-      label.textContent = t('松开 {key} 完成录入。', { key: keyLabel(key) });
+      label.textContent = T.macroEditor.releaseKey(keyLabel(key));
     },
     wrong: (reserved, code) => showError(error, {
-      message: code === 'F11' ? T.keymap.f11 : reserved ? t('该组合键由 Windows 保留') : t('请选择列表中的键盘按键。'),
+      message: code === 'F11' ? T.keymap.f11 : reserved ? T.macroEditor.reserved : T.macroEditor.chooseKey,
     }),
     done({ code, modifiers }) {
       select.value = code;
@@ -161,25 +160,25 @@ export function captureKey(select, mods, error) {
 
 export function macroSummary(m) {
   const ms = steps => steps.reduce((n, s) => n + (s.durationMs || 0), 0);
-  if (m.onRelease) return t('按下 {down} 步（{pressMs} 毫秒）· 松开 {up} 步（{releaseMs} 毫秒）· {width} × {height}', {
+  if (m.onRelease) return T.macroEditor.phases({
     ...m.viewport, down: m.onPress.length, up: m.onRelease.length, pressMs: ms(m.onPress), releaseMs: ms(m.onRelease),
   });
-  const detail = t('{count} 步 · {width} × {height} · {ms} 毫秒', { ...m.viewport, count: m.onPress.length, ms: ms(m.onPress) });
+  const detail = T.macroEditor.summary({ ...m.viewport, count: m.onPress.length, ms: ms(m.onPress) });
   return [macroMode(m), detail].filter(Boolean).join(' · ');
 }
 
 function actionLabel(a, macro) {
   switch (a.type) {
-    case 'tap': return t('点按') + ' · ' + a.durationMs + ' ms';
-    case 'hold': return t('按住');
-    case 'swipe': return t('滑动') + ' · ' + a.durationMs + ' ms';
+    case 'tap': return T.macro.kind.tap + ' · ' + a.durationMs + ' ms';
+    case 'hold': return T.macro.kind.hold;
+    case 'swipe': return T.macro.kind.swipe + ' · ' + a.durationMs + ' ms';
     case 'swipeToCursor': return T.keymap.cursorSwipe + ' · ' + a.durationMs + ' ms';
-    case 'joystick': return t('摇杆');
-    case 'ldPlayerJoystick': return t('方向盘');
-    case 'systemKey': return a.key === 'HOME' ? t('Android 主页') : t('Android 返回');
-    case 'guestKey': return a.mode === 'pulse' ? t('短按 Android 返回') : t('按住 Android 返回');
-    case 'sequence': return t('连续点按') + ' · ' + a.steps.reduce((n, s) => n + s.durationMs, 0) + ' ms';
-    case 'macroRef': return (macroMode(macro) || (macro.onRelease ? t('两段宏') : t('宏'))) + ' · ' + macro.name;
+    case 'joystick': return T.keymapPreview.joystick;
+    case 'ldPlayerJoystick': return T.keymapPreview.wheel;
+    case 'systemKey': return a.key === 'HOME' ? T.keymapPreview.home : T.keymapPreview.back;
+    case 'guestKey': return a.mode === 'pulse' ? T.keymapPreview.pulse : T.keymapPreview.hold;
+    case 'sequence': return T.macroEditor.sequence + ' · ' + a.steps.reduce((n, s) => n + s.durationMs, 0) + ' ms';
+    case 'macroRef': return (macroMode(macro) || (macro.onRelease ? T.keymapPreview.twoPhase : T.keymapPreview.macro)) + ' · ' + macro.name;
     default: return a.type;
   }
 }
@@ -203,13 +202,13 @@ export function inspectBindings(profile, macros = []) {
   });
   const scale = Math.min(1200 / v.width, 680 / v.height);
   const canvas = h('canvas', { width: Math.max(1, Math.round(v.width * scale)),
-    height: Math.max(1, Math.round(v.height * scale)), 'aria-label': t('参考画面') });
+    height: Math.max(1, Math.round(v.height * scale)), 'aria-label': T.keymap.frame });
   const detail = h('div', { class: 'keymap-point-detail', role: 'status' });
   const buttons = entries.map((entry, i) => btn('btn btn-ghost', [
     h('strong', { text: entry.trigger }), h('span', { text: entry.label }),
   ], () => select(i)));
   const list = h('div', { class: 'keymap-point-list' }, buttons);
-  const title = h('p', { class: 'dlg-sub', text: t('源画面 {width} × {height}，旋转 {rotation}°', v) });
+  const title = h('p', { class: 'dlg-sub', text: T.keymapPreview.source(v) });
   openDialog({ title: profile.name, cls: 'dlg-keymap-points', body: h('div', { class: 'dlg-body keymap-points' },
     list, h('div', { class: 'keymap-point-view' }, title, h('div', { class: 'keymap-map' }, canvas), detail)) });
   function select(index) {
