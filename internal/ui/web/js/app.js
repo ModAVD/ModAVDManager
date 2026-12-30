@@ -253,7 +253,7 @@ const lifecycleJob = j => j.kind === 'start' || j.kind === 'stop';
 const jobSnapshotRead = new WeakMap();
 const loadJobs = () => {
   const read = ++jobRead;
-  const lifecycle = new Map([...S.jobs.values()].filter(lifecycleJob).map(j => [j.id, j]));
+  const before = new Map(S.jobs);
   const streamed = new Set();
   readingJobs.add(streamed);
   return api.get('/api/jobs').then((r) => {
@@ -266,7 +266,7 @@ const loadJobs = () => {
       let changed = false;
       for (const j of S.jobs.values()) {
         if (j.state !== 'running' || !lifecycleJob(j) || present.has(j.id) || streamed.has(j.id)) continue;
-        if (!lifecycle.has(j.id) && !(jobSnapshotRead.get(j) < read)) continue;
+        if (!before.has(j.id) && !(jobSnapshotRead.get(j) < read)) continue;
         A.forgetLifecycleJob(j);
         changed = true;
       }
@@ -274,16 +274,18 @@ const loadJobs = () => {
     }
     for (const j of r.jobs || []) {
       const life = lifecycleJob(j);
-      const current = life ? S.jobs.get(j.id) : null;
+      const updateJob = j.kind === 'update';
+      const current = S.jobs.get(j.id);
       if (streamed.has(j.id) && (!life || j.state === 'running' || current?.state !== 'running')) continue;
-      if (life) {
+      if (life || updateJob) {
         // A known terminal result may advance a running view. Otherwise a read must not replace a newer
         // stream/action view (a completed job can still receive warnings).
-        if (current && lifecycle.get(j.id) !== current && !(jobSnapshotRead.get(current) < read) &&
+        if (current && before.get(j.id) !== current && !(jobSnapshotRead.get(current) < read) &&
             (j.state === 'running' || current.state !== 'running')) continue;
         jobSnapshotRead.set(j, read);
       }
-      A.onJob(j);
+      // Only the latest unchallenged read can reveal a retry missed while disconnected.
+      A.onJob(j, updateJob && read === jobRead);
     }
     A.refreshCreateBatchReads();
   }).catch(() => {}).finally(() => readingJobs.delete(streamed));

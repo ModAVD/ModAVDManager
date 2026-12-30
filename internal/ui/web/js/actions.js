@@ -119,17 +119,17 @@ const ended = (id) => new Promise((done) => {
   else ends.set(id, [...(ends.get(id) || []), done]);
 });
 
-// streamed: it came with the event stream, so it happened while this page was there.
-export function onJob(job, streamed = false) {
+// Live events include the latest update snapshot after app.js rules out newer changes.
+export function onJob(job, live = false) {
   if (!job || !job.id) return;
   const b = job.kind === 'create' && job.batch_id ? createBatch(job.batch_id) : null;
-  if (b && (streamed || job.state === 'running')) b.live = true;
+  if (b && (live || job.state === 'running')) b.live = true;
   const prev = S.jobs.get(job.id) || b?.jobs.get(job.id);
   if (b && job.batch_cancel_requested && !b.cancelRequested) { b.cancelRequested = true; update(); }
   if (job.kind === 'update' && job.state === 'running' && prev?.progress?.step === 'canceling' && job.progress?.step !== 'canceling') return;
-  // A range retry discards this attempt's prefix. Only the ordered stream can move it back.
+  // A range retry discards this attempt's prefix. Ordinary replies can still be stale.
   const sameProgressScale = job.kind !== 'update' || (prev?.progress?.step === job.progress?.step &&
-    prev?.progress?.total === job.progress?.total && !(streamed && job.progress?.step === 'downloading'));
+    prev?.progress?.total === job.progress?.total && !(live && job.progress?.step === 'downloading'));
   // A batch member moves once from the queue to active, regardless of the progress percentages on either side.
   const admitted = b && prev?.batch_stage === 'queued' && job.batch_stage === 'active';
   if (prev && job.state === 'running' && (prev.state !== 'running' ||

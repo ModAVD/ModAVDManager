@@ -386,6 +386,41 @@ async function lifecycleHarness({initial = true} = {}) {
   return {h, reads, take, finish, reconnect};
 }
 
+test('a fresh reconnect snapshot can report a range retry without another stream event', async () => {
+  const { h, reconnect, finish, take } = await lifecycleHarness();
+  const download = done => lifecycleRow('j7', 'update', 'running', -1, { progress: { step: 'downloading', done, total: 73 } });
+  const percent = () => h.item('jobj7').progress.percent;
+  h.events.job(download(72));
+  assert.equal(percent(), '98%');
+  reconnect();
+  await finish([download(1)]);
+  assert.equal(percent(), '1%');
+
+  reconnect();
+  h.events.job(download(35));
+  await finish([download(2)]);
+  assert.equal(percent(), '47%', 'a newer event wins');
+  reconnect();
+  h.actions.onJob(download(60));
+  await finish([download(3)]);
+  assert.equal(percent(), '82%', 'a newer action response wins');
+
+  reconnect();
+  reconnect();
+  await finish([download(2)]);
+  assert.equal(percent(), '82%', 'a superseded read cannot roll progress back');
+  await finish([download(5)]);
+  assert.equal(percent(), '6%');
+
+  reconnect();
+  const old = take();
+  reconnect();
+  await finish([download(4)]);
+  old.resolve({ jobs: [download(70)] });
+  await turn();
+  assert.equal(percent(), '5%', 'a late older snapshot cannot undo the retry');
+});
+
 test('an older jobs snapshot cannot restore download cancellation after a streamed handoff', async () => {
   const { h, finish, reconnect } = await lifecycleHarness();
   const download = lifecycleRow('j7', 'update', 'running', -1, { progress: { step: 'downloading', done: 17, total: 73 } });
