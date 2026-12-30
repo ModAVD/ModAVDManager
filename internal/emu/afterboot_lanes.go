@@ -35,6 +35,11 @@ func (m *Manager) afterBootNextLanes(ctx context.Context, inst *avd.Instance, se
 	}
 	captivePortal := func() {
 		if captivePortalFallback(windows, play, settings) {
+			// The check turns mobile data and Wi-Fi off and on again. A create that does its setup in one boot is
+			// shut down about when that happens, and Android keeps a radio that is off. The first start checks.
+			if creating && m.createSingleBoot(inst, settings) {
+				return
+			}
 			trace.Run("captive-portal", func() { m.startCaptivePortalFallback(ctx, i) })
 		} else {
 			trace.Run("captive-portal", func() { m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL) })

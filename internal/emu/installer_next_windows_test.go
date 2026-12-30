@@ -254,6 +254,45 @@ func TestNextInstallerStagedByCreate(t *testing.T) {
 	}
 }
 
+// Without the installer staged, or without knowing, create restarts and tries again: the first start should not have
+// to install it and restart for it.
+func TestCreateRestartsForAMissingInstaller(t *testing.T) {
+	for reason, broken := range map[string]func(g *installerGuest, cmd string) bool{
+		"install_failed": func(g *installerGuest, cmd string) bool {
+			return g.pushed != "" && strings.Contains(cmd, "ksud module install")
+		},
+		"unconfirmed": func(_ *installerGuest, cmd string) bool { return strings.Contains(cmd, `echo "$dir=$id"`) },
+	} {
+		t.Run(reason, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			noQemuProcesses(t)
+			fakeNextQemu(t)
+			fastDebloatWait(t)
+			withVar(t, &translatorProbeRetry, time.Millisecond)
+			packInstaller(t, m)
+			in := nextBootInstance(t, m, CreateRequest{})
+			guest := &installerGuest{nextBootFake: nextBootFake{ksuRestart: true}}
+			m.ADB.Exec = func(ctx context.Context, args []string, out, errOut io.Writer) int {
+				if broken(guest, strings.Join(args, " ")) {
+					return 1
+				}
+				return guest.exec(ctx, args, out, errOut)
+			}
+			if err := m.creationAttempt().Set(in.Index, creationCreating, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			settings := m.bootSettings(in)
+			plan := m.installerXService().PlanNext(in, &settings, false)
+			ctx := context.WithValue(t.Context(), installerPlanKey{}, plan)
+			ab, err := m.afterBoot(ctx, in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
+			if err != nil || !ab.nextRestart || ab.modulesStaged || LastInstallerStatus(in.Dir).Reason != reason {
+				t.Fatal(err, ab, LastInstallerStatus(in.Dir))
+			}
+		})
+	}
+}
+
 func TestNextInstallerOnlyOnWindowsPlay(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	m := New(r, nil)

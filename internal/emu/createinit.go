@@ -312,9 +312,13 @@ func (m *Manager) createSingleBoot(in *avd.Instance, s instsettings.Settings) bo
 
 // createGoesOn: this is a create's boot that can finish the setup without the restart it would ask for. The restart is
 // still right when Digitalis or InstallerX is not staged, since the boot after it tries again, and when su does not
-// work, since the rest of the setup runs commands as root.
+// work, since the rest of the setup runs commands as root. When this start has restarted already, the modules should
+// be active: asking again makes the create fail (Start) instead of leaving that to the first start.
 func (m *Manager) createGoesOn(ctx context.Context, in *avd.Instance, mode bootSetup, s instsettings.Settings) bool {
 	if mode != setupLaunched || !m.creationAttempt().IsCreating(in.Index) || !m.createSingleBoot(in, s) {
+		return false
+	}
+	if plan := translatorPlanOf(ctx); plan != nil && plan.Restarted {
 		return false
 	}
 	for _, reason := range []string{LastTranslatorStatus(in.Dir).Reason, LastInstallerStatus(in.Dir).Reason} {

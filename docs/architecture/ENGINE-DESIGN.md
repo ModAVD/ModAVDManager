@@ -347,7 +347,7 @@ func opsFor(k engine.Kind) engineOps
 | 开机守护（`startBootWatch`） | 遮罩恢复、智能内存、宿主占用记录 | Windows 上每次开机都随 QEMU 起 `__bootwatch <root> <i> <pid> <created> --overlay-only`，无头也起：按本次 QEMU 身份恢复残留窗口，每分钟记电脑的内存和 CPU 前几名，并做宿主采样（和经典引擎同一套记录）。不跑客体重启后的补设置和 ADB 维护。 |
 | 客体库补丁 | 不做经典的开机后补丁和写盘；Play 模块在 zygote 前挂载 Vulkan HAL 补丁副本，Google 转译库保持原版。linker64 仍由 `EnsureLinkerAlias` 兜底。 | `PlayLibraries` 只用于 API 37 Play x86_64。管理器从共享只读镜像按哈希制作副本；每次冷启动脚本核对原库和副本，不覆盖已有挂载。模块升级下次开机生效，不为换库杀应用。 |
 | 执行桥（`setupBridgeGames`、`setupNoSigsegv`、桥的安装/更新） | 独立实现 | `ModuleBridge` 仅供新引擎使用。关机后运行 `modavd bridge <i> install` 或 `uninstall`，管理器可恢复原厂入口。名单随冷启动传送，不运行经典安装脚本。 |
-| Play 商店、KernelSU | 镜像自带商店，默认启用 KernelSU | `ensureNextKernelSU` 检查并安装模块。需要冷重启时先返回，重启后继续设置。Windows 上新建数据不加密的实例时不重启（`createGoesOn`）：模块、Digitalis 和 InstallerX 只暂存，同一次开机接着做首次设置，用户第一次开机时生效；这次开机跳过机型和名称核对、linker64 别名和开机服务回执。写死 Digitalis、开了按应用代理、有组件没暂存上、要撤回应用 root 或 `su` 不可用时仍重启一次。 |
+| Play 商店、KernelSU | 镜像自带商店，默认启用 KernelSU | `ensureNextKernelSU` 检查并安装模块。需要冷重启时先返回，重启后继续设置。Windows 上新建数据不加密的实例时不重启（`createGoesOn`）：模块、Digitalis 和 InstallerX 只暂存，同一次开机接着做首次设置，用户第一次开机时生效；这次开机跳过机型和名称核对、linker64 别名和开机服务回执，也不启动会断开重连网络的联网检测兜底。写死 Digitalis、开了按应用代理、有组件没暂存上、要撤回应用 root 或 `su` 不可用时仍重启一次；重启后模块还没生效，新建照旧报错。 |
 | 桌面（`installLauncher`、`ensureListLauncher`、卸载 Pixel 桌面、`showListHome`） | 做 | API 37 镜像的桌面就是 Pixel Launcher，包名和 API 34 相同（上机读到），装列表桌面、设默认、卸 Pixel 的命令照经典；预装应用表只停用镜像里确实有的包。 |
 | 宿主输入法（`setupNextHostIme`） | 做 | 必要设置之后检查，也用于接管已启动实例。 |
 | 语言/时区（`applyRegional`、`applyZoneOnce`） | 做 | 语言经 `updatePersistentConfiguration` 写入，时区在启动时经 `-timezone` 设一次；API 37 上 `persist.sys.locale` 为空、语言在 `ro.product.locale`（上机事实），读语言已有这个回退。 |
