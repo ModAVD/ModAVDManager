@@ -72,16 +72,46 @@ test('editing the delay retains the chosen recording and destination instance', 
     field(label).value = value;
     field(label).onchange();
   }
-  const input = dialog.querySelectorAll('input').find(el => el.getAttribute('aria-label') === T.recordings.delay);
-  input.valueAsNumber = 50;
-  input.reportValidity = () => true;
-  input.onchange();
+  // Pointer down precedes the change event. Keep the original targets for
+  // the click and the next Tab, just as the browser does.
+  const copy = dialog.querySelectorAll('button').find(el => el.textContent === T.recordings.copyTo);
+  const exp = dialog.querySelectorAll('button').find(el => el.textContent === T.keymap.exp);
+  const number = label => dialog.querySelectorAll('input').find(el => el.getAttribute('aria-label') === label);
+  const name = dialog.querySelector('.macro-heading').querySelector('input');
+  const delay = number(T.recordings.delay), x = number('X'), y = number('Y');
+  const speed = number(T.recordings.speed), gap = number(T.recordings.gap);
+  const edit = (el, value) => {
+    el.focus();
+    el.value = value;
+    el.valueAsNumber = Number(value);
+    el.reportValidity = () => true;
+    fire(el, 'input');
+    fire(copy, 'pointerdown');
+    fire(el, 'change');
+    el.onchange();
+    for (const target of [el, copy, exp, delay, x, y, speed, gap]) assert.ok(target.isConnected);
+  };
+  edit(name, 'Edited');
+  edit(speed, 2);
+  edit(gap, 200);
+  edit(x, 0.34);
+  edit(y, 0.52);
+  edit(delay, 50);
   assert.equal(field(T.recordings.target).value, '2');
   assert.equal(field(T.recordings.source).value, 'c');
-  await click(dialog.querySelectorAll('button').find(el => el.textContent === T.recordings.copyTo));
+  assert.equal(field(T.recordings.title).children[0].textContent, 'Edited');
+  assert.equal(dialog.querySelectorAll('tr')[2].children[1].textContent, '60');
+  await click(copy);
+  assert.equal(put.mock.calls.length, 1);
   const [url, body] = put.mock.calls[0].arguments;
   assert.equal(url, '/api/instances/2/keymap/recordings?revision=3');
-  assert.equal(body.recordings.at(-1).events[1].atMs, 60);
+  const copied = body.recordings.at(-1);
+  assert.equal(copied.name, 'Edited');
+  assert.equal(copied.events[1].atMs, 60);
+  assert.deepEqual(copied.events[0].point, [.34, .52]);
+  assert.deepEqual(copied.playback, { ...playback, speed: 2, loopIntervalMs: 200 });
+  assert.equal(recordings[0].name, 'a');
+  assert.equal(events[1].atMs, 30);
 });
 
 for (const field of ['name', 'delay']) {

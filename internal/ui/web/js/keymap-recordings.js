@@ -145,34 +145,37 @@ export async function openRecordings(index, targets, signal) {
     ({ list, current, page } = from.pop());
     render();
   }
-  function change(items, next = current) {
+  function commit(items) {
     past.push({ list, current, page });
     if (past.length > 10) past.shift();
     future.length = 0;
     list = items;
+  }
+  function change(items, next = current) {
+    commit(items);
     if (current !== next) page = 0;
     current = next;
     render();
   }
   const append = items => change(addRecordings(list, items), list.length);
-  function patch(data) {
-    change(list.map((r, i) => i === current ? { ...r, ...data } : r));
-  }
   function input(title, value, min, max, step, apply) {
     const el = h('input', { type: 'number', class: 'input', 'aria-label': title, value, min, max, step, required: true });
     // Show a compact coordinate without rounding a stored sample on blur.
     if (max === 1) {
-      const compact = Number(value.toFixed(5));
-      el.value = compact;
+      const compact = () => Number(value.toFixed(5));
+      el.value = compact();
       el.onfocus = () => { el.value = value; };
-      el.onblur = () => { if (el.valueAsNumber === value) el.value = compact; };
+      el.onblur = () => { if (el.valueAsNumber === value) el.value = compact(); };
     }
     trackEdit(el, () => el.valueAsNumber !== value);
     el.onchange = () => {
       const n = el.valueAsNumber;
       const valid = el.reportValidity();
+      if (valid && n !== value) void attempt(() => {
+        apply(n);
+        value = n;
+      });
       el.value = value;
-      if (valid && n !== value) void attempt(() => apply(n));
     };
     return el;
   }
@@ -182,7 +185,14 @@ export async function openRecordings(index, targets, signal) {
     const top = prev?.scrollTop || 0;
     status.textContent = '';
     current = Math.max(0, Math.min(list.length - 1, current));
-    const rec = list[current];
+    // A blur can run between pointerdown and click, or during Tab. Keep
+    // controls mounted and let their handlers see the latest immutable draft.
+    let rec = list[current];
+    function patch(data) {
+      rec = { ...rec, ...data };
+      commit(list.map((r, i) => i === current ? rec : r));
+      update();
+    }
     const picker = select(T.recordings.title, list.map((r, i) => option(i, r.name)));
     picker.value = String(current);
     picker.onchange = () => { current = Number(picker.value); page = 0; render(); };
@@ -209,39 +219,70 @@ export async function openRecordings(index, targets, signal) {
     trackEdit(name, () => name.value !== rec.name);
     name.onchange = () => {
       const next = name.value.trim();
+      if (next && next !== rec.name) {
+        patch({ name: next });
+        picker.children[current].textContent = next;
+      }
       name.value = rec.name;
-      if (next && next !== rec.name) patch({ name: next });
     };
-    const { events, viewport, playback } = rec;
+    const { viewport, events } = rec;
     const label = (title, field) => h('label', null, title, field);
-    const summary = T.macroEditor.summary({ ...viewport, count: events.length, ms: events.at(-1).atMs });
-    fields.append(h('div', { class: 'macro-heading' }, label(T.recordings.name, name), h('span', { class: 'dlg-sub', text: summary })));
+    const summary = h('span', { class: 'dlg-sub' });
+    function updateSummary() {
+      summary.textContent = T.macroEditor.summary({ ...viewport, count: rec.events.length, ms: rec.events.at(-1).atMs });
+    }
+    updateSummary();
+    fields.append(h('div', { class: 'macro-heading' }, label(T.recordings.name, name), summary));
     const mode = select(T.recordings.mode, [option('count', T.recordings.count), option('duration', T.recordings.durationMode), option('manual', T.recordings.manual)]);
-    mode.value = playback.loopMode;
+    const setting = (title, key, min, max, step = 1) => label(title, input(title, rec.playback[key], min, max, step,
+      n => patch({ playback: { ...rec.playback, [key]: n } })));
+    const limit = h('span', { class: 'macro-limit' });
+    function updateLimit() {
+      limit.replaceChildren();
+      if (mode.value === 'count') limit.append(setting(T.recordings.limit, 'loopCount', 1, 10000));
+      if (mode.value === 'duration') limit.append(setting(T.recordings.duration, 'loopDurationMs', 1, 86400000));
+    }
+    mode.value = rec.playback.loopMode;
     mode.onchange = () => {
-      const next = { speed: playback.speed, loopIntervalMs: playback.loopIntervalMs, loopMode: mode.value };
+      const { speed, loopIntervalMs } = rec.playback;
+      const next = { speed, loopIntervalMs, loopMode: mode.value };
       if (mode.value === 'count') next.loopCount = 1;
       if (mode.value === 'duration') next.loopDurationMs = 10000;
       patch({ playback: next });
+      updateLimit();
     };
-    const setting = (title, key, min, max, step = 1) => label(title, input(title, playback[key], min, max, step,
-      n => patch({ playback: { ...playback, [key]: n } })));
+    updateLimit();
     fields.append(h('div', { class: 'macro-options' }, h('div', { class: 'macro-run' },
-      setting(T.recordings.speed, 'speed', 0.5, 4, 'any'), mode,
-      playback.loopMode === 'count' && setting(T.recordings.limit, 'loopCount', 1, 10000),
-      playback.loopMode === 'duration' && setting(T.recordings.duration, 'loopDurationMs', 1, 86400000),
+      setting(T.recordings.speed, 'speed', 0.5, 4, 'any'), mode, limit,
       setting(T.recordings.gap, 'loopIntervalMs', 20, 60000))));
-    const edit = (i, action, value) => patch({ events: editTimeline(events, i, action, value) });
+    const edit = (i, action, value) => {
+      patch({ events: editTimeline(rec.events, i, action, value) });
+      if (action === 'delay') {
+        updateSummary();
+        for (const refresh of refreshTimes) refresh();
+      } else if (action !== 'point') render();
+    };
+    const refreshTimes = [];
     const pages = Math.ceil(events.length / 32);
     page = Math.min(page, pages - 1);
     const rows = events.slice(page * 32, (page + 1) * 32).map((e, n) => {
       const i = page * 32 + n;
       const op = e.op === 'systemKey' ? e.key : T.recordings[e.op];
       const xy = axis => e.point && input(axis ? 'Y' : 'X', e.point[axis], 0, 1, 'any',
-        v => edit(i, 'point', axis ? [e.point[0], v] : [v, e.point[1]]));
-      return h('tr', null, [String(i + 1), String(e.atMs), op, String(e.slot ?? '–'),
+        v => {
+          const point = rec.events[i].point.slice();
+          point[axis] = v;
+          edit(i, 'point', point);
+        });
+      const time = h('span', { text: String(e.atMs) });
+      const before = button(T.recordings.cutBefore, () => edit(i, 'before'), { disabled: i === 0 && !e.atMs });
+      refreshTimes.push(() => {
+        time.textContent = String(rec.events[i].atMs);
+        before.disabled = i === 0 && !rec.events[i].atMs;
+      });
+      return h('tr', null, [String(i + 1), time, op, String(e.slot ?? '–'),
         input(T.recordings.delay, e.atMs - (events[i - 1]?.atMs || 0), 0, 3600000, 1, v => edit(i, 'delay', v)),
-        xy(0), xy(1), bar(button(T.recordings.cutBefore, () => edit(i, 'before'), { disabled: i === 0 && !e.atMs }),
+        xy(0), xy(1), bar(before,
           button(T.recordings.cutAfter, () => edit(i, 'after'), { disabled: i === events.length - 1 }),
           button(e.op === 'touchDown' || e.op === 'touchUp' ? T.recordings.gesture : T.recordings.remove, () => edit(i, 'remove')))]
         .map(cell => h('td', null, cell)));
