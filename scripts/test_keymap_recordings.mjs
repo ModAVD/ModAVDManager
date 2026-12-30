@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { click, T } from './pane_stub.mjs';
+import { click, fire, settle, T } from './pane_stub.mjs';
 
 const { editTimeline, addRecordings, openRecordings } = await import('../internal/ui/web/js/keymap-recordings.js');
 const { isWheel, keyEar, macroTrigger, usesWheelAim } = await import('../internal/ui/web/js/keymap-bindings.js');
@@ -83,3 +83,41 @@ test('editing the delay retains the chosen recording and destination instance', 
   assert.equal(url, '/api/instances/2/keymap/recordings?revision=3');
   assert.equal(body.recordings.at(-1).events[1].atMs, 60);
 });
+
+for (const field of ['name', 'delay']) {
+  test('Escape asks before discarding the focused recording ' + field, async t => {
+    const { api } = await import('../internal/ui/web/js/api.js');
+    const rec = { id: 'a', name: 'Demo', events, viewport: { width: 1280, height: 720 },
+      playback: { speed: 1, loopMode: 'count', loopCount: 1, loopIntervalMs: 50 } };
+    t.mock.method(api, 'get', async () => ({ revision: 1, recordings: [rec] }));
+    const put = t.mock.method(api, 'put', async () => ({}));
+    await openRecordings(0, []);
+    const dialog = document.body.querySelector('dialog');
+    const input = field === 'name' ? dialog.querySelector('.macro-heading').querySelector('input')
+      : dialog.querySelectorAll('input').find(el => el.getAttribute('aria-label') === T.recordings.delay);
+    const escape = async () => { fire(input, 'keydown', { key: 'Escape' }); await settle(); };
+    input.focus();
+    input.reportValidity = () => input.value !== '';
+    input.value = '';
+    input.valueAsNumber = NaN;
+    fire(input, 'input');
+    await escape();
+    assert.ok(dialog.open);
+    assert.equal(input.value, '');
+    input.value = field === 'name' ? 'Renamed' : '100';
+    input.valueAsNumber = Number(input.value);
+    fire(input, 'input');
+    await escape();
+    const prompt = document.body.querySelectorAll('dialog').find(d => d.open && d !== dialog);
+    assert.ok(prompt?.textContent.includes(T.recordings.confirmDiscard));
+    await click(prompt.querySelector('.btn-ghost'));
+    assert.ok(dialog.open);
+    assert.equal(input.value, field === 'name' ? 'Renamed' : '100');
+    input.value = field === 'name' ? rec.name : String(events[0].atMs);
+    input.valueAsNumber = Number(input.value);
+    fire(input, 'input');
+    await escape();
+    assert.ok(!dialog.open);
+    assert.equal(put.mock.calls.length, 0);
+  });
+}

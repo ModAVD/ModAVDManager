@@ -82,9 +82,17 @@ export async function openRecordings(index, targets, signal) {
   const discard = () => confirmChange(T.recordings.confirmDiscard, T.macroEditor.discard);
   let list = saved.recordings, current = 0, page = 0;
   const past = [], future = [];
+  // Escape reaches the dialog before the focused input fires change.
+  let pendingEdit = null;
+  const dirty = () => !!pendingEdit || list !== saved.recordings;
   let destination = String(targets[0]?.[0]), source;
   const ctl = openDialog({ title: T.recordings.title, cls: 'dlg-keymap-macros',
-    beforeClose: () => !ctl.busy && (list === saved.recordings || discard()),
+    beforeClose() {
+      if (ctl.busy) return false;
+      // Opening the confirmation blurs the field and would reset invalid input.
+      if (pendingEdit && !pendingEdit.reportValidity()) return false;
+      return !dirty() || discard();
+    },
     body: h('div', { class: 'dlg-body' }, fields, error),
     actions: { left: bar(undo, redo, status), ok: save } });
   render();
@@ -96,11 +104,22 @@ export async function openRecordings(index, targets, signal) {
     render();
   }
   function update() {
-    save.disabled = ctl.busy || list === saved.recordings;
+    save.disabled = ctl.busy || !dirty() || pendingEdit?.validity?.valid === false;
     undo.disabled = ctl.busy || !past.length;
     redo.disabled = ctl.busy || !future.length;
     if (status.textContent !== T.recordings.saved && status.textContent !== T.recordings.done)
-      status.textContent = list === saved.recordings ? '' : T.recordings.changed;
+      status.textContent = dirty() ? T.recordings.changed : '';
+  }
+  function trackEdit(input, changed) {
+    input.addEventListener('input', () => {
+      pendingEdit = changed() ? input : null;
+      status.textContent = '';
+      update();
+    });
+    input.addEventListener('change', () => {
+      pendingEdit = null;
+      update();
+    });
   }
   async function attempt(run) {
     if (ctl.busy) return;
@@ -148,6 +167,7 @@ export async function openRecordings(index, targets, signal) {
       el.onfocus = () => { el.value = value; };
       el.onblur = () => { if (el.valueAsNumber === value) el.value = compact; };
     }
+    trackEdit(el, () => el.valueAsNumber !== value);
     el.onchange = () => {
       const n = el.valueAsNumber;
       const valid = el.reportValidity();
@@ -157,6 +177,7 @@ export async function openRecordings(index, targets, signal) {
     return el;
   }
   function render() {
+    pendingEdit = null;
     const prev = fields.querySelector('.recording-table');
     const top = prev?.scrollTop || 0;
     status.textContent = '';
@@ -180,11 +201,12 @@ export async function openRecordings(index, targets, signal) {
       rec && button(T.act.del, async () => {
         if (await confirmChange(T.recordings.delete, T.act.del)) change(list.filter(r => r !== rec));
       }), button(T.recordings.reload, async () => {
-        if (list === saved.recordings || await discard()) reset(await read(index));
+        if (!dirty() || await discard()) reset(await read(index));
       })));
     update();
     if (!rec) return fields.append(h('p', { class: 'dlg-sub', text: T.recordings.empty }));
     const name = h('input', { class: 'input', value: rec.name, required: true, maxlength: 128 });
+    trackEdit(name, () => name.value !== rec.name);
     name.onchange = () => {
       const next = name.value.trim();
       name.value = rec.name;
