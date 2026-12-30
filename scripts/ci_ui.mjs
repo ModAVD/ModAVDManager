@@ -39,6 +39,7 @@ const jobs = {
       'scripts/test_create_ui.mjs',
       'scripts/test_pane_system.mjs',
       'scripts/test_keymap_pages.mjs',
+      'scripts/test_keymap_recordings.mjs',
       'scripts/test_pane_apps.mjs',
       'scripts/test_pane_manager.mjs',
       'scripts/test_pane_phone.mjs',
