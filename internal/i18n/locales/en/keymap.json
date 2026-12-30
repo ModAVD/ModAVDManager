@@ -138,5 +138,20 @@
   "不支持此厂商方案的键盘布局": "Unsupported keyboard layout for this vendor profile",
   "厂商方案已变更，请重新预览": "The vendor profile changed. Preview it again.",
   "请选择厂商方案，导入前请先预览": "Select a vendor profile and preview it before importing",
-  "请选择厂商模拟器的安装和实例": "Choose an emulator installation and instance"
+  "请选择厂商模拟器的安装和实例": "Choose an emulator installation and instance",
+  "指位已按下": "This finger is already down",
+  "指位尚未按下": "This finger is not down",
+  "不支持此录制事件": "Unsupported recording event",
+  "存在未抬起的指位": "A finger was not lifted",
+  "无法读取操作录制": "Could not read recordings",
+  "录制库版本无效": "Invalid recording library revision",
+  "录制库已更新，请重新加载": "The recording library has changed. Reload it and try again.",
+  "录制库超过 8 MiB 或无法编码": "The recording library exceeds 8 MiB or could not be encoded",
+  "无法保存操作录制": "Could not save recordings",
+  "录制库格式、版本或数量无效": "Invalid recording library format, version or size",
+  "录制标识重复或名称无效": "Duplicate recording ID or invalid name",
+  "参考画面、回放选项或事件数无效": "Invalid viewport, playback settings or event count",
+  "事件时间无效": "Invalid event time",
+  "只允许返回或主页": "Only Back and Home are allowed",
+  "指位或位置无效": "Invalid finger or position"
 }

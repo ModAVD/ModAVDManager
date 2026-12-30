@@ -36,6 +36,28 @@ func TestKeymapCLI(t *testing.T) {
 		}
 		return out.String()
 	}
+	empty := call("", 0, "recordings", "3")
+	if !strings.Contains(empty, "modavd-record") {
+		t.Fatal(empty)
+	}
+	const recordings = `{"format":"modavd-record","schemaVersion":1,"revision":0,"recordings":[
+		{"id":"a","name":"test","viewport":{"displayId":0,"width":1280,"height":720,"rotation":0},
+		 "playback":{"speed":1,"loopMode":"count","loopCount":1,"loopIntervalMs":500},
+		 "events":[{"atMs":0,"op":"systemKey","key":"HOME"}]}]}`
+	for _, reply := range []string{call(recordings, 0, "save-recordings", "3", "--expect-revision", "0", "--json"),
+		call("", 0, "recordings", "3", "--json")} {
+		var lib struct {
+			OK   bool                    `json:"ok"`
+			Data keymap.RecordingLibrary `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(reply), &lib); err != nil || !lib.OK || lib.Data.Revision != 1 ||
+			len(lib.Data.Recordings) != 1 || lib.Data.Recordings[0].Events[0].Key != "HOME" {
+			t.Fatal(reply, err)
+		}
+	}
+	if conflict := call(recordings, 5, "save-recordings", "3", "--expect-revision", "0", "--json"); !strings.Contains(conflict, "revision_conflict") {
+		t.Fatal(conflict)
+	}
 	var pasted keymap.VendorPreview
 	text := call("key-down g\nonup\nkey-up g", 0, "preview-ldplayer-macro")
 	if err := json.Unmarshal([]byte(text), &pasted); err != nil || len(pasted.Rows) != 1 ||

@@ -186,7 +186,7 @@ func hostHelp(e *HelpEntry, h hostCaps) {
 	case "keymap":
 		if !hasGameImport(h) {
 			e.Usage = strings.Replace(e.Usage, " | sources [--vendor ID]", "", 1)
-			e.Details = "get 读取实例文件。save 从标准输入读入完整草稿，import 从标准输入读入原生交换文件并添加独立副本。replace 替换指定方案并保留一次撤销，undo-replace 恢复方案。export 导出方案或独立宏。macro-backups 列出回退前的 v2 备份版本号，export 配合 --macros 和 --backup-revision 可取回宏库。首次写入宏库加 --upgrade-v2 备份并升级，restore-v1 恢复升级前的方案。preview-ldplayer-macro 从标准输入检查单条雷电宏文本。validate 校验标准输入，--exchange 校验原生交换文件。命令输出 UTF-8 JSON。preview-import 从标准输入预览厂商方案，import 复用预览选项，部分转换须加 --allow-partial。"
+			e.Details = "get 读取实例文件。recordings 读取操作录制库，save-recordings 从标准输入保存完整录制库。save 从标准输入读入完整草稿，import 从标准输入读入原生交换文件并添加独立副本。replace 替换指定方案并保留一次撤销，undo-replace 恢复方案。export 导出方案或独立宏。macro-backups 列出回退前的 v2 备份版本号，export 配合 --macros 和 --backup-revision 可取回宏库。首次写入宏库加 --upgrade-v2 备份并升级，restore-v1 恢复升级前的方案。preview-ldplayer-macro 从标准输入检查单条雷电宏文本。validate 校验标准输入，--exchange 校验原生交换文件。命令输出 UTF-8 JSON。preview-import 从标准输入预览厂商方案，import 复用预览选项，部分转换须加 --allow-partial。"
 		}
 	}
 }

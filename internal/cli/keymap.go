@@ -9,9 +9,9 @@ import (
 
 var keymapCommand = &command{
 	name:     "keymap",
-	args:     "version | validate [--exchange] | preview-ldplayer-macro | capabilities <i> | get <i> | save <i> --expect-revision N [--upgrade-v2] | import <i> --expect-revision N [--upgrade-v2] | replace <i> --expect-revision N --profile ID [--upgrade-v2] | undo-replace <i> --expect-revision N | restore-v1 <i> --expect-revision N [--disable-mapping] | macro-backups <i> | export <i> [--profile ID | (--macro ID | --macros) [--backup-revision N]] | sources [--vendor ID [--source-install ID [--source-index N]]] | preview-import [<i>] --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]",
+	args:     "version | validate [--exchange] | preview-ldplayer-macro | capabilities <i> | get <i> | recordings <i> | save-recordings <i> --expect-revision N | save <i> --expect-revision N [--upgrade-v2] | import <i> --expect-revision N [--upgrade-v2] | replace <i> --expect-revision N --profile ID [--upgrade-v2] | undo-replace <i> --expect-revision N | restore-v1 <i> --expect-revision N [--disable-mapping] | macro-backups <i> | export <i> [--profile ID | (--macro ID | --macros) [--backup-revision N]] | sources [--vendor ID [--source-install ID [--source-index N]]] | preview-import [<i>] --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]",
 	summary:  "管理实例的按键方案",
-	details:  "get 读取实例文件。save 从标准输入读入完整草稿，import 从标准输入读入原生交换文件并添加独立副本。replace 替换指定方案并保留一次撤销，undo-replace 恢复方案。export 导出方案或独立宏。macro-backups 列出回退前的 v2 备份版本号，export 配合 --macros 和 --backup-revision 可取回宏库。首次写入宏库加 --upgrade-v2 备份并升级，restore-v1 恢复升级前的方案。preview-ldplayer-macro 从标准输入检查单条雷电宏文本。validate 校验标准输入，--exchange 校验原生交换文件。命令输出 UTF-8 JSON。sources 逐级列出本机厂商安装、实例和方案。preview-import 从标准输入预览，或使用 --source-install、--source-index 和 --source-file 选择本机方案。import 复用预览选项，本机方案还需要 --source-hash，部分转换须加 --allow-partial。",
+	details:  "get 读取实例文件。recordings 读取操作录制库，save-recordings 从标准输入保存完整录制库。save 从标准输入读入完整草稿，import 从标准输入读入原生交换文件并添加独立副本。replace 替换指定方案并保留一次撤销，undo-replace 恢复方案。export 导出方案或独立宏。macro-backups 列出回退前的 v2 备份版本号，export 配合 --macros 和 --backup-revision 可取回宏库。首次写入宏库加 --upgrade-v2 备份并升级，restore-v1 恢复升级前的方案。preview-ldplayer-macro 从标准输入检查单条雷电宏文本。validate 校验标准输入，--exchange 校验原生交换文件。命令输出 UTF-8 JSON。sources 逐级列出本机厂商安装、实例和方案。preview-import 从标准输入预览，或使用 --source-install、--source-index 和 --source-file 选择本机方案。import 复用预览选项，本机方案还需要 --source-hash，部分转换须加 --allow-partial。",
 	posNames: []string{"操作", "实例编号"},
 	minPos:   1,
 	maxPos:   2,
@@ -47,14 +47,14 @@ func runKeymap(c *cmdCtx) (any, error) {
 	inv := c.inv
 	action := inv.pos[0]
 	switch action {
-	case "version", "validate", "get", "save", "import", "replace", "undo-replace", "restore-v1", "macro-backups", "export", "preview-import", "capabilities", "sources", "window-load", "preview-ldplayer-macro":
+	case "recordings", "save-recordings", "version", "validate", "get", "save", "import", "replace", "undo-replace", "restore-v1", "macro-backups", "export", "preview-import", "capabilities", "sources", "window-load", "preview-ldplayer-macro":
 	default:
 		return nil, errs.New(errs.Usage, "不认识的按键方案操作").WithAdvice(inv.cmd.usageAdvice())
 	}
 	needsInstance := action != "version" && action != "validate" && action != "preview-import" && action != "sources" && action != "preview-ldplayer-macro"
-	needsInput := action == "validate" || action == "save" || action == "import" || action == "replace" ||
+	needsInput := action == "save-recordings" || action == "validate" || action == "save" || action == "import" || action == "replace" ||
 		action == "preview-import" || action == "window-load" || action == "preview-ldplayer-macro"
-	writes := action == "save" || action == "import" || action == "replace" || action == "undo-replace" || action == "restore-v1"
+	writes := action == "save-recordings" || action == "save" || action == "import" || action == "replace" || action == "undo-replace" || action == "restore-v1"
 	options := keymap.WriteOptions{Upgrade: inv.boolOpt("upgrade-v2")}
 	macros := inv.isSet("macro") || inv.boolOpt("macros")
 	profile := inv.strOpt("profile")
@@ -138,6 +138,14 @@ func runKeymap(c *cmdCtx) (any, error) {
 	switch action {
 	case "capabilities":
 		return keymap.CapabilitiesFor(r, i)
+	case "recordings":
+		return keymap.LoadRecordings(r, i)
+	case "save-recordings":
+		lib, err := keymap.DecodeRecordings(c.stdin)
+		if err != nil {
+			return nil, err
+		}
+		return keymap.SaveRecordings(c.ctx, r, i, expected, lib)
 	case "window-load":
 		return keymap.WindowSnapshot(c.ctx, r, i, c.stdin)
 	case "preview-import":
