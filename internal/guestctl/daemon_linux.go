@@ -187,7 +187,14 @@ func (s *server) handle(line string) {
 	}
 	switch verb {
 	case Status:
-		s.send("OK " + id + " boot=" + orZero(getprop("sys.boot_completed")) + " ss=" + strconv.Itoa(systemServer()))
+		line := "OK " + id + " boot=" + orZero(getprop("sys.boot_completed")) + " ss=" + strconv.Itoa(systemServer())
+		if down, ok := s.goingDown(property); ok {
+			line += " down=" + down
+		}
+		if b, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
+			line += " bootid=" + strings.TrimSpace(string(b))
+		}
+		s.send(line)
 	case Sync:
 		unix.Sync()
 		s.send("OK " + id)
@@ -245,6 +252,30 @@ func (s *server) shutdown(id string) {
 	if booted {
 		s.send("EV " + id + " " + crashed) // the framework was gone
 	}
+}
+
+// goingDown says whether Android is shutting down or rebooting, whoever asked for it: "1" or "0", and not ok when the
+// properties cannot be read.
+func (s *server) goingDown(property func(string) (string, error)) (down string, ok bool) {
+	if s.shuttingDown.Load() {
+		return "1", true
+	}
+	// The framework sets the first one long before init gets the second.
+	for _, name := range []string{"sys.shutdown.requested", "sys.powerctl"} {
+		if v, err := property(name); err != nil {
+			return "", false
+		} else if v != "" {
+			return "1", true
+		}
+	}
+	zygote, err := property("init.svc.zygote")
+	if err != nil {
+		return "", false
+	}
+	if shutBy("", zygote) {
+		return "1", true
+	}
+	return "0", true
 }
 
 // askFramework runs the shutdown of Android's power menu and returns whether it began.

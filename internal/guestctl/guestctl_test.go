@@ -182,3 +182,28 @@ func TestSocketsOfLongRoot(t *testing.T) {
 		t.Error("a path that is too long was accepted")
 	}
 }
+
+func TestState(t *testing.T) {
+	const id, boot = "0123456789abcdef", "3f1c1a52-0c0f-4e58-9a63-0d6a4a1f7d11"
+	for _, c := range []struct {
+		answer string
+		want   State
+		up     bool
+	}{
+		{"boot=1 ss=42 down=0 bootid=" + boot, State{Booted: true, Known: true, BootID: boot}, true},
+		{"boot=1 ss=42 down=1 bootid=" + boot, State{Booted: true, Down: true, Known: true, BootID: boot}, false},
+		{"boot=0 ss=0 down=0 bootid=" + boot, State{Known: true, BootID: boot}, false},
+		{"boot=1 ss=42", State{Booted: true}, false}, // a guest of an older modavd
+		{"boot=1 ss=42 bootid=" + boot, State{Booted: true, BootID: boot}, false},
+		{"boot=1 ss=42 down=2 more=x", State{Booted: true, Down: true, Known: true}, false},
+		{"", State{}, false},
+	} {
+		_, r, _, ok := parseReply("OK "+id+" "+c.answer, id)
+		if got := r.State(); !ok || got != c.want || got.Up() != c.up {
+			t.Errorf("%q: %+v up %v", c.answer, got, got.Up())
+		}
+	}
+	if got := Reply(nil).State(); got != (State{}) {
+		t.Errorf("no answer: %+v", got)
+	}
+}

@@ -15,7 +15,9 @@ import (
 const PortName = "org.modavd.control"
 
 const (
-	// Status: boot (sys.boot_completed), ss (the pid of system_server, 0 when there is none).
+	// Status: boot (sys.boot_completed), ss (the pid of system_server, 0 when there is none), down (1 while a shutdown
+	// or reboot is under way) and bootid (the kernel's boot_id). down and bootid are missing when they cannot be read,
+	// and in a guest that an older modavd started.
 	Status = "STATUS"
 	// Sync writes the guest's page cache to the virtual disks.
 	Sync = "SYNC"
@@ -60,6 +62,24 @@ func validID(id string) bool {
 
 // Reply holds the values of an OK line.
 type Reply map[string]string
+
+// State is what a STATUS answer says about Android.
+type State struct {
+	Booted bool // sys.boot_completed, which stays 1 while Android shuts down
+	Down   bool // a shutdown or reboot is under way
+	// Known: the answer says whether it shuts down. Without that Booted does not mean that Android is there to be used.
+	Known  bool
+	BootID string
+}
+
+// Up: Android has booted and is not on its way down.
+func (s State) Up() bool { return s.Known && s.Booted && !s.Down }
+
+// State reads the answer to STATUS.
+func (r Reply) State() State {
+	down, known := r["down"]
+	return State{Booted: r["boot"] == "1", Down: known && down != "0", Known: known && r["boot"] != "", BootID: r["bootid"]}
+}
 
 // parseReply reads a line of the guest. ok is false for anything that does not answer id: what the guest sent to an
 // earlier client can still be in the port.

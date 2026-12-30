@@ -98,3 +98,37 @@ func TestShutBy(t *testing.T) {
 		}
 	}
 }
+
+func TestGoingDown(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		props map[string]string
+		fails string
+		want  string
+		ok    bool
+	}{
+		{"runs", map[string]string{"init.svc.zygote": "running"}, "", "0", true},
+		{"not started yet", nil, "", "0", true},
+		{"the framework shuts down", map[string]string{"sys.shutdown.requested": "0userrequested", "init.svc.zygote": "running"}, "", "1", true},
+		{"init shuts down", map[string]string{"sys.powerctl": "shutdown,userrequested", "init.svc.zygote": "running"}, "", "1", true},
+		{"init stops the services", map[string]string{"init.svc.zygote": "stopped"}, "", "1", true},
+		{"the framework crashed", map[string]string{"init.svc.zygote": "restarting"}, "", "0", true},
+		{"nothing can be read", nil, "sys.shutdown.requested", "", false},
+		{"not all can be read", map[string]string{"init.svc.zygote": "running"}, "init.svc.zygote", "", false},
+	} {
+		down, ok := (&server{}).goingDown(func(name string) (string, error) {
+			if name == c.fails {
+				return "", os.ErrDeadlineExceeded
+			}
+			return c.props[name], nil
+		})
+		if down != c.want || ok != c.ok {
+			t.Errorf("%s: %q %v", c.name, down, ok)
+		}
+	}
+	s := &server{}
+	s.shuttingDown.Store(true)
+	if down, ok := s.goingDown(nil); down != "1" || !ok {
+		t.Errorf("our own shutdown: %q %v", down, ok)
+	}
+}
