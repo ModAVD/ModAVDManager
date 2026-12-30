@@ -372,6 +372,7 @@ modavd update [status|check|prepare|install|recover]
 - `status` transitions to `online` only after Android boots **and** post-boot setup (patches, tuning, IME, first-boot setup, `/sdcard` write check) completes. Meanwhile `status` stays `starting`, reporting `setup_step` (`boot`, `vulkan_fix`, `tune`, `ime`, `first_boot`, `sdcard`, `bridge`, `bridge-restart`) and `setup_progress` (`0–100`).
 - Post-boot waiting caps at `60` s: afterward `status` becomes `online` while setup continues, with `setup_unfinished` naming the pending step.
 - Emulators started outside `modavd` (or whose `start` exited early) become `online` as soon as Android finishes booting.
+- `adb_unavailable: true` means Android is running but adb does not reach it; `status` is still `online`. The screen, touch and the window work, while commands that go through adb, such as `shell`, `install` and `launch`, fail. Only Google Play instances on the Windows new engine with unencrypted data and [`next_control`](advanced.md) on report it, and the field is absent while adb works. When such an instance is started and Android comes up but adb never connects, `start` ends with `timeout` after about `30` seconds and the instance keeps running.
 - During `bridge-restart`, `stop` (including `--force`) from another caller returns `busy` (`reason: starting`).
 - Windows windowed starts display a progress overlay (`__bootoverlay`) until `online` or the 60 s cap, then restore window input cleanly.
 
