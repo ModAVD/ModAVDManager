@@ -863,6 +863,48 @@ test('extracting a tap sequence creates an independent, unbound macro without mo
   assert.equal(binding.action.steps[0].point[0], 0.25);
 });
 
+test('macro run settings preserve the pending profile, key and modifiers', async () => {
+  const r = { dialogs: [] };
+  const viewport = { displayId: 0, width: 1280, height: 720, rotation: 0 };
+  const tap = () => ({ op: 'tap', slot: 0, point: [0.5, 0.5], durationMs: 40 });
+  const saved = { schemaVersion: 2, profiles: [{ id: 'p', name: '战斗', viewport, bindings: [] }],
+    macros: [{ id: 'm', name: '连招', mode: 'once', reentry: 'ignore', viewport, onPress: [tap()] }] };
+  const { mod } = await load('keymap-macros.js', {
+    'dom.js': dom, 'api.js': { api: {} }, 'ui.js': dialogs(r), 'i18n.js': { t: s => s },
+    'keymap-macro-steps.js': { newStep: tap, stepEditor() {
+      const actions = h('div');
+      return { controls: actions, actions, draw: noop, stop: noop };
+    } },
+  }, { structuredClone, crypto: { randomUUID: () => 'new' } });
+  let committed;
+  mod.openMacroLibrary({ saved, writable: true, releaseWritable: true, controlsWritable: true,
+    save: async d => { committed = d; return true; } });
+  const { body, actions } = r.dialogs[0].options;
+  all(body).find(el => el.tagName === 'FIELDSET').querySelectorAll = () => [];
+  const field = label => all(body).find(el => el.getAttribute('aria-label') === label);
+  const button = text => all(body).find(el => el.tagName === 'BUTTON' && el.textContent === text);
+  field('绑定到方案').value = 'p';
+  field('触发键').value = 'KeyG';
+  const ctrl = all(body).find(el => el.type === 'checkbox');
+  ctrl.value = 'Control';
+  ctrl.checked = true;
+  for (const [label, value] of [['运行方式', 'holdLoop'], ['停止条件', 'duration'], ['运行方式', 'once'],
+    ['运行中重按', 'restart'], ['运行中重按', 'ignore']]) {
+    const select = field(label);
+    select.value = value;
+    select.onchange();
+    assert.equal(field(label), select, 'keep the focused control mounted');
+    assert.equal(field('绑定到方案').value, 'p');
+    assert.equal(field('触发键').value, 'KeyG');
+  }
+  await button('绑定').dispatch('click');
+  assert.equal(button('删除宏').disabled, true);
+  await actions.ok.dispatch('click');
+  assert.equal(committed.profiles.length, 1);
+  const trigger = committed.profiles[0].bindings[0].trigger;
+  assert.deepEqual([trigger.code, ...trigger.modifiers], ['KeyG', 'Control']);
+});
+
 test('backup recovery previews the selected revision as an unbound draft until save', async () => {
   const r = { dialogs: [], errors: [], toasts: [] };
   const src = JSON.parse(await readFile(new URL('../internal/keymap/testdata/two-fingers.modavd-macro.json', import.meta.url)));

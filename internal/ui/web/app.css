@@ -1576,13 +1576,18 @@ fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0
 .dlg-keymap-macros .dlg-foot { flex-wrap: wrap; }
 .keymap-profiles pre { font: 13px/1.6 var(--mono); overflow: auto; }
 .macro-heading, .macro-player, .macro-trigger, .macro-links > div { display: flex; align-items: center; gap: 8px; }
-.macro-heading label { display: grid; align-items: center; grid-template-columns: auto 1fr; gap: 8px; min-width: 0; flex: 1; }
+.macro-heading { flex-wrap: wrap; }
+.macro-heading label { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.macro-heading > label { flex: 1 1 168px; white-space: nowrap; }
+.macro-heading > label .input { min-width: 0; flex: 1; }
 .macro-heading .dlg-sub { margin: 0; }
 .macro-trigger .keymap-actions { flex: 1; }
 .macro-trigger [aria-pressed="true"] { border-color: var(--coral-ink); color: var(--coral-ink); }
-.macro-run { display: grid; grid-template-columns: repeat(auto-fit, minmax(116px, 1fr)); gap: 8px; }
-.macro-run label { display: grid; gap: 4px; min-width: 0; }
-.macro-run .input { min-width: 0; width: 100%; }
+.macro-run, .macro-limit { display: contents; }
+.macro-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.macro-bindings { row-gap: 6px; }
+.macro-run .input { width: auto; }
+.macro-run input.input { width: 108px; }
 .macro-phases { display: flex; align-items: center; gap: 12px; }
 .macro-phases .input { width: auto; }
 .macro-phases .dlg-sub { margin: 0; }

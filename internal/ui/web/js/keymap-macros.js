@@ -219,14 +219,16 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
     exportFile.disabled = ctl.busy || !macro;
     exportDraft.disabled = ctl.busy || (!doc.profiles.length && !doc.macros.length);
   }
-  function runSettings() {
+  function runSettings(changePhase) {
     const select = (title, current, options, change) => {
       const input = h('select', { class: 'input', 'aria-label': title },
         options.map(([value, text]) => h('option', { value, text })));
       input.value = current;
       input.onchange = () => {
         if (!valid() || change(input.value) === false) { input.value = current; return; }
-        render();
+        current = input.value;
+        editor.stop();
+        update();
       };
       return h('label', null, title, input);
     };
@@ -237,6 +239,7 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
       return h('label', null, title, input);
     };
     const row = h('div', { class: 'macro-run' });
+    const options = h('div', { class: 'macro-options' });
     row.append(select(T.macroEditor.mode, macro.mode, [
       ['once', T.macroEditor.once], ['holdLoop', T.macroEditor.holdLoop], ['toggleLoop', T.macroEditor.toggleLoop],
     ], mode => {
@@ -258,22 +261,36 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
         delete macro.loopCount;
         delete macro.loopDurationMs;
       } else macro.loopIntervalMs ??= 100;
-    }));
-    if (macro.mode === 'once') {
-      row.append(select(T.macroEditor.reentry, macro.reentry, [['ignore', T.macroEditor.ignore], ['restart', T.macroEditor.restart]],
-        v => { macro.reentry = v; }));
-    } else {
+      fieldsForMode();
+    }), options);
+    function fieldsForMode() {
+      changePhase.hidden = macro.mode !== 'once' || macro.reentry !== 'ignore';
+      if (macro.mode === 'once') {
+        options.replaceChildren(select(T.macroEditor.reentry, macro.reentry,
+          [['ignore', T.macroEditor.ignore], ['restart', T.macroEditor.restart]], v => {
+            macro.reentry = v;
+            changePhase.hidden = v !== 'ignore';
+          }));
+        return;
+      }
       const limit = macro.loopCount != null ? 'count' : macro.loopDurationMs != null ? 'duration' : 'none';
-      row.append(number(T.macroEditor.interval, 'loopIntervalMs', 20, 10000),
+      const extra = h('div', { class: 'macro-limit' });
+      const showLimit = v => {
+        extra.replaceChildren();
+        if (v === 'count') extra.append(number(T.macroEditor.count, 'loopCount', 1, 10000));
+        if (v === 'duration') extra.append(number(T.macroEditor.duration, 'loopDurationMs', 1, 86400000));
+      };
+      options.replaceChildren(number(T.macroEditor.interval, 'loopIntervalMs', 20, 10000),
         select(T.macroEditor.stop, limit, [['none', T.macroEditor.unlimited], ['count', T.macroEditor.byCount], ['duration', T.macroEditor.byDuration]], v => {
           delete macro.loopCount;
           delete macro.loopDurationMs;
           if (v === 'count') macro.loopCount = 3;
           if (v === 'duration') macro.loopDurationMs = 10000;
-        }));
-      if (limit === 'count') row.append(number(T.macroEditor.count, 'loopCount', 1, 10000));
-      if (limit === 'duration') row.append(number(T.macroEditor.duration, 'loopDurationMs', 1, 86400000));
+          showLimit(v);
+        }), extra);
+      showLimit(limit);
     }
+    fieldsForMode();
     return row;
   }
   function render(phase = 'onPress') {
@@ -326,9 +343,10 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
     });
     const stage = macro.onRelease && h('div', { class: 'macro-phases' }, phases,
       h('p', { class: 'dlg-sub', text: T.macroEditor.releaseHint }));
-    if (macro.onRelease || (macro.mode === 'once' && macro.reentry === 'ignore')) editor.actions.append(changePhase);
+    editor.actions.append(changePhase);
+    if (!macro.onRelease) heading.append(runSettings(changePhase));
     body.replaceChildren(h('div', { class: 'macro-grid' },
-      h('div', { class: 'macro-main' }, heading, stage || runSettings(), editor.controls),
+      h('div', { class: 'macro-main' }, heading, stage, editor.controls),
       h('div', { class: 'macro-side' }, editor.viewBox, bindingEditor())));
     editor.draw(0);
     update();
