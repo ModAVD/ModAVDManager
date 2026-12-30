@@ -572,11 +572,50 @@ test('copied from another instance, by the revision that was read there', async 
   assert.equal(entry(T.page.macro), undefined);
 });
 
-test('the document cannot be read: that, and another try', async () => {
+// Simulate a response already queued at the time of cancellation.
+function holdRecordings(t) {
+  const original = globalThis.fetch;
+  const pending = {};
+  t.mock.method(globalThis, 'fetch', (path, init) => {
+    if (path !== '/api/instances/0/keymap/recordings' || init.method !== 'GET') return original(path, init);
+    pending.signal = init.signal;
+    return new Promise(resolve => {
+      pending.release = () => resolve({
+        ok: true, headers: { get: () => 'application/json' }, json: async () => ({ revision: 1, recordings: [] }),
+      });
+    });
+  });
+  return pending;
+}
+
+for (const action of ['switching instances', 'closing the pane']) {
+  test('a late recording library cannot open after ' + action, async t => {
+    await show(a17(0), a17(1));
+    await open();
+    const pending = holdRecordings(t);
+    await click(entry(T.recordings.title));
+    if (action === 'switching instances') await open('keymap', 1);
+    else p.closePane();
+    pending.release();
+    await settle();
+    assert.ok(!dialog());
+    assert.equal(pending.signal.aborted, true);
+    assert.deepEqual(sent, []);
+  });
+}
+
+test('a broken keymap still allows opening recordings and retrying the keymap', async t => {
   await show(a17());
   wrong['GET '] = { status: 500, code: 'internal', message: '读不了实例的按键映射文件' };
   await open();
   assert.deepEqual(now(), ['is-warn', T.keymap.bad, '读不了实例的按键映射文件']);
+  assert.equal(entry(T.page.macro), undefined);
+  const pending = holdRecordings(t);
+  await click(entry(T.recordings.title));
+  pending.release();
+  await settle();
+  assert.ok(dialog().textContent.includes(T.recordings.empty));
+  fire(dialog(), 'close');
   wrong = {};
   await click(button('重试'));
   assert.deepEqual(chosen(), ['基建']);

@@ -45,7 +45,7 @@ export function editTimeline(events, index, action, value) {
 }
 
 const path = i => '/api/instances/' + i + '/keymap/recordings';
-const read = i => api.get(path(i));
+const read = (i, signal) => api.get(path(i), { signal });
 const write = (i, lib) => api.put(path(i) + '?revision=' + lib.revision, lib);
 const exchange = recordings => ({ format: 'modavd-record', schemaVersion: 1, revision: 0, recordings });
 function saveFile(data, name, kind = 'record') {
@@ -62,7 +62,10 @@ export function addRecordings(list, items) {
   return result;
 }
 
-export async function openRecordings(index, targets) {
+export async function openRecordings(index, targets, signal) {
+  let saved = await read(index, signal);
+  if (signal?.aborted) return;
+
   const button = (text, run, props) => btn('btn btn-secondary', text, () => void attempt(run), props);
   const bar = (...children) => h('div', { class: 'keymap-actions macro-toolbar' }, ...children);
   const option = (value, text) => h('option', { value, text });
@@ -77,7 +80,7 @@ export async function openRecordings(index, targets) {
     status.textContent = T.recordings.saved;
   }));
   const discard = () => confirmChange(T.recordings.confirmDiscard, T.macroEditor.discard);
-  let saved = await read(index), list = saved.recordings, current = 0, page = 0;
+  let list = saved.recordings, current = 0, page = 0;
   const past = [], future = [];
   let destination = String(targets[0]?.[0]), source;
   const ctl = openDialog({ title: T.recordings.title, cls: 'dlg-keymap-macros',

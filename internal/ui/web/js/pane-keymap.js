@@ -430,11 +430,17 @@ export const keymap = {
       if (was && was !== how) void k.read(signal); // another window, or none
       was = how;
       load.hidden = !!doc || !k.error;
-      for (const x of [top, schemes, news, macroBox, restoreBox]) x.hidden = !doc;
+      const is17 = isNext(inst);
+      macroBox.hidden = !is17;
+      macros.set(is17 ? [
+        doc && { key: 'macro', icon: 'bolt', label: T.page.macro, value: T.keymap.macros(doc.macros?.length || 0), page: 'keymap.macro' },
+        { key: 'recordings', icon: 'file', label: T.recordings.title,
+          run: () => void attempt(() => openRecordings(i, sources().filter(isNext).map(x => [x.index, label(x)]), signal)) },
+      ].filter(Boolean) : []);
+      for (const x of [top, schemes, news, restoreBox]) x.hidden = !doc;
       if (k.error && !doc) loadBad.set({ tone: 'warn', title: T.keymap.bad, text: [k.error.message, k.error.advice].filter(Boolean).join('\n') });
       if (!doc) return;
 
-      const is17 = isNext(inst);
       const use = inUse(doc);
       now.set(stateOf(k, inst));
       picture.set(use || byId(doc.profiles, doc.activeProfileId), doc.macros, !!use);
@@ -501,10 +507,6 @@ export const keymap = {
       }
       showIn(check, !!checking);
 
-      macroBox.hidden = !is17;
-      macros.set(is17 ? [{ key: 'macro', icon: 'bolt', label: T.page.macro, value: T.keymap.macros(doc.macros?.length || 0), page: 'keymap.macro' },
-        { key: 'recordings', icon: 'file', label: T.recordings.title,
-          run: () => void attempt(() => openRecordings(i, sources().filter(isNext).map(x => [x.index, label(x)]))) }] : []);
       const older = Number.isSafeInteger(doc.v1BackupRevision);
       if (!older) restoring = '';
       showIn(restoreBox, older);
