@@ -80,7 +80,7 @@ func TestParseArgsStarts(t *testing.T) {
 
 func TestReopenArgsPreservesNoTray(t *testing.T) {
 	r := &root.Root{Dir: `E:\r`}
-	log := logx.New(nil)
+	log := logx.Nop()
 	got := reopenArgs(r, guiArgs{noWindow: true, noTray: true}, log)
 	if got == nil {
 		t.Fatal("reopenArgs returned nil")

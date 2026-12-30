@@ -134,6 +134,7 @@ Use `ModAVD.exe` on Windows, `ModAVD` on macOS, or `modavd-gui` on Linux.
 | `--root <dir>` | All | Set the ModAVD root folder. |
 | `--port <port>` | All | Set the local listening port (`0` for random). |
 | `--no-window` | All | Start only the local server without opening a window or browser. |
+| `--no-tray` | Windows | Show no tray icon and register no boss keys. The manager exits 60 seconds after the last page was closed, once running jobs are done. For third-party front ends with their own tray icon. |
 | `--dev` | All | Expose the mock backend under `/dev/` for UI styling. |
 | `--start <index>` | All | Start instance `index` with a window once ready (useful for desktop shortcuts). |
 | `--launch <pkg[/Activity]>` | All | Used with `--start` to open an app once the instance is ready. |

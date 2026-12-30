@@ -317,7 +317,7 @@ func parseArgs(args []string, report func(msg string, isErr bool)) (a guiArgs, e
 	rootFlag := fs.String("root", "", "ModAVD 根目录")
 	port := fs.Int("port", 0, "监听端口（0 = 随机）")
 	noWindow := fs.Bool("no-window", false, "不打开窗口")
-	noTray := fs.Bool("no-tray", false, "不放托盘图标，界面断开后自动退出")
+	noTray := fs.Bool("no-tray", false, "不放托盘图标，界面断开后自动退出（仅 Windows）")
 	var chromeWindow, browser bool
 	if browserFile {
 		fs.BoolVar(&browser, "browser", false, "用系统浏览器打开管理器")
