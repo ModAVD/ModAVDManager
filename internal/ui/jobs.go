@@ -609,8 +609,12 @@ func (s *server) setDiagProgress(j *job, p DiagProgress) {
 		return
 	}
 	now := time.Now()
-	// The first bytes may be the only ones received before a long pause.
 	prev := j.view.Progress
+	if j.view.Kind == kindUpdate && prev != nil && prev.Step == "canceling" {
+		s.jobs.mu.Unlock()
+		return
+	}
+	// The first bytes may be the only ones received before a long pause.
 	updateBytes := j.view.Kind == kindUpdate && p.Stage == "downloading" && p.Total > 0 &&
 		(prev == nil || int64(prev.Total) != p.Total || prev.Done == 0 && p.Done > 0 || p.Done == p.Total)
 	if !updateBytes && !j.progressAt.IsZero() && now.Sub(j.progressAt) < 500*time.Millisecond && j.progressStage == p.Stage && j.progressName == p.Name {
@@ -619,9 +623,7 @@ func (s *server) setDiagProgress(j *job, p DiagProgress) {
 	}
 	j.progressAt, j.progressStage, j.progressName = now, p.Stage, p.Name
 	j.view.Progress = &jobProgress{Step: p.Stage, Name: p.Name, Message: p.Message, Done: int(p.Done), Total: int(p.Total), Speed: p.Speed, Remaining: p.Remaining}
-	view := j.snapshot()
-	s.jobs.mu.Unlock()
-	s.publishJob(view, false)
+	s.publishJobUpdateAndUnlock(j, false)
 }
 
 // progressFn forwards emu's start progress into the job.
@@ -637,15 +639,16 @@ func (s *server) addWarning(j *job, msg string) {
 	s.publishJobUpdateAndUnlock(j, false)
 }
 
-// publishJobUpdateAndUnlock releases jobs.mu after snapshotting. Batch updates are sent while locked so
-// an older progress message cannot replace the cancel or completion event.
+// Publish batch and package update events under jobs.mu so an older progress
+// or warning snapshot cannot overtake the cancellation event.
 func (s *server) publishJobUpdateAndUnlock(j *job, refresh bool) {
 	v := j.snapshot()
-	if j.createBatch != nil {
+	ordered := j.createBatch != nil || v.Kind == kindUpdate
+	if ordered {
 		s.publishJob(v, refresh)
 	}
 	s.jobs.mu.Unlock()
-	if j.createBatch == nil {
+	if !ordered {
 		s.publishJob(v, refresh)
 	}
 }
@@ -691,6 +694,16 @@ func (s *server) listJobs() []jobView {
 	return out
 }
 
+// Called under jobs.mu from both the page and the tray. Keep the job busy
+// until its worker has actually returned, including any staging cleanup.
+func (s *server) cancelUpdateLocked(j *job) {
+	j.cancel(nil)
+	if j.updatePhase == updatePreparing && (j.view.Progress == nil || j.view.Progress.Step != "canceling") {
+		j.view.Progress = &jobProgress{Step: "canceling", Message: "正在取消整包更新"}
+		s.publishJob(j.snapshot(), false)
+	}
+}
+
 // cancelJob cancels the job's context; the job turns "canceled" once its function returns.
 func (s *server) cancelJob(id string) (jobView, error) {
 	j, err := s.jobByID(id)
@@ -708,6 +721,8 @@ func (s *server) cancelJob(id string) (jobView, error) {
 			s.skipQueuedCreateLocked(j)
 			s.publishJob(j.snapshot(), true)
 			s.jobs.prune()
+		} else if j.view.Kind == kindUpdate {
+			s.cancelUpdateLocked(j)
 		} else {
 			j.cancel(nil)
 		}

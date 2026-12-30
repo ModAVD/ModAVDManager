@@ -18,7 +18,7 @@ import { label, softwareSetting } from './format.js';
 import { spaced, leftOf } from './phone.js';
 import { viewState, look, spaceNote } from './cardlook.js';
 import { bootGateFetch, bootGateHint } from './bootgate.js';
-import { canCancelRoot, progressOf } from './steps.js';
+import { progressOf, rootProgress } from './steps.js';
 import { unseenProblems, markSeen } from './problems.js';
 import { isSeen, see, unsee } from './pagestate.js';
 import { driveOf, failedWord, inRoot, isFull, taskName, whyFailed, whyHalf, whyTask } from './receipts.js';
@@ -254,9 +254,9 @@ export function collect(does, now = Date.now()) {
       continue;
     }
     const p = job.progress;
-    const progress = progressOf(job.kind, { share: p && p.done > 0 && p.total ? p.done / p.total : null, name: p?.step || '', left: p?.remaining || null });
+    const { progress, canCancel } = rootProgress(job);
     add('doing', 'busy', { key: 'job' + job.id, icon: '', verb: '', title: T.job[job.kind] || p?.message || '', word: progress.text, progress,
-      acts: canCancelRoot(job) ? [act('cancel' + job.id, T.act.cancel, () => does.cancelJob(job.id))] : [] });
+      acts: canCancel ? [act('cancel' + job.id, T.act.cancel, () => does.cancelJob(job.id))] : [] });
   }
   joinBatches(out, does);
 

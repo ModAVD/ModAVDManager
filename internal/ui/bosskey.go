@@ -274,7 +274,7 @@ func (s *server) downloadingUpdateLocked() *job {
 	if j == nil || j.view.Kind != kindUpdate || j.updatePhase != updatePreparing || s.handingOff.Load() {
 		return nil
 	}
-	if p := j.view.Progress; p != nil && p.Step != "checking" && p.Step != "downloading" {
+	if p := j.view.Progress; p != nil && p.Step != "checking" && p.Step != "downloading" && p.Step != "canceling" {
 		return nil
 	}
 	return j
@@ -303,6 +303,10 @@ func (s *server) onTrayExit() {
 }
 
 func (s *server) cancelDownloadForExit(j *job, wait time.Duration) bool {
+	// A cancellation already requested from the page needs only the bounded wait.
+	if v := s.jobView(j); v.State == stateRunning && v.Progress != nil && v.Progress.Step == "canceling" {
+		return s.waitUpdateForExit(j, wait)
+	}
 	yes, err := s.tray.Confirm("要取消本次整包更新并退出管理器吗？")
 	if err != nil {
 		s.log.Warnf("无法显示退出确认窗口（%v）", err)
@@ -313,13 +317,30 @@ func (s *server) cancelDownloadForExit(j *job, wait time.Duration) bool {
 	// The download may have finished or been replaced while the dialog was open.
 	s.jobs.mu.Lock()
 	if s.downloadingUpdateLocked() != j {
+		msg := "本次更新的下载阶段已结束，无法再从托盘取消。"
+		if s.handingOff.Load() || (j.view.State == stateRunning && j.updatePhase == updateExclusive) {
+			msg = "整包更新已进入安装阶段，无法取消。"
+		} else if j.view.State != stateRunning {
+			msg = "本次整包更新已结束。如需退出管理器，请再点一次「退出」。"
+		}
 		s.jobs.mu.Unlock()
+		s.trayExitNotice(msg)
 		return false
 	}
 	id := j.view.ID
-	j.cancel(nil)
+	s.cancelUpdateLocked(j)
 	s.jobs.mu.Unlock()
 	s.log.Infof("[%s] 请求取消", id)
+	return s.waitUpdateForExit(j, wait)
+}
+
+func (s *server) trayExitNotice(msg string) {
+	if err := s.tray.Inform(msg); err != nil {
+		s.onTrayOpen()
+	}
+}
+
+func (s *server) waitUpdateForExit(j *job, wait time.Duration) bool {
 	select {
 	case <-j.done:
 		return true
@@ -328,9 +349,7 @@ func (s *server) cancelDownloadForExit(j *job, wait time.Duration) bool {
 	case <-time.After(wait):
 		msg := "整包更新还没停止，管理器将保持运行。请在「问题反馈」的操作记录中查看进度，稍后再从托盘退出。"
 		s.log.Warnf("%s", msg)
-		if err := s.tray.Inform(msg); err != nil {
-			s.onTrayOpen()
-		}
+		s.trayExitNotice(msg)
 		return false
 	}
 }

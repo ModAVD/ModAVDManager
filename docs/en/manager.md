@@ -82,7 +82,7 @@ Closing the manager window leaves it in the tray (if the tray icon cannot be cre
 - **Single left click**: After the double-click interval, show the manager or open a new manager window. Use the corresponding boss key to restore hidden instance windows.
 - **Double click**: Hides or shows this root's manager windows while preserving page state, or opens one if none exists. When running in the default browser, double-clicking only opens the manager.
 - **Right click → Open manager**: Restores existing manager windows first.
-- **Right click → Exit**. While a full package update checks the version or downloads files, you can cancel the update and exit or keep the manager running to continue the update. If the download has not stopped after 10 seconds, the manager stays open and prompts you to check History and try again later. It still waits for other jobs to finish. On exit, it closes this root's manager windows and restores hidden instance windows.
+- **Right click → Exit**. While a full package update checks the version or downloads files, you can cancel the update and exit or keep the manager running to continue the update. If the download ends while the dialog is open, the manager tells you the current status. If the download has not stopped after 10 seconds, the manager stays open and prompts you to check History and try again later. It still waits for other jobs to finish. On exit, it closes this root's manager windows and restores hidden instance windows.
 
 ### Phone access
 

@@ -297,7 +297,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | GET | `/api/check?refresh=1` | `refresh` 可省略 | `CheckResult`（要几秒：硬件加速检查和 Vulkan 探测） |
 | GET | `/api/jobs` | | `{"jobs":[Job]}`，新的在前，通常最多 50 个；保留运行中任务和未结束批次的全部成员 |
 | GET | `/api/jobs/{id}` | | `Job` |
-| POST | `/api/jobs/{id}/cancel` | | `Job` |
+| POST | `/api/jobs/{id}/cancel` | | `Job`。整包更新在准备期间收到取消请求后，清理结束前 `state` 仍为 `running`，`progress.step` 为 `canceling`。请等任务结束后再发起其他根任务。 |
 | GET | `/api/create-batches/{id}` | | `CreateBatch` |
 | POST | `/api/create-batches/{id}/cancel` | | 200 `CreateBatch`，取消该批未完成的任务 |
 | GET | `/api/events` | | `text/event-stream`，见下 |

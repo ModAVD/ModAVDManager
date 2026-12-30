@@ -5,6 +5,7 @@
 // there the step never goes back either (a classic instance boots several times while it is created).
 
 import { T } from './copy.js';
+import { S } from './store.js';
 import { h } from './dom.js';
 
 // at: where the step ends, of 1; grow: how wide its segment is drawn (the share when left out)
@@ -35,7 +36,14 @@ export const needText = (seconds) => (seconds > 90 ? T.time.needMin(Math.ceil(se
 export const leftText = (seconds) => (seconds > 90 ? T.time.min(Math.ceil(seconds / 60)) : T.time.sec(Math.max(1, Math.ceil(seconds))));
 
 // Settings, History and the status line offer the same action for a manager job.
-export const canCancelRoot = (job) => job.kind !== 'update' || job.progress?.step === 'downloading';
+export function rootProgress(job) {
+  const p = job.progress;
+  if (job.kind === 'update' && (p?.step === 'canceling' || (p?.step === 'downloading' && S.cancelingUpdate === job.id))) {
+    return { progress: { ...progressOf(''), text: T.step.canceling }, canCancel: false };
+  }
+  const progress = progressOf(job.kind, { share: p && p.done > 0 && p.total ? p.done / p.total : null, name: p?.step || '', left: p?.remaining || null });
+  return { progress, canCancel: job.kind !== 'update' || p?.step === 'downloading' };
+}
 
 // progressOf: kind, a job's kind; share 0–1, or null when nothing says how far it is; name, the server's step; left,
 // seconds still; from, the step this job had reached before.
@@ -58,7 +66,7 @@ export function progressOf(kind, { share = null, name = '', left = null, from = 
     at,
     share,
     text: plan.texts?.[name] || steps[at].text,
-    percent: share == null ? '' : Math.floor(clamp(share) * 100 + 1e-9) + '%',
+    percent: share == null ? '' : download && share > 0 && share < 0.01 ? '<1%' : Math.floor(clamp(share) * 100 + 1e-9) + '%',
     left: left > 0 ? leftText(left) : '',
     steps: steps.map((s) => s.text),
     fills: steps.map((_, i) => (i < at ? 1 : i > at ? 0 : inside)),

@@ -126,6 +126,7 @@ export function onJob(job, streamed = false) {
   if (b && (streamed || job.state === 'running')) b.live = true;
   const prev = S.jobs.get(job.id) || b?.jobs.get(job.id);
   if (b && job.batch_cancel_requested && !b.cancelRequested) { b.cancelRequested = true; update(); }
+  if (job.kind === 'update' && job.state === 'running' && prev?.progress?.step === 'canceling' && job.progress?.step !== 'canceling') return;
   // A range retry discards this attempt's prefix. Only the ordered stream can move it back.
   const sameProgressScale = job.kind !== 'update' || (prev?.progress?.step === job.progress?.step &&
     prev?.progress?.total === job.progress?.total && !(streamed && job.progress?.step === 'downloading'));
@@ -379,7 +380,13 @@ export function archiveInstance(i, path, title, onErr) {
 }
 
 export const cancelJob = safe(async (id) => {
-  const kind = S.jobs.get(id)?.kind;
+  const current = S.jobs.get(id);
+  const kind = current?.kind;
+  if (kind === 'update') {
+    if (current.state !== 'running' || current.progress?.step !== 'downloading' || S.cancelingUpdate === id) return;
+    S.cancelingUpdate = id;
+    update();
+  }
   const lifecycle = kind === 'start' || kind === 'stop' ? {id, expired: new Set()} : null;
   if (lifecycle) lifecyclePosts.add(lifecycle);
   try {
@@ -387,6 +394,10 @@ export const cancelJob = safe(async (id) => {
     if (job.state !== 'running' || !lifecycle?.expired.has(id)) onJob(job);
   } finally {
     if (lifecycle) lifecyclePosts.delete(lifecycle);
+    if (S.cancelingUpdate === id) {
+      S.cancelingUpdate = null;
+      update();
+    }
   }
 });
 export const openHomepage = safe(() => api.post('/api/open', { what: 'homepage' }));

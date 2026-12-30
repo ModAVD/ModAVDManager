@@ -951,7 +951,11 @@ test('cancel a full package download from Settings, History or the status line, 
   const notice = () => collect({ cancelJob: (id) => { canceled = id; } }).find((x) => x.key === 'jobj100');
   let canceled;
   await task('j100', 'update', -1, 'running', { progress: { step: 'downloading', done: 65536, total: 73 * 2 ** 20 } });
-  assert.match(text('.task-line'), /64 KB \/ 73 MB/);
+  assert.equal(text('.task-line'), '下载64 KB / 73 MB<1%');
+  assert.equal(notice().progress.percent, '<1%');
+  assert.equal(Number(one('.task-meter').getAttribute('aria-valuenow')), 65536 / (73 * 2 ** 20) * 100);
+  await task('j100', 'update', -1, 'running', { progress: { step: 'downloading', done: 1, total: 100 } });
+  assert.equal(notice().progress.percent, '1%');
   await task('j100', 'update', -1, 'running', { progress: { step: 'downloading', done: 72 * 2 ** 20, total: 73 * 2 ** 20 } });
   assert.equal(notice().progress.percent, '98%');
   const { onJob } = await import('../internal/ui/web/js/actions.js');
@@ -979,6 +983,38 @@ test('cancel a full package download from Settings, History or the status line, 
   await openSettings(NEWER);
   assert.equal(boxes()[0][0], 'ok');
   assert.ok(button('更新'));
+});
+
+test('canceling an update takes effect immediately across views and rolls back on refusal', async () => {
+  await openSettings(NEWER);
+  const { cancelJob, onJob } = await import('../internal/ui/web/js/actions.js');
+  const notice = () => collect({ cancelJob }).find((x) => x.key === 'jobj108');
+  const path = 'POST /api/jobs/j108/cancel';
+  await task('j108', 'update', -1, 'running', { progress: { step: 'downloading', done: 1, total: 10 } });
+  const download = S.jobs.get('j108');
+  server.refuse[path] = '稍后再试';
+  await click(button('取消'));
+  assert.ok(button('取消'));
+  delete server.refuse[path];
+  let reply;
+  server.answer[path] = () => new Promise(resolve => { reply = resolve; });
+  const cancel = notice().acts[0].run;
+  await click(button('取消'));
+  await cancel(); // a second click before the first request has returned
+  assert.equal(posts().filter(([p]) => p === '/api/jobs/j108/cancel').length, 2, 'one refusal and one pending request');
+  assert.equal(text('.task-line'), '正在取消');
+  assert.equal(button('取消'), undefined);
+  assert.deepEqual([notice().word, notice().acts.length], ['正在取消', 0]);
+  openActivity();
+  await settle();
+  assert.equal(text('.task-line', recs()[0]), '正在取消');
+  reply({ ...download, progress: { step: 'canceling' } });
+  await settle();
+  onJob(download, true);
+  assert.deepEqual([notice().word, notice().acts.length], ['正在取消', 0]);
+  onJob({ ...download, state: 'canceled' }, true);
+  await settle();
+  assert.equal(notice(), undefined);
 });
 
 test('an engine that lost files: what the update does, and no empty version', async () => {

@@ -297,7 +297,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourc
 | GET | `/api/check?refresh=1` | `refresh` may be omitted | `CheckResult` (takes a few seconds: the hardware acceleration check and the Vulkan probe) |
 | GET | `/api/jobs` | | `{"jobs":[Job]}`, newest first, usually at most 50; running jobs and all members of an unfinished batch are retained |
 | GET | `/api/jobs/{id}` | | `Job` |
-| POST | `/api/jobs/{id}/cancel` | | `Job` |
+| POST | `/api/jobs/{id}/cancel` | | `Job`. When an update is canceled during preparation, `state` remains `running` with `progress.step` set to `canceling` until cleanup finishes. Wait for the job to end before starting another root job. |
 | GET | `/api/create-batches/{id}` | | `CreateBatch` |
 | POST | `/api/create-batches/{id}/cancel` | | 200 `CreateBatch`, cancel unfinished jobs in this batch |
 | GET | `/api/events` | | `text/event-stream`, see below |

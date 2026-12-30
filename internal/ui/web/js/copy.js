@@ -1090,6 +1090,7 @@ export const T = {
 
   // the steps under a progress bar
   step: {
+    canceling: t('正在取消'),
     boot1: t('启动模拟器'),
     boot2: t('启动安卓系统'),
     boot3: t('完成系统设置'),

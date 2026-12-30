@@ -312,7 +312,7 @@ export function meter(labelId = null) {
     setText(step, p.text);
     setText(left, p.left);
     setText(percent, p.percent);
-    attr(el, 'aria-valuenow', p.percent ? parseInt(p.percent, 10) : null);
+    attr(el, 'aria-valuenow', p.percent === '<1%' ? p.share * 100 : p.percent ? parseInt(p.percent, 10) : null);
     attr(el, 'aria-valuetext', [p.text, p.percent, p.left].filter(Boolean).join(comma()) || null);
   } };
 }
