@@ -4,6 +4,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"modavd/internal/enginetmp"
 )
 
 // ProcessOwner reads the account and the elevation of pid from its token. PROCESS_QUERY_LIMITED_INFORMATION and
@@ -47,3 +49,8 @@ func ownerKindOf(sid *windows.SID) OwnerKind {
 	}
 	return OwnerOther
 }
+
+// FolderOwner and CheckEngineTemp only read the folder's owner and attributes.
+func (h *winHost) FolderOwner(path string) (enginetmp.Owner, error) { return enginetmp.OwnerOf(path) }
+
+func (h *winHost) CheckEngineTemp(path string) error { return enginetmp.Check(path) }

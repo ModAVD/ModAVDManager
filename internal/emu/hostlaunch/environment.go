@@ -10,6 +10,7 @@ import (
 
 	"modavd/internal/emu/regional"
 	"modavd/internal/engine"
+	"modavd/internal/enginetmp"
 	"modavd/internal/errs"
 	"modavd/internal/guestctl"
 	"modavd/internal/host"
@@ -90,10 +91,14 @@ func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache 
 	// it exits, so each root gets its own LOCALAPPDATA; its launcher also checks
 	// that ANDROID_TMP belongs to the current user. TEMP and TMP stay as they are.
 	local, tmp := NextRuntimeDirs(r)
-	for _, dir := range []string{local, tmp} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "无法创建模拟器运行所需的文件夹").WithOutput(err.Error())
-		}
+	if err := os.MkdirAll(local, 0o755); err != nil {
+		return nil, errs.Wrap(errs.Internal, err, "无法创建模拟器运行所需的文件夹").WithOutput(err.Error())
+	}
+	// A root made by another Windows account, or reached through a link, is refused by the launcher: use the user's
+	// own folder then (ModAVD/ModAVD#1071).
+	tmp, err := enginetmp.Prepare(r.Dir, tmp)
+	if err != nil {
+		return nil, errs.Wrap(errs.Internal, err, "无法创建模拟器运行所需的文件夹").WithOutput(err.Error())
 	}
 	// A start knows which socket it picked (extra). The window program can be there before QEMU has made the socket.
 	if !slices.ContainsFunc(extra, func(kv string) bool { return strings.HasPrefix(kv, guestctl.EnvSocket+"=") }) {
@@ -120,7 +125,8 @@ const nextKeyLabel = "modavd"
 // NextRuntimeDirs are the per-root process directories of the new engine
 // (ENGINE-DESIGN §2.6, names for the maintainer to confirm): LOCALAPPDATA is
 // private to the root, ANDROID_TMP is a directory the current user owns. All
-// new-engine instances of one root share them.
+// new-engine instances of one root share them. Environment moves ANDROID_TMP
+// when the engine would refuse the one in the root (enginetmp).
 func NextRuntimeDirs(r *root.Root) (localAppData, androidTmp string) {
 	spec, _ := engine.For(engine.Next)
 	if spec.LocalAppDataRel == "" || spec.AndroidTmpRel == "" {

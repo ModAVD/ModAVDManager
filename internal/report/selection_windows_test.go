@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/enginetmp"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -138,11 +139,19 @@ func TestNextCrashDumps(t *testing.T) {
 			}
 		}
 		add(tmp, next, "next", time.Hour)
+		if !mixed {
+			// This root's own folder in AppData counts, another root's does not.
+			add(enginetmp.Fallback(f.root, f.env["LOCALAPPDATA"]), next, "moved", time.Hour)
+			add(enginetmp.Fallback(f.base, f.env["LOCALAPPDATA"]), next, "foreign", time.Hour)
+		}
 		add(tmp, next, "expired", 8*24*time.Hour)
 		add(shared, next, "unrelated", 0)
 		add(tmp, "emu-dev-crash-37.1.11.db.bak", "backup", 0)
 		add(tmp, "emu-dev-crash-37x1x11.db", "bad", 0)
 		want := map[string]bool{"crash/" + next + "/next.dmp": true}
+		if !mixed {
+			want["crash/"+next+"/moved.dmp"] = true
+		}
 		if mixed {
 			add(shared, classic, "classic", 2*time.Hour)
 			add(tmp, next, "third", 3*time.Hour)

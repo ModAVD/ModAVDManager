@@ -1,5 +1,11 @@
 package report
 
+import (
+	"errors"
+
+	"modavd/internal/enginetmp"
+)
+
 // OwnerKind is whose account a process runs under, compared with the account of the program writing the report.
 type OwnerKind int
 
@@ -76,4 +82,53 @@ func (c *collector) ownerSelfLine(pid uint32) string {
 		return "本程序（生成这份问题包的程序）：已提权（管理员身份）"
 	}
 	return "本程序（生成这份问题包的程序）：未提权"
+}
+
+// FolderOwners is the optional part of a Host that tells whose a folder is and whether the new engine takes a
+// temporary directory (Windows). A host without it adds no such lines to the report.
+type FolderOwners interface {
+	FolderOwner(path string) (enginetmp.Owner, error)
+	CheckEngineTemp(path string) error
+}
+
+func folderOwnerText(o enginetmp.Owner) string {
+	switch o {
+	case enginetmp.OwnerSelf:
+		return "当前账户"
+	case enginetmp.OwnerDefault:
+		return "当前账户新建文件时的默认所有者"
+	case enginetmp.OwnerSystem:
+		return "SYSTEM"
+	case enginetmp.OwnerAdmins:
+		return "管理员组"
+	case enginetmp.OwnerInstaller:
+		return "TrustedInstaller"
+	}
+	return "另一个账户，或已经不存在的账户"
+}
+
+// rootOwner says whose the root is, and where the new engine's temporary files go when it refuses the root
+// (ModAVD/ModAVD#1071).
+func (c *collector) rootOwner(tmp string) {
+	h, ok := c.h.(FolderOwners)
+	if !ok {
+		return
+	}
+	if o, err := h.FolderOwner(c.root); err != nil {
+		c.L("文件夹所有者：读不到（" + errText(err) + "）")
+	} else {
+		c.L("文件夹所有者：" + folderOwnerText(o))
+	}
+	err := h.CheckEngineTemp(tmp)
+	if err == nil {
+		return
+	}
+	why := errText(err)
+	if p, ok := errors.AsType[*enginetmp.Problem](err); ok {
+		why = p.Path + " 的所有者是" + folderOwnerText(p.Owner)
+		if p.Link {
+			why = p.Path + " 是链接"
+		}
+	}
+	c.L("  新引擎不能在这个目录下放临时文件（" + why + "），开机时改用当前账户的 AppData 文件夹。")
 }

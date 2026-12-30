@@ -31,6 +31,7 @@ import (
 	"modavd/internal/diagnostics"
 	"modavd/internal/emu"
 	"modavd/internal/engine"
+	"modavd/internal/enginetmp"
 	"modavd/internal/errs"
 	"modavd/internal/hostproxy"
 	"modavd/internal/instsettings"
@@ -477,6 +478,9 @@ func (c *collector) rootAndVersions() error {
 		c.L(fmt.Sprintf("所在盘：%s 剩余 %s / 共 %s（%s）", d.Name, formatSize(float64(d.Free)), formatSize(float64(d.Total)), d.Format))
 	} else {
 		c.L("所在盘剩余空间：读不到（" + errText(err) + "）")
+	}
+	if spec, ok := engine.For(engine.Next); ok && spec.AndroidTmpRel != "" {
+		c.rootOwner(filepath.Join(c.root, spec.AndroidTmpRel))
 	}
 
 	// as the backend's read_metadata: missing, unreadable or not a JSON object all count as empty
@@ -2212,6 +2216,10 @@ func (c *collector) crashDumps() error {
 	}
 	if nextTmp != "" {
 		scan(nextTmp, nextCrashDB)
+	}
+	// Where the new engine puts them when it refuses the root (enginetmp).
+	if other := enginetmp.Fallback(c.root, c.opt.getenv("LOCALAPPDATA")); other != "" && enginetmp.Check(other) == nil {
+		scan(other, nextCrashDB)
 	}
 	sort.SliceStable(dumps, func(i, j int) bool { return dumps[i].info.ModTime().After(dumps[j].info.ModTime()) })
 	if len(dumps) > 3 {
