@@ -374,6 +374,7 @@ func opsFor(k engine.Kind) engineOps
 | `/sdcard` 等待（`waitSDCard`） | 不做 | 初始化只需要 sync 和关机，不往 /sdcard 写东西。 |
 | 关机前 HOME（`sendHome`）、下载中记录与内核日志（`recordBeforeShutdown`）、下载盘释放 | 不做 | 关机只要 sync 后退出；这些是经典关机流程的附带步骤。 |
 | 不经 adb 的关机通道（`next_control`） | 做（只在 Windows 上，Google Play + KernelSU） | 客体一侧是 ramdisk 里的 `modavd-preinit`：在 init 之前启动，等策略加载后向 KernelSU 申请 `ksu` 域，占住名为 `org.modavd.control` 的 virtio-serial 端口。它不依赖 adbd、模块和 `/data`，所以旧实例第一次开机就有。宿主一侧是 QEMU 开的 AF_UNIX 套接字，放在根目录的 `runtime\next\ctl`，目录只留给当前用户；路径太长或那个盘不支持时放在 `%LOCALAPPDATA%\ModAVD\ctl`。不开 TCP 端口（客体能连到宿主的本机端口）。协议见 `internal/guestctl`。保存、关机先走它，不通再走 adb；system_server 不在时由 init 关机。adb 没有应答时，数据不加密的实例还用它判断状态：先看本轮引擎日志有没有报告开机完成，再问一次，回答里有没有在关机和本次开机的标识。通道一次只服务一个客户端，所以问到的结果保留 5 秒，偶尔没有应答时最多沿用 15 秒，一直没有应答就逐次拉长间隔；窗口已被关闭时不问，直接按正在关机显示。 |
+| 自动信任这台电脑的 adb | 做（条件同上，并且 `/data` 不加密） | 管理器把当前用户 `adbkey.pub` 里的公钥放进 ramdisk 的 `modavd_adb_key`，它也算进缓存文件名的哈希。`modavd-preinit` 在 init 启动前读出来交给客体程序，后者等镜像自己的 `ranchu-adb-setup` 跑完、system_server 还没起来时追加到 `adb_keys`，不依赖控制端口。`ranchu-adb-setup` 只在没有 `adb_keys` 时写模拟器的公钥，所以要排在它后面。开机完成后把 `adb_allowed_connection_time` 设为 0，再核对一次：框架启动时会丢掉过期的公钥。 |
 | 带窗口开机 | 不做 | 窗口程序是 B6；这次一律按无头开，调用方要窗口时在返回里说明。 |
 
 **按应用代理、应用保活和诊断（E25）**。不改 `post-fs-data.sh` 的时序：需要包管理器、活动事件和 logd 的步骤在

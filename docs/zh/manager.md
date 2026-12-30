@@ -127,6 +127,7 @@ Linux x64 整包带有 FlutterUI 时，运行整包里的 `modavd-gui` 会打开
 - 每次启动生成随机令牌，交换为按端口命名的 HttpOnly Cookie，同一台电脑同时管理多个根目录时互不覆盖。
 - 校验 `Host`（防止 DNS 重绑定）和 `Origin`，并启用严格 CSP。
 - 每个根目录只运行一个管理器服务，重复启动只会重新打开窗口或转发请求。Windows 状态文件位于 `%LOCALAPPDATA%\ModAVD\`，日志位于 `<根>\logs\modavd-ui.log`，崩溃记录位于同一目录的 `modavd-crash.log`。
+- Windows 新引擎的 Google Play 实例会自动信任这台电脑的 adb，不弹「允许 USB 调试」。管理器每次开机把当前 Windows 用户的 adb 公钥（`%USERPROFILE%\.android\adbkey.pub`，去掉后面的用户名和电脑名）放进开机用的内存盘，安卓启动前加进授权名单。只加这一把，不动名单里已有的，私钥不读取。条件和关闭方法见[adb 授权](maintenance.md#adb-授权)。
 
 ### 命令行选项
 

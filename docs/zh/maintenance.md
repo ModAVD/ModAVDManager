@@ -189,3 +189,12 @@ Google 的 `adb`（`platform-tools 37.0.1`）和系统镜像受《Android SDK �
 经典和新引擎的上游 KernelSU 文件分别使用组织的 3.3.1、3.3.2 原样镜像，文件名、大小和校验值不变；经典所需的 meta-overlayfs 仍从自己的上游项目下载。
 
 **已知问题**：启用 KernelSU 后，每次系统调用约慢 `12–25%`（对游戏帧率的影响尚未量化，详见 [ModAVD/ModAVD#311](https://github.com/ModAVD/ModAVD/issues/311)）。进行性能测试或跑分时请使用未启用 KernelSU 的实例。
+
+## adb 授权
+
+安卓只接受名单里的电脑用 adb 连接，名单是客体里的 `/data/misc/adb/adb_keys`。Windows 新引擎的 Google Play 实例每次开机都会把这台电脑的公钥加进去，换过电脑、重新生成过 adb 密钥，或授权在客体里过期，重新开机就能连上，MAA 等使用同一把密钥的工具也一样。
+
+- **用哪一把**：运行管理器的 Windows 用户的 `%USERPROFILE%\.android\adbkey.pub`，只取公钥本身，不带后面的用户名和电脑名。私钥 `adbkey` 不读取。还没有这个文件时不处理，adb 第一次运行会生成它。
+- **怎么加**：公钥随开机用的内存盘（`<根>\guest-patches\ksu-*.img`）进入客体，在安卓框架启动前写入。名单里已有就不写，其他电脑的公钥不删除、不改动。开机后再关掉安卓「7 天没连接就取消授权」的设置。
+- **条件**：数据盘不加密，`next_kernelsu` 和 `next_control` 都开着。不满足时和以前一样，只有第一次开机时交给客体的公钥有效，别的要在授权框里允许。
+- **不想自动授权**：在实例的 `modavd.toml` 的 `[guest]` 下写 `next_control = "off"`，下次冷启动生效。已经加进名单的公钥要到开发者选项里选「撤消 USB 调试授权」清掉。不关 `next_control` 时，撤消后下次开机会再加上。

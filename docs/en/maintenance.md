@@ -189,3 +189,12 @@ The Classic Google APIs image omits the Play Store. Five files (Store, Google-si
 Classic and Next use the organization mirrors for upstream KernelSU 3.3.1 and 3.3.2 respectively, with filenames, sizes, and hashes unchanged. The Classic meta-overlayfs download still comes from its own upstream project.
 
 **Known issue**: System calls are roughly `12–25%` slower with KernelSU enabled (frame-rate impact is unmeasured; see [ModAVD/ModAVD#311](https://github.com/ModAVD/ModAVD/issues/311)). Use a non-KernelSU instance for benchmarks.
+
+## adb authorization
+
+Android only lets computers on its list connect with adb. The list is `/data/misc/adb/adb_keys` in the guest. Google Play instances on the Windows new engine add this PC's public key to it at every boot. After moving to another PC, after adb has made a new key pair, or when the authorization has expired in the guest, restarting the instance is enough to connect again. The same goes for tools that use the same key, such as MAA.
+
+- **Which key**: `%USERPROFILE%\.android\adbkey.pub` of the Windows user who runs the manager, only the key itself without the user and computer name after it. The private key `adbkey` is never read. Nothing happens while the file does not exist; adb makes it when it first runs.
+- **How**: The key enters the guest with the boot ramdisk (`<root>\guest-patches\ksu-*.img`) and is written before the Android framework starts. A key that is already listed is not written again, and the keys of other computers are neither removed nor changed. Once Android has booted, its rule to drop computers that have not connected for 7 days is turned off.
+- **Conditions**: The data disk is not encrypted, and `next_kernelsu` and `next_control` are both on. Otherwise it works as before: only the key handed over on the first boot is valid, and others have to be allowed in the dialog.
+- **Turning it off**: Set `next_control = "off"` under `[guest]` in the instance's `modavd.toml`; it takes effect at the next cold boot. To remove keys that are already listed, choose **Revoke USB debugging authorizations** in the developer options. With `next_control` on, the next boot adds this PC's key again.

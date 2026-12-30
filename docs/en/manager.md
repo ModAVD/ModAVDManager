@@ -127,6 +127,7 @@ When a Linux x64 full package includes FlutterUI, running the package's `modavd-
 - Each launch generates a random token exchanged for a port-scoped HttpOnly cookie so managers for multiple roots never overwrite each other's session.
 - Validates `Host` (preventing DNS rebinding) and `Origin`, with a strict CSP.
 - One server runs per root folder; relaunching focuses or reopens the window. On Windows, state lives in `%LOCALAPPDATA%\ModAVD\` and logs are written to `<root>\logs\modavd-ui.log`; what the Go runtime reports when the manager crashes goes to `modavd-crash.log` beside it.
+- Google Play instances on the Windows new engine trust this PC's adb by themselves, without the "Allow USB debugging" dialog. At every start the manager puts the adb public key of the current Windows user (`%USERPROFILE%\.android\adbkey.pub`, without the user and computer name after it) into the boot ramdisk, and it is added to the authorized keys before Android starts. Only this key is added, the ones already there stay, and the private key is never read. See [adb authorization](maintenance.md#adb-authorization) for the conditions and how to turn it off.
 
 ### Command-line options
 
