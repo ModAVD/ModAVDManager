@@ -191,7 +191,7 @@ On Windows Next engine (Android 17 Google Play) instances, the screens for openi
 
 | Instance | Package installer |
 | --- | --- |
-| Newly created | InstallerX. Android's own when created with `create --stock-installer` |
+| Newly created | InstallerX, from the first start on. Android's own when created with `create --stock-installer` |
 | Existing before the ModAVD update, or imported | Android's own; switch it yourself if you want to |
 | With KernelSU turned off (`next_kernelsu = "off"`), or when the full package has no InstallerX | Android's own |
 

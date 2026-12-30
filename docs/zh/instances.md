@@ -191,7 +191,7 @@ Windows 新引擎（Android 17 Google Play）默认开启 KernelSU 以向 `adb s
 
 | 实例 | 应用安装器 |
 | --- | --- |
-| 新建的 | InstallerX。用 `create --stock-installer` 新建时是安卓自带的 |
+| 新建的 | InstallerX，从第一次开机起。用 `create --stock-installer` 新建时是安卓自带的 |
 | 更新 ModAVD 前就有的、导入的 | 安卓自带，需要时自己换 |
 | 关闭了 KernelSU（`next_kernelsu = "off"`）的，或整包里没有 InstallerX 时 | 安卓自带 |
 

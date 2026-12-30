@@ -347,7 +347,7 @@ func opsFor(k engine.Kind) engineOps
 | 开机守护（`startBootWatch`） | 遮罩恢复、智能内存、宿主占用记录 | Windows 上每次开机都随 QEMU 起 `__bootwatch <root> <i> <pid> <created> --overlay-only`，无头也起：按本次 QEMU 身份恢复残留窗口，每分钟记电脑的内存和 CPU 前几名，并做宿主采样（和经典引擎同一套记录）。不跑客体重启后的补设置和 ADB 维护。 |
 | 客体库补丁 | 不做经典的开机后补丁和写盘；Play 模块在 zygote 前挂载 Vulkan HAL 补丁副本，Google 转译库保持原版。linker64 仍由 `EnsureLinkerAlias` 兜底。 | `PlayLibraries` 只用于 API 37 Play x86_64。管理器从共享只读镜像按哈希制作副本；每次冷启动脚本核对原库和副本，不覆盖已有挂载。模块升级下次开机生效，不为换库杀应用。 |
 | 执行桥（`setupBridgeGames`、`setupNoSigsegv`、桥的安装/更新） | 独立实现 | `ModuleBridge` 仅供新引擎使用。关机后运行 `modavd bridge <i> install` 或 `uninstall`，管理器可恢复原厂入口。名单随冷启动传送，不运行经典安装脚本。 |
-| Play 商店、KernelSU | 镜像自带商店，默认启用 KernelSU | `ensureNextKernelSU` 检查并安装模块。需要冷重启时先返回，重启后继续设置。 |
+| Play 商店、KernelSU | 镜像自带商店，默认启用 KernelSU | `ensureNextKernelSU` 检查并安装模块。需要冷重启时先返回，重启后继续设置。Windows 上新建数据不加密的实例时不重启（`createGoesOn`）：模块、Digitalis 和 InstallerX 只暂存，同一次开机接着做首次设置，用户第一次开机时生效；这次开机跳过机型和名称核对、linker64 别名和开机服务回执。写死 Digitalis、开了按应用代理、有组件没暂存上、要撤回应用 root 或 `su` 不可用时仍重启一次。 |
 | 桌面（`installLauncher`、`ensureListLauncher`、卸载 Pixel 桌面、`showListHome`） | 做 | API 37 镜像的桌面就是 Pixel Launcher，包名和 API 34 相同（上机读到），装列表桌面、设默认、卸 Pixel 的命令照经典；预装应用表只停用镜像里确实有的包。 |
 | 宿主输入法（`setupNextHostIme`） | 做 | 必要设置之后检查，也用于接管已启动实例。 |
 | 语言/时区（`applyRegional`、`applyZoneOnce`） | 做 | 语言经 `updatePersistentConfiguration` 写入，时区在启动时经 `-timezone` 设一次；API 37 上 `persist.sys.locale` 为空、语言在 `ro.product.locale`（上机事实），读语言已有这个回退。 |
@@ -370,7 +370,7 @@ func opsFor(k engine.Kind) engineOps
 | 下载盘（`setupDownloadDisk`） | 做 | E10：客体脚本在 API 37 镜像上不用改，loop 盘、overlayfs、`su 0` 都能用（12-16 上机）。 |
 | 持久设置（`setupPersistentSettings`） | 做 | 每次开机写一遍 `hide_error_dialogs`、`network_watchlist_enabled`，和经典一致；adb shell 就能写，不需要 root，已有的实例下次开机补上。 |
 | 客体回写、气球、cpuinfo、未知应用安装（`setupGuestWriteback`、`setupBalloon`、`cpuinfo`、`allowInstallSourcesScript`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
-| 网络（`setupNetwork`） | 独立实现（只在 Windows 上，Google Play + KernelSU） | 经典的 `mas-wifi-fastpath.sh` 要有虚拟 Wi-Fi 做门面，新引擎的 Wi-Fi 只有 netsim 一种后端，关着 netsim 就没有热点。改为多给一块网卡（`next_wifi`，PCI 插槽 `contract.NextWiFiSlot`），模块在 `post-fs-data.sh` 用镜像自带的 `virt_wifi` 包成 `wlan0`（`ksu/wifi.go`），开机后存一次网络（`SetupNextWiFi`）；安卓因联网检测不通停用它时重新存一次（ModAVD/ModAVD#897）。不改路由，流量直接走这块网卡；建不起来就照旧走 eth0 的移动数据。 |
+| 网络（`setupNetwork`） | 独立实现（只在 Windows 上，Google Play + KernelSU） | 经典的 `mas-wifi-fastpath.sh` 要有虚拟 Wi-Fi 做门面，新引擎的 Wi-Fi 只有 netsim 一种后端，关着 netsim 就没有热点。改为多给一块网卡（`next_wifi`，PCI 插槽 `contract.NextWiFiSlot`），模块在 `post-fs-data.sh` 用镜像自带的 `virt_wifi` 包成 `wlan0`（`ksu/wifi.go`），开机后存一次网络（`SetupNextWiFi`；新建时还没有 `wlan0`，由 `SaveNextWiFi` 先存好）；安卓因联网检测不通停用它时重新存一次（ModAVD/ModAVD#897）。不改路由，流量直接走这块网卡；建不起来就照旧走 eth0 的移动数据。 |
 | `/sdcard` 等待（`waitSDCard`） | 不做 | 初始化只需要 sync 和关机，不往 /sdcard 写东西。 |
 | 关机前 HOME（`sendHome`）、下载中记录与内核日志（`recordBeforeShutdown`）、下载盘释放 | 不做 | 关机只要 sync 后退出；这些是经典关机流程的附带步骤。 |
 | 不经 adb 的关机通道（`next_control`） | 做（只在 Windows 上，Google Play + KernelSU） | 客体一侧是 ramdisk 里的 `modavd-preinit`：在 init 之前启动，等策略加载后向 KernelSU 申请 `ksu` 域，占住名为 `org.modavd.control` 的 virtio-serial 端口。它不依赖 adbd、模块和 `/data`，所以旧实例第一次开机就有。宿主一侧是 QEMU 开的 AF_UNIX 套接字，放在根目录的 `runtime\next\ctl`，目录只留给当前用户；路径太长或那个盘不支持时放在 `%LOCALAPPDATA%\ModAVD\ctl`。不开 TCP 端口（客体能连到宿主的本机端口）。协议见 `internal/guestctl`。保存、关机先走它，不通再走 adb；system_server 不在时由 init 关机。 |
