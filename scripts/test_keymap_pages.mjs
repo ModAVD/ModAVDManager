@@ -682,6 +682,29 @@ test('the macros with their steps and the key in the scheme in use', async () =>
   assert.deepEqual(doc().macros[1].onRelease.map((s) => s.op), ['tap', 'tap']);
 });
 
+test('a hold loop can replace its own Ctrl chord with Ctrl and back', async () => {
+  const d = structuredClone(server.handle('GET', new URL('http://x/api/instances/0/keymap'), '', a17()).json);
+  Object.assign(d.macros[0], { mode: 'holdLoop', loopIntervalMs: 100 });
+  const chord = runs('KeyG', 'm1');
+  chord.trigger.modifiers = ['Control'];
+  d.profiles[0].bindings = [chord];
+  set(0, d);
+  await show(a17());
+  await open('keymap.macro');
+  const bind = async (code, mods) => {
+    const el = all('.km-key')[0];
+    await click(el);
+    await press(el, code, mods);
+  };
+  await bind('Control');
+  assert.deepEqual(doc().profiles[0].bindings[0].trigger, { type: 'modifier', key: 'Control', mode: 'immediateHold' });
+  await bind('Control');
+  assert.equal(sent.length, 1, 'the same trigger needs no write');
+  await bind('KeyG', ['Control']);
+  assert.deepEqual(doc().profiles[0].bindings[0].trigger, chord.trigger);
+  assert.equal(sent.length, 2);
+});
+
 test('a key: the one that is pressed, unless it is taken', async () => {
   await show(a17());
   await open('keymap.macro');

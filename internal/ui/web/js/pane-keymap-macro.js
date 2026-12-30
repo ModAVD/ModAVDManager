@@ -143,12 +143,14 @@ export const keymapMacro = {
       if (!trigger) return bad.set(T.macro.badKey);
       if (trigger.type === 'modifier' && !k.canControls()) return bad.set(T.keymap.oldWin);
       const name = keyLabel(trigger);
-      const other = takenBy(use, trigger);
-      if (other && other.action.macroId !== m.id) return bad.set(other.action.type === 'macroRef' ? T.macro.used(name) : T.macro.usedKey(name));
       const mine = keysIn(use, m);
-      if (other && mine.length === 1) return undefined; // it has that key
-      if (!mine.length && use.bindings.length >= MOST_STEPS) return bad.set(T.macro.fullKeys);
-      const to = { ...use, bindings: [...use.bindings.filter((b) => !mine.includes(b)), { id: crypto.randomUUID(), trigger, action: { type: 'macroRef', macroId: m.id } }] };
+      const bindings = use.bindings.filter((b) => !mine.includes(b));
+      const other = takenBy({ bindings }, trigger);
+      if (other) return bad.set(other.action.type === 'macroRef' ? T.macro.used(name) : T.macro.usedKey(name));
+      if (mine.length === 1 && mine[0].trigger.type === trigger.type &&
+          mine[0].trigger.mode === trigger.mode && takenBy({ bindings: mine }, trigger)) return;
+      if (bindings.length >= MOST_STEPS) return bad.set(T.macro.fullKeys);
+      const to = { ...use, bindings: [...bindings, { id: crypto.randomUUID(), trigger, action: { type: 'macroRef', macroId: m.id } }] };
       return rekey(use, to, T.macro.bound(m.name, name));
     }
     const unbind = (m) => { const use = inUse(k.doc); const mine = keysIn(use, m); return rekey(use, { ...use, bindings: use.bindings.filter((b) => !mine.includes(b)) }, T.macro.unbound(m.name)); };
