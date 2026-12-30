@@ -138,12 +138,21 @@ func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) shutdow
 // directProbe is how long the guest may take to answer at all. It looks for a client five times a second.
 const directProbe = 1500 * time.Millisecond
 
+// directProbeShared is the same where a question about the state (guestState) can be ahead of this one: the guest answers
+// it to the end, also when nobody waits for the answer any more. A guest that seems to have no channel although adb does
+// not reach it loses its power without a sync.
+const directProbeShared = 2 * directProbe
+
 // directStop is the way to instance i's guest without adb, nil when nothing answers there: an instance started by an
 // older version, one without KernelSU, or a guest that is not up yet. The connection ends with ctx or qemu.
 func (m *Manager) directStop(ctx context.Context, i int, waitExit func(time.Duration) bool) *shutdown.Direct {
+	probe := directProbe
+	if in, err := m.instance(i); err == nil && answersWithoutADB(in, m.Root.InstanceMeta(i)) {
+		probe = directProbeShared
+	}
 	c, err := guestctl.Dial(ctx, guestctl.Find(m.Root.Dir, i))
 	if err == nil {
-		if _, err = c.Call(ctx, guestctl.Status, directProbe); err != nil {
+		if _, err = c.Call(ctx, guestctl.Status, probe); err != nil {
 			c.Close()
 		}
 	}

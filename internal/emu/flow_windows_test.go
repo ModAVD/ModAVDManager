@@ -6482,6 +6482,46 @@ func infoWithoutADBAfterFailedStart(t *testing.T, proxy bool) {
 	}
 }
 
+// A stop waits for the answer to a question about the state that the guest is still busy with. Without the channel, and
+// with adb offline, it would cut the power.
+func TestStopWaitsForAStateQuestion(t *testing.T) {
+	m, i, socket := channelInstance(t)
+	os.Remove(socket)
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Skipf("no Unix sockets here: %v", err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			for in := bufio.NewScanner(conn); in.Scan(); {
+				if id, ok := strings.CutPrefix(in.Text(), guestctl.Status+" "); ok {
+					time.Sleep(directProbe + 300*time.Millisecond) // the other question, then this one
+					fmt.Fprintf(conn, "OK %s boot=1 ss=7 down=0\n", id)
+				}
+			}
+			conn.Close()
+		}
+	}()
+	d := m.directStop(t.Context(), i, nil)
+	if d == nil {
+		t.Fatal("the channel was given up")
+	}
+	d.Close()
+	// Nobody asks an encrypted instance about its state: nothing can be ahead of the stop.
+	if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{avd.DataEncryptionKey: jsonord.NewString(avd.DataEncryptionEncrypted)}); err != nil {
+		t.Fatal(err)
+	}
+	if d := m.directStop(t.Context(), i, nil); d != nil {
+		d.Close()
+		t.Error("an encrypted instance waited longer than before")
+	}
+}
+
 // askGuest over a real socket, with a guest that answers and one that does not.
 func TestAskGuest(t *testing.T) {
 	_, _, socket := channelInstance(t)
