@@ -100,8 +100,12 @@ func WindowSnapshot(ctx context.Context, r *root.Root, index int, in io.Reader) 
 	}
 	// Qt parses the selected profile even when disabled. Inactive profiles
 	// must not prevent a compatible selection from loading after a downgrade.
-	if i := findProfile(doc.Profiles, doc.ActiveProfileID); i >= 0 && doc.Profiles[i].usesCursorSwipe() && !supportsCursorSwipe(c.Execute) {
-		return Document{}, unverified
+	if i := findProfile(doc.Profiles, doc.ActiveProfileID); i >= 0 {
+		p := doc.Profiles[i]
+		if p.usesCursorSwipe() && !supportsKeymapFeature(c.Execute, SwipeToCursorFeature) ||
+			p.usesExtendedKeys() && !supportsKeymapFeature(c.Execute, ExtendedKeysFeature) {
+			return Document{}, unverified
+		}
 	}
 	return doc, nil
 }

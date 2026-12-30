@@ -453,6 +453,8 @@
   "此方案会从指定的起点滑动到按键按下时的鼠标位置": "This profile swipes from a fixed point to the cursor position at the moment you press the key",
   "空格": "Space",
   "鼠标左键": "Left mouse button",
+  "单按 F11 切换全屏。请搭配 Ctrl、Shift 或 Alt 录入。": "F11 toggles full screen. Hold Ctrl, Shift or Alt to bind it.",
+  "其中包含扩展键位，打开配套的新引擎窗口后才能导入": "Open a matching new engine window to import extended keys.",
   "鼠标右键": "Right mouse button",
   "鼠标中键": "Middle mouse button",
   "鼠标后退键": "Mouse back button",

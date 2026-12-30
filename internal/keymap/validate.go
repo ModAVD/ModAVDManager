@@ -287,7 +287,24 @@ func triggerConflict(field, prior string) error {
 	return invalid(field, fmt.Sprintf("与绑定 %q 冲突", prior))
 }
 
+func extendedKeyboardKey(code string) bool {
+	switch code {
+	case "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+		"F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24",
+		"Insert", "Delete", "Home", "End", "PageUp", "PageDown",
+		"Minus", "Equal", "BracketLeft", "BracketRight", "Semicolon", "Quote",
+		"Backquote", "Backslash", "IntlBackslash", "Comma", "Period", "Slash",
+		"Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9",
+		"NumpadAdd", "NumpadSubtract", "NumpadMultiply", "NumpadDivide", "NumpadDecimal", "NumpadEnter":
+		return true
+	}
+	return false
+}
+
 func keyboardKey(code string) bool {
+	if extendedKeyboardKey(code) {
+		return true
+	}
 	switch code {
 	case "Space", "Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight":
 		return true
@@ -297,8 +314,9 @@ func keyboardKey(code string) bool {
 }
 
 func reserved(code string, mods int) bool {
-	return code == "Escape" && mods&(modControl|modAlt) != 0 ||
-		(code == "Tab" || code == "Space") && mods&modAlt != 0
+	return code == "Delete" && mods&(modControl|modAlt) == modControl|modAlt ||
+		code == "Escape" && mods&(modControl|modAlt) != 0 ||
+		(code == "Tab" || code == "Space" || code == "F4") && mods&modAlt != 0
 }
 
 func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
@@ -320,7 +338,7 @@ func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
 	switch t.Type {
 	case "button":
 		if t.Device == "keyboard" && !keyboardKey(t.Code) ||
-			t.Device == "mouse" && !slices.Contains([]string{"MouseRight", "MouseBack", "MouseForward"}, t.Code) ||
+			t.Device == "mouse" && !slices.Contains([]string{"MouseRight", "MouseMiddle", "MouseBack", "MouseForward"}, t.Code) ||
 			t.Device != "keyboard" && t.Device != "mouse" {
 			return nil, invalid(field+".code", "不支持此按键或鼠标按钮")
 		}
@@ -331,6 +349,9 @@ func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
 				return nil, invalid(field+".modifiers", "修饰键无效或重复")
 			}
 			mods |= mask
+		}
+		if t.Code == "F11" && mods == 0 {
+			return nil, invalid(field, "单按 F11 切换全屏。请搭配 Ctrl、Shift 或 Alt 录入。")
 		}
 		if t.Device == "keyboard" && reserved(t.Code, mods) {
 			return nil, invalid(field, "该组合键由 Windows 保留")
@@ -350,6 +371,9 @@ func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
 		var keys []triggerMatch
 		for _, code := range []string{t.Up, t.Down, t.Left, t.Right} {
 			match := triggerMatch{device: "keyboard", code: code}
+			if code == "F11" {
+				return nil, invalid(field, "单按 F11 切换全屏。请用其他按键控制摇杆。")
+			}
 			if !keyboardKey(code) || slices.Contains(keys, match) {
 				return nil, invalid(field, "摇杆需要四个不同的普通键")
 			}

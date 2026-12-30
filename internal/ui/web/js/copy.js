@@ -581,6 +581,8 @@ export const T = {
     upgradeYes: t('备份并升级'),
     openMacro: t('其中包含宏，打开模拟器窗口后才能导入'),
     openBack: t('其中包含返回操作，打开模拟器窗口后才能导入'),
+    f11: t('单按 F11 切换全屏。请搭配 Ctrl、Shift 或 Alt 录入。'),
+    openExtended: t('其中包含扩展键位，打开配套的新引擎窗口后才能导入'),
     openCursor: t('其中包含「滑动到鼠标位置」，打开模拟器窗口后才能导入'),
     noMacro: t('安卓 14 实例不支持宏，无法导入此文件'),
     take: t('导入'),

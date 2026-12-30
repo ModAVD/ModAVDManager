@@ -102,7 +102,7 @@ export const keymapMacro = {
       const ear = keyEar(key, {
         on(yes) { r.listening = yes; recording = yes ? r : recording === r ? null : recording; if (yes) bad.set(''); draw(); },
         hold(held) { bad.set(''); setText(text, keyLabel(held)); },
-        wrong(reserved) { bad.set(reserved ? T.macro.reserved : T.macro.badKey); },
+        wrong(reserved, code) { bad.set(code === 'F11' ? T.keymap.f11 : reserved ? T.macro.reserved : T.macro.badKey); },
         done(got) { void bind(macro(), got); },
       });
       r.stop = ear.cancel;

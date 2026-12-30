@@ -775,7 +775,7 @@ test('key capture takes the physical code and modifiers at press and commits onl
   assert.deepEqual(mods.map(m => m.checked), [true, true, false]);
   await record.dispatch('click');
   for (const rejected of [event('Escape', ['Control']), event('Tab', ['Alt']), event('KeyZ', ['AltGraph']),
-    { ...event('KeyX'), isComposing: true }, { ...event('KeyE'), metaKey: true }, event('Numpad1')]) {
+    { ...event('KeyX'), isComposing: true }, { ...event('KeyE'), metaKey: true }, event('Numpad10'), event('F4', ['Alt']), event('F11')]) {
     record.onkeydown(rejected);
     record.onkeyup(rejected);
     assert.equal(select.value, 'KeyG');
@@ -789,6 +789,12 @@ test('key capture takes the physical code and modifiers at press and commits onl
   record.onkeyup(event('Escape'));
   assert.equal(select.value, 'Escape');
   assert.ok(mods.every(m => !m.checked));
+  await record.dispatch('click');
+  record.onkeydown(event('Numpad1'));
+  record.onkeyup(event('Digit1'));
+  assert.equal(select.value, 'Escape');
+  record.onkeyup(event('Numpad1'));
+  assert.equal(select.value, 'Numpad1');
 });
 
 test('the native macro preview uses independent fingers and exact release boundaries', async () => {

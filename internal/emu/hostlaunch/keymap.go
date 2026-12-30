@@ -11,7 +11,7 @@ import (
 )
 
 // NextKeymapEnv is separate from the legacy variables. Older Fishtank
-// versions must not see a selected guest key or cursor swipe via the legacy path.
+// versions must not load a selection that requires a paired window via the legacy path.
 func NextKeymapEnv(r *root.Root, index int, legacy bool) ([]string, string) {
 	env := KeymapEnv(r, index, legacy)
 	exe, err := os.Executable()
@@ -29,7 +29,7 @@ func NextKeymapEnv(r *root.Root, index int, legacy bool) ([]string, string) {
 		MaxSchemaVersion int      `json:"maxSchemaVersion"`
 		Features         []string `json:"features"`
 	}{1, session, r.Dir, index, keymap.Path(r, index), exe, keymap.MacroVersion,
-		[]string{keymap.PressReleaseFeature, keymap.SwipeToCursorFeature}})
+		[]string{keymap.PressReleaseFeature, keymap.SwipeToCursorFeature, keymap.ExtendedKeysFeature}})
 	return append(env, "MODAVD_KEYMAP_NEXT="+string(context)), session
 }
 

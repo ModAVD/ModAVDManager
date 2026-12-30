@@ -3,12 +3,27 @@ import { T } from './copy.js';
 import { t } from './i18n.js';
 import { openDialog } from './ui.js';
 
+const extendedKeys = [
+  ...Array.from({ length: 24 }, (_, i) => ['F' + (i + 1), 'F' + (i + 1)]),
+  ...['Insert', 'Delete', 'Home', 'End', 'PageUp', 'PageDown'].map(k => [k, k]),
+  ['Minus', '-'], ['Equal', '='], ['BracketLeft', '['], ['BracketRight', ']'],
+  ['Semicolon', ';'], ['Quote', "'"], ['Backquote', '`'], ['Backslash', '\\'], ['IntlBackslash', 'ISO \\'],
+  ['Comma', ','], ['Period', '.'], ['Slash', '/'],
+  ...[...'0123456789'].map(k => ['Numpad' + k, 'Num ' + k]),
+  ['NumpadAdd', 'Num +'], ['NumpadSubtract', 'Num -'], ['NumpadMultiply', 'Num *'],
+  ['NumpadDivide', 'Num /'], ['NumpadDecimal', 'Num .'], ['NumpadEnter', 'Num Enter'],
+];
+const extendedCodes = new Set([...extendedKeys.map(([code]) => code), 'MouseMiddle']);
+export const usesExtendedKeys = (profile) => !!profile?.bindings.some(({ trigger: tr }) =>
+  [tr?.code, tr?.up, tr?.down, tr?.left, tr?.right].some(code => extendedCodes.has(code)));
+
 export const keys = () => [
   ...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(k => ['Key' + k, k]),
   ...[...'0123456789'].map(k => ['Digit' + k, k]),
   ['Space', t('空格')], ['Enter', 'Enter'], ['Tab', 'Tab'], ['Escape', 'Esc'], ['Backspace', 'Backspace'],
   ['ArrowUp', '↑'], ['ArrowDown', '↓'], ['ArrowLeft', '←'], ['ArrowRight', '→'],
-  ['MouseRight', t('鼠标右键')], ['MouseBack', t('鼠标后退键')], ['MouseForward', t('鼠标前进键')],
+  ...extendedKeys,
+  ['MouseMiddle', t('鼠标中键')], ['MouseRight', t('鼠标右键')], ['MouseBack', t('鼠标后退键')], ['MouseForward', t('鼠标前进键')],
 ];
 
 export function keyLabel(tr) {
@@ -20,8 +35,10 @@ export function keyLabel(tr) {
 
 export function reservedShortcut(code, modifiers) {
   const alt = modifiers.includes('Alt');
-  return (code === 'Escape' && (alt || modifiers.includes('Control'))) ||
-    (alt && (code === 'Tab' || code === 'Space'));
+  return (code === 'F11' && !modifiers.length) ||
+    (code === 'Delete' && alt && modifiers.includes('Control')) ||
+    (code === 'Escape' && (alt || modifiers.includes('Control'))) ||
+    (alt && (code === 'Tab' || code === 'Space' || code === 'F4'));
 }
 
 // The binding of the profile that has the trigger already.
@@ -33,7 +50,7 @@ export const takenBy = (profile, trigger) => profile.bindings.find(({ trigger: t
 
 // Capture only while this button has focus. Use the physical code and the
 // modifiers at key-down, then wait for that same key's release to commit.
-// on(listening), hold(key that is down), wrong(it is one of Windows' own), done({code, modifiers})
+// on(listening), hold(key that is down), wrong(reserved, code), done({code, modifiers})
 export function keyEar(record, { on, hold, wrong, done }) {
   let listening = false, pending;
   function cancel() {
@@ -56,7 +73,7 @@ export function keyEar(record, { on, hold, wrong, done }) {
     }
     const modifiers = ['Control', 'Shift', 'Alt'].filter(key => e.getModifierState(key));
     if (reservedShortcut(code, modifiers)) {
-      wrong(true);
+      wrong(true, code);
       return;
     }
     pending = { code, modifiers };
@@ -94,7 +111,9 @@ export function captureKey(select, mods, error) {
       error.hidden = true;
       label.textContent = t('松开 {key} 完成录入。', { key: keyLabel(key) });
     },
-    wrong: reserved => showError(error, { message: reserved ? t('该组合键由 Windows 保留') : t('请选择列表中的键盘按键。') }),
+    wrong: (reserved, code) => showError(error, {
+      message: code === 'F11' ? T.keymap.f11 : reserved ? t('该组合键由 Windows 保留') : t('请选择列表中的键盘按键。'),
+    }),
     done({ code, modifiers }) {
       select.value = code;
       for (const m of mods) m.checked = modifiers.includes(m.value);

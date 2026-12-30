@@ -304,7 +304,7 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
       const trigger = { type: 'button', code: code.value, device: code.value.startsWith('Mouse') ? 'mouse' : 'keyboard',
         modifiers: mods.filter(m => m.checked).map(m => m.value) };
       if (reservedShortcut(trigger.code, trigger.modifiers)) {
-        showError(error, { message: t('该组合键由 Windows 保留') });
+        showError(error, { message: trigger.code === 'F11' ? T.keymap.f11 : t('该组合键由 Windows 保留') });
         return;
       }
       let profile = doc.profiles.find(p => p.id === dest.value);

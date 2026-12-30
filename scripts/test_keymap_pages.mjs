@@ -341,6 +341,37 @@ test('a swipe to the cursor shows only its start, while a fixed swipe still has 
   assert.deepEqual([doc().activeProfileId, doc().profiles[0]], ['', profile]);
 });
 
+test('extended inputs retain physical codes and require the paired window', async () => {
+  const { keyEar, keyLabel, reservedShortcut, usesExtendedKeys } = await import('../internal/ui/web/js/keymap-bindings.js');
+  const record = { focus() {} };
+  const saved = [];
+  const ear = keyEar(record, { on() {}, hold() {}, wrong: assert.fail, done: key => saved.push(key) });
+  for (const code of ['Digit1', 'Numpad1', 'Enter', 'NumpadEnter', 'Semicolon', 'F1', 'F24']) {
+    ear.toggle();
+    const event = { code, preventDefault() {}, stopPropagation() {}, getModifierState: key => key === 'Shift' };
+    record.onkeydown(event);
+    record.onkeyup({ ...event, code: 'ShiftLeft' });
+    record.onkeyup(event);
+    assert.deepEqual(saved.at(-1), { code, modifiers: ['Shift'] });
+  }
+  assert.equal(new Set(saved.map(keyLabel)).size, saved.length);
+  assert.equal(reservedShortcut('F4', ['Alt']), true);
+  assert.equal(reservedShortcut('F11', []), true);
+  assert.equal(reservedShortcut('F11', ['Control']), false);
+  assert.equal(reservedShortcut('Delete', ['Control', 'Alt']), true);
+  assert.equal(usesExtendedKeys({ bindings: [{ trigger: { up: 'Numpad8' } }] }), true);
+  assert.equal(usesExtendedKeys({ bindings: [{ trigger: { code: 'MouseMiddle' } }] }), true);
+  const profile = scheme('ext', 'Num', [tap('NumpadEnter', 0, 0)]);
+  set(0, { ...v1(), activeProfileId: profile.id, profiles: [profile] });
+  await show(a17());
+  await open();
+  const k = keymapOf(0);
+  assert.equal(k.locked(profile), false);
+  k.caps = { ...k.caps, edit: ['keymap.v1'] };
+  assert.equal(k.locked(profile), true);
+  assert.equal(k.locked(v1().profiles[0]), false);
+});
+
 test('a swipe to the cursor requires both capabilities from the paired window', async () => {
   const profile = cursorSwipe();
   set(0, { ...v1(), activeProfileId: profile.id, profiles: [profile] });

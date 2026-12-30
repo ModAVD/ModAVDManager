@@ -10,7 +10,7 @@ import * as A from './actions.js';
 import { label } from './format.js';
 import { section, line, choice, tip, entries, question, gate, showIn } from './pane-parts.js';
 import { toastError } from './ui.js';
-import { inspectBindings } from './keymap-bindings.js';
+import { inspectBindings, usesExtendedKeys } from './keymap-bindings.js';
 import { state, option, roam, minis, fold, moreButton, keyPicture, told, toldFile, attempt, undoing } from './keymap-parts.js';
 import { keymapOf, inUse, byId, same, usesBack, usesCursorSwipe, needsLiveSelection, usesMacros, misfit, reference, freeName, isThere, useScheme, useAgain, addedTo, without, swap, applied,
   download, fileName, MOST, MAX_FILE } from './keymap.js';
@@ -28,7 +28,7 @@ function stateOf(k, inst) {
   const drawn = run?.state === 'active' && byId(doc.profiles, run.activeProfileId); // the one the window has
   if (!use) return drawn ? wrong(T.keymap.still(drawn.name), T.keymap.off) : { tone: 'idle', title: T.keymap.off };
   const name = i18n.quote(use.name);
-  if (!isNext(inst) && usesCursorSwipe(use)) return wrong(T.keymap.lockedOld, name);
+  if (!isNext(inst) && (usesCursorSwipe(use) || usesExtendedKeys(use))) return wrong(T.keymap.lockedOld, name);
   if (inst.status !== 'online') return { tone: 'idle', title: name, text: T.keymap.boot };
   if (isBare(inst)) return { tone: 'idle', title: name, text: T.keymap.winLater };
   const good = { tone: 'ok', title: T.keymap.using(use.name), text: T.keymap.keys(use.bindings.length) };
@@ -360,6 +360,7 @@ export const keymap = {
       const is17 = isNext(ctx.inst());
       if (schemaVersion === 2 && !k.canMacro(macros.some((m) => m.onRelease) || !!k.doc.macros?.some((m) => m.onRelease))) return !is17 ? T.keymap.noMacro : hasWindow() ? T.keymap.oldWin : T.keymap.openMacro;
       if (profiles.some(usesBack) && !k.canBack()) return !is17 ? T.keymap.lockedOld : hasWindow() ? T.keymap.oldWin : T.keymap.openBack;
+      if (profiles.some(usesExtendedKeys) && !k.canExtendedKeys()) return !is17 ? T.keymap.lockedOld : hasWindow() ? T.keymap.oldWin : T.keymap.openExtended;
       if (profiles.some(usesCursorSwipe) && !k.canCursorSwipe()) return !is17 ? T.keymap.lockedOld : hasWindow() ? T.keymap.oldWin : T.keymap.openCursor;
       return '';
     }

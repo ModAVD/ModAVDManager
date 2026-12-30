@@ -55,6 +55,16 @@
 
 键盘支持 `KeyA` 至 `KeyZ`、`Digit0` 至 `Digit9`、`Enter`、`Space`、`Tab`、`Escape`、`Backspace`、`ArrowUp`、`ArrowDown`、`ArrowLeft` 和 `ArrowRight`。鼠标按钮为 `MouseRight`、`MouseBack` 和 `MouseForward`。
 
+配套的 Windows 新引擎窗口还支持以下物理键位。
+
+- 功能键 `F1` 至 `F24`。单按 F11 切换全屏，绑定 F11 时要加修饰键。Alt+F4 和 Ctrl+Alt+Delete 留给系统。
+- 编辑与导航键 `Insert`、`Delete`、`Home`、`End`、`PageUp`、`PageDown`。
+- 小键盘 `Numpad0` 至 `Numpad9`、`NumpadAdd`、`NumpadSubtract`、`NumpadMultiply`、`NumpadDivide`、`NumpadDecimal`、`NumpadEnter`。小键盘与主键盘、独立方向键分开绑定。
+- 标点键 `Minus`、`Equal`、`BracketLeft`、`BracketRight`、`Backslash`、`IntlBackslash`、`Semicolon`、`Quote`、`Backquote`、`Comma`、`Period`、`Slash`。按美式键盘位置标注，不随输入法切换。
+- 鼠标中键 `MouseMiddle`，按下滚轮触发。
+
+使用这些键位的方案需要窗口在 `execute` 中声明 `keymap.v1` 和 `extendedKeys.v1`。新增、修改或启用还要在 `edit` 中声明这两项。没有配套窗口时可停用或导出方案。
+
 | 动作 `type` | 字段 |
 | --- | --- |
 | `tap` | `point` 和 `durationMs` |

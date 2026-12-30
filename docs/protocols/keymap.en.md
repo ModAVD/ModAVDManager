@@ -55,6 +55,16 @@ The manager defaults a new profile's reference viewport to the instance's canvas
 
 Keyboard codes are `KeyA` to `KeyZ`, `Digit0` to `Digit9`, `Enter`, `Space`, `Tab`, `Escape`, `Backspace`, and `ArrowUp`, `ArrowDown`, `ArrowLeft`, and `ArrowRight`. Mouse codes are `MouseRight`, `MouseBack`, and `MouseForward`.
 
+A paired Windows Next window also supports these physical keys.
+
+- Function keys `F1` through `F24`. F11 alone toggles full screen. Bind it with a modifier. Alt+F4 and Ctrl+Alt+Delete remain system shortcuts.
+- Editing and navigation keys `Insert`, `Delete`, `Home`, `End`, `PageUp` and `PageDown`.
+- Keypad keys `Numpad0` through `Numpad9`, `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply`, `NumpadDivide`, `NumpadDecimal` and `NumpadEnter`. The keypad is independent of the main keyboard and dedicated arrows.
+- Punctuation keys `Minus`, `Equal`, `BracketLeft`, `BracketRight`, `Backslash`, `IntlBackslash`, `Semicolon`, `Quote`, `Backquote`, `Comma`, `Period` and `Slash`. Labels follow US key positions regardless of the input method.
+- Middle mouse button `MouseMiddle`, triggered by pressing the wheel.
+
+To load a selected profile with these keys, the window must report both `keymap.v1` and `extendedKeys.v1` in `execute`. Adding, changing or enabling such a profile also requires both in `edit`. Profiles can still be disabled or exported without a paired window.
+
 | Action `type` | Fields |
 | --- | --- |
 | `tap` | `point` and `durationMs` |
