@@ -6602,6 +6602,13 @@ func TestWaitBootWithoutADB(t *testing.T) {
 			if errs.CodeOf(err) != errs.Timeout || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("got %v, want %q", err, c.want)
 			}
+			reason := ""
+			if c.channel && c.want != "启动超时" {
+				reason = errs.AdbUnavailable
+			}
+			if got := errs.DetailsOf(err)[errs.Reason]; got != reason {
+				t.Errorf("reason %q, want %q", got, reason)
+			}
 			if time.Since(t0) > 30*time.Second || (asked > 0) != c.wantAsks {
 				t.Errorf("took %v, asked %d times", time.Since(t0), asked)
 			}

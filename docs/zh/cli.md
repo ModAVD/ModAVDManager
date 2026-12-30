@@ -360,7 +360,7 @@ modavd update [status|check|prepare|install|recover]
 
 | 键 | 常见值与含义 |
 | --- | --- |
-| `reason` | 细分 `busy`：`running`、`locked`、`starting`、`stopping`、`window_mismatch`、`port_in_use`、`port_other_root`；细分 `start`/`create` 失败：`hypervisor_access_denied`（WHPX `hr=80070005`，通常由反作弊或安全软件阻止）、`graphics_driver_too_old`（显卡驱动低于引擎的最低要求，另有 `graphics_card`、`driver_current`、`driver_required`）、`graphics_card_too_old`（这张显卡的最新驱动也达不到要求）；其他如 `installer_unsafe`、`gles32_no_bridge`、`no_bridge`、`playstore_files_missing`、`no_gsf_id`、`unknown_file`、`mismatch`、`incomplete`。 |
+| `reason` | 细分 `busy`：`running`、`locked`、`starting`、`stopping`、`window_mismatch`、`port_in_use`、`port_other_root`；细分 `start`/`create` 失败：`hypervisor_access_denied`（WHPX `hr=80070005`，通常由反作弊或安全软件阻止）、`graphics_driver_too_old`（显卡驱动低于引擎的最低要求，另有 `graphics_card`、`driver_current`、`driver_required`）、`graphics_card_too_old`（这张显卡的最新驱动也达不到要求）、`adb_unavailable`（Android 已开机并在运行，只是 adb 连不上，错误码是 `timeout`，`start` 失败时实例照常运行）；其他如 `installer_unsafe`、`gles32_no_bridge`、`no_bridge`、`playstore_files_missing`、`no_gsf_id`、`unknown_file`、`mismatch`、`incomplete`。 |
 | `lock` | 当 `reason=locked` 时指明锁类别：`start`、`stop`、`boot`、`bridge`、`create`、`guest`、`disk`、`metadata`、`config`。 |
 | `instance_status` / `qemu_running` | `start` 或 `create` 失败时的状态快照（`qemu_running` 为 `"true"` / `"false"` / `"unknown"`）。 |
 | `instance_exists` | `create` 失败后该编号是否存在残留文件或元数据（可能来自别的创建，不要据此自动删除）。 |
@@ -372,7 +372,7 @@ modavd update [status|check|prepare|install|recover]
 - 仅当 Android 启动完成**且**本次开机后设置（补丁、调优、输入法、首次初始化、`/sdcard` 可写检查）全部完成后，`status` 才变为 `online`；中间过程保持 `starting`，通过 `setup_step`（`boot`、`vulkan_fix`、`tune`、`ime`、`first_boot`、`sdcard`、`bridge`、`bridge-restart`）和 `setup_progress`（`0–100`）报告进度。
 - 等待开机后设置最长 `60` 秒：到期后状态转为 `online` 并继续后台完成，同时在 `setup_unfinished` 中标注未完成步骤。
 - 非 `modavd` 启动或启动命令被中途结束的模拟器，Android 开完即视为 `online`。
-- `adb_unavailable` 为 `true` 表示 Android 在运行，但 adb 连不上，`status` 仍是 `online`。画面、触摸和窗口可用，`shell`、`install`、`launch` 等走 adb 的命令会失败。仅 Windows 新引擎、数据不加密并开着 [`next_control`](advanced.md) 的 Google Play 实例会报告；adb 正常时没有这个字段。这类实例开机时，如果 Android 已开好而 adb 一直连不上，`start` 约 `30` 秒后以 `timeout` 结束，实例继续运行。
+- `adb_unavailable` 为 `true` 表示 Android 在运行，但 adb 连不上，`status` 仍是 `online`。画面、触摸和窗口可用，`shell`、`install`、`launch` 等走 adb 的命令会失败。仅 Windows 新引擎、数据不加密并开着 [`next_control`](advanced.md) 的 Google Play 实例会报告；adb 正常时没有这个字段。这类实例开机时，如果 Android 已开好而 adb 一直连不上，`start` 约 `30` 秒后以 `timeout` 结束（`error.details.reason` 是 `adb_unavailable`），实例继续运行。设了按应用代理而还没来得及确认的，`setup_unfinished` 是 `tune`。
 - 执行桥重启阶段（`bridge-restart`）内，来自其他调用方的 `stop`（含 `--force`）返回 `busy`（`reason: starting`）。
 - Windows 带窗口开机时会通过内部子进程（`__bootoverlay`）在模拟器窗口上覆盖开机进度画面，直到达到 `online` 或超过 60 秒上限后自动恢复窗口交互。
 

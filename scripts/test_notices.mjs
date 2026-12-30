@@ -476,6 +476,28 @@ test('software rendering is news only where the driver is to blame', () => {
   }
 });
 
+test('a start that ended because only adb does not reach Android says so, once', () => {
+  const now = Date.now();
+  const error = { code: 'timeout', message: '实例 1 的安卓已开机并在运行', advice: 'x', details: { reason: 'adb_unavailable' } };
+  show(online(1, '主号', { started_at: 'now', adb_unavailable: true }));
+  failed('start', 1, error);
+  all(now);
+  const [x, ...more] = all(now + 13000);
+  assert.deepEqual(more, [], 'the same thing is not said twice');
+  assert.deepEqual(says(x), ['bad', '主号', '开机未完成']);
+  assert.match(x.text, /^安卓已开机，但管理器无法连接（ADB）.*请关机后重新开机/);
+  press(x, '知道了');
+  assert.deepEqual(all(now + 26000), [], 'nor after 知道了');
+  show(inst(1, '主号')); // it is off by now
+  S.jobs.clear();
+  failed('start', 1, error);
+  assert.match(all()[0].text, /^安卓已开机，但管理器无法连接（ADB）。请重新开机/);
+  S.jobs.clear();
+  show(inst(1, '主号', { status: 'create_failed' }));
+  failed('create', 1, error);
+  assert.match(all()[0].text, /^安卓已开机，但管理器无法连接（ADB）。请继续新建/);
+});
+
 test('Android runs but adb does not reach it: said once it lasts', () => {
   const now = Date.now();
   const cut = online(1, '主号', { adb_unavailable: true });

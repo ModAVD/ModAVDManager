@@ -54,7 +54,7 @@ const (
 	BootDiagDir               = "boot_diag_dir"      // where a failed boot's guest state was saved (logs\<instance>-<time>-bootfail)
 	BridgeRecovery            = "bridge_recovery"    // an execution bridge backup remains available
 	InstallerOverlayBackupDir = "overlay_backup_dir" // where InstallerX offline recovery moved system overlays
-	Reason                    = "reason"             // busy: running, locked, starting, stopping, window_mismatch, port_in_use, port_other_root; start: HypervisorAccessDenied, GraphicsDriverTooOld, GraphicsCardTooOld; proxy_unavailable: proxy_auth
+	Reason                    = "reason"             // busy: running, locked, starting, stopping, window_mismatch, port_in_use, port_other_root; start: HypervisorAccessDenied, GraphicsDriverTooOld, GraphicsCardTooOld, AdbUnavailable; proxy_unavailable: proxy_auth
 	Lock                      = "lock"               // the lock category when Reason is locked
 	InstanceStatus            = "instance_status"    // a lifecycle status, not_found, or unknown
 	QemuRunning               = "qemu_running"       // true, false, or unknown
@@ -79,6 +79,10 @@ const (
 // to create the virtual machine with access denied (WHPX hr=80070005, ModAVD/ModAVD#301): seen while a game with
 // kernel anti-cheat runs; it works again once that game has quit. A caller can show the advice and try again later.
 const HypervisorAccessDenied = "hypervisor_access_denied"
+
+// AdbUnavailable is the Reason of a start (timeout) whose Android has booted and runs while adb does not reach it, for an
+// instance whose state is known without adb (InstanceInfo.adb_unavailable).
+const AdbUnavailable = "adb_unavailable"
 
 // Boot-count sub-codes attached with WithBootResult (ModAVD/ModAVD#798). They refine LaunchFailed and PrecheckFailed
 // in usage reporting without changing public Error.Code or Error.Details. A boot the engine refused over the graphics

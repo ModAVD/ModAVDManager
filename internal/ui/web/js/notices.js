@@ -22,7 +22,7 @@ import { bootGateFetch, bootGateHint } from './bootgate.js';
 import { progressOf, rootProgress } from './steps.js';
 import { unseenProblems, markSeen } from './problems.js';
 import { isSeen, see, unsee } from './pagestate.js';
-import { driveOf, failedWord, inRoot, isFull, taskName, whyFailed, whyHalf, whyTask } from './receipts.js';
+import { driveOf, failedWord, inRoot, isFull, onlyAdb, taskName, whyFailed, whyHalf, whyTask } from './receipts.js';
 
 export const LEVEL = { wrong: 1, ask: 2, now: 3, done: 4, doing: 5, link: 6 };
 
@@ -140,6 +140,7 @@ export function collect(does, now = Date.now()) {
     if (index != null && !born.has(index)) born.set(index, j.created_at);
   }
   const down = new Set(); // instances whose start failed with the emulator still up: that is said, not 正在开机
+  const adbSaid = new Set(); // of these, the ones where that already says that adb does not reach it
   for (const p of unseenProblems()) {
     const job = p.job && S.jobs.get(p.job);
     if (job && newest.get(kin(job)) !== job) continue;
@@ -170,6 +171,10 @@ export function collect(does, now = Date.now()) {
       } else {
         // the emulator is still up: another start goes on where this one stopped
         down.add(index);
+        if (onlyAdb(job.error)) {
+          adbSaid.add(index);
+          got.run = () => { see([adbKey(inst)]); markSeen([p]); }; // one 知道了 for the same thing
+        }
         add('wrong', 'bad', { key: p.key, inst: index, title: label(inst), word: inst.status === 'online' ? T.st.bootPart : T.st.fail, text, got,
           acts: [usage, act('again' + p.key, T.act.retry, () => does.start(index)), log, detail].filter(Boolean) });
       }
@@ -223,8 +228,8 @@ export function collect(does, now = Date.now()) {
       once(step ? key + ':' + step : key, { title: low.title, text: low.text, acts: [act('usage', T.strip.usage, does.usage)] }, 'ask', 'ask', step ? driveKeys(key, step) : []);
     }
     // Android runs, only adb does not reach it
-    if (lasts(cutOff, index, inst.status === 'online' && inst.adb_unavailable === true && !v.kind, now)) {
-      once(`${index}:adb:${inst.started_at || ''}`, { inst: index, title: label(inst), word: T.strip.noAdb, text: T.strip.noAdbWhy });
+    if (lasts(cutOff, index, inst.status === 'online' && inst.adb_unavailable === true && !v.kind, now) && !adbSaid.has(index)) {
+      once(adbKey(inst), { inst: index, title: label(inst), word: T.strip.noAdb, text: T.strip.noAdbWhy });
     }
     if (inst.status === 'online' && inst.software_renderer && !inst.renderer_stale && !softwareSetting(inst)) {
       const soft = `${index}:soft:${inst.started_at || ''}`;
@@ -318,6 +323,7 @@ function latestTries() {
 const going = new Map();
 // index -> since when adb does not reach it (InstanceInfo.adb_unavailable). It may only be connecting again.
 const cutOff = new Map();
+const adbKey = (inst) => `${inst.index}:adb:${inst.started_at || ''}`;
 const HANGS_MS = 12000;
 const hangs = (inst, v, now) => lasts(going, inst.index, inst.closing_itself === true && !v.kind, now);
 function lasts(since, index, is, now) {

@@ -20,6 +20,9 @@ export const failedWord = (kind, made = true) => ({ start: T.st.fail, create: ma
 // What to do about something that is not known better. It names 导出日志 only where there is one.
 export const advise = (what) => T.advice[hostCan('reports') ? 'logs' : 'none'][what];
 
+// Android runs and only adb does not reach it (InstanceInfo.adb_unavailable): no start that took too long.
+export const onlyAdb = (error) => error?.details?.reason === 'adb_unavailable';
+
 // The causes the server names in details.reason, with what to do about them.
 function knownCause({ details: d } = {}) {
   if (d?.reason === 'hypervisor_access_denied') return T.strip.denied;
@@ -34,6 +37,7 @@ const quitUnknown = (e) => e.code === 'launch_failed' && /emulator\.exe|\bpid \d
 // Why the first start of a creation failed, '' when only the log says. The server's advice is for the command line.
 export function whyHalf(error) {
   const e = error || {};
+  if (onlyAdb(e)) return advise('halfAdb');
   if (e.code === 'timeout') return knownCause(e) || advise('halfSlow');
   return knownCause(e) || (quitUnknown(e) ? advise('halfQuit') : '');
 }
@@ -44,6 +48,7 @@ export function whyFailed(error, up = false) {
   const e = error || {};
   const known = knownCause(e);
   if (known) return known;
+  if (onlyAdb(e)) return up ? T.strip.upNoAdb : advise('adb');
   if (e.code === 'insufficient_memory') return T.strip.memWhy;
   if (e.code === 'timeout') return up ? T.strip.slowUp : advise('slow');
   if (!up && !e.advice && quitUnknown(e)) return advise('quit');
