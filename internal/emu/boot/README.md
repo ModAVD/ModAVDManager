@@ -13,6 +13,7 @@
 - Windows 新引擎冷启动后，管理器通过[私有 ADB 的 shell-v2](../../adb/setup_shell.go)读取本次开机标识并执行客体设置。只在命令发出前或服务明确拒绝时回退到 adb.exe，沿用本次命令的剩余时间。已初始化的 Play 实例启用 KernelSU 时，确认本轮无需重启、完成屏幕方向等配置后，管理器并行准备日志采集和检查宿主输入法。提前采集未取得路径时，收尾阶段再核查一次采集状态。启用 Wi-Fi 时同时处理网络设置，完成后再做联网检测。所有任务返回后才报告就绪。
 - Windows 新引擎冷启动时，[开机等待](../boot_wait.go) 在补发登记、首次应答或等待结束时，取最早发生的时机写一条 `phase=adb-transport observed`。只汇总现有设备列表和探测中明确的目标状态，`track_last` 单列最后一次有效列表的结果。跟踪连接、握手、读帧或格式出错时单列 `track_interrupted=true`，保留上次有效状态。主动取消不算中断。异步跟踪不直接写计时日志。
 - [packaged_report.go](packaged_report.go)：从本次启动前记录的日志位置增量识别新引擎的完整开机报告，只作 ADB 补登记提示。
+- [guest_state.go](guest_state.go)：adb 没有应答时实例的状态从哪里来。`GuestStates.Ask` 先看本轮引擎日志有没有报告开机完成，再向客体的控制程序（[guestctl](../../guestctl)）问一次。答复保留 10 秒；没有应答，或旧版本启动的客体没说是否在关机，就当作不知道，隔 5 秒到 1 分钟再问。[状态查询](../status.go)和 `Wait` 的 `AndroidUp` 都用它：安卓已开机而 adb 一直没有应答时，新引擎的开机等待在 30 秒后结束，不等满开机时限。加密的实例和没有控制通道的实例不走这条。
 - [progress.go](progress.go)：`ProgressStore` 读写开机进度与历史耗时，`WaitDone` 换算进度条。
 - [setup_marker.go](setup_marker.go) / [setup_lanes.go](setup_lanes.go) / [setup_initialize.go](setup_initialize.go) / [setup_complete.go](setup_complete.go) / [setup_adoption.go](setup_adoption.go)：管理 `.setup` 标记、后置步骤串并行车道、经典/Next 首次初始化顺序、接管态核对与就绪提交。Windows 新建带 KernelSU 的新引擎 Play 实例时，确认本轮无需重启并完成 Wi-Fi 设置后，同时关蓝牙和处理默认流量提醒。两步返回后才继续，关蓝牙失败仍记入初始化错误。
 - [ready.go](ready.go) / [ready_tracker.go](ready_tracker.go)：`ReadyStore` / `Tracker` 综合进程身份、客体 `boot_id`、心跳与截止时间判定本轮是否在线可用。

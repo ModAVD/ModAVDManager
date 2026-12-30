@@ -180,7 +180,7 @@ func (m *Manager) appRootService() *approot.Service {
 			if err != nil {
 				return nil, false, err
 			}
-			return info.NextAppRoot, info.Booted, nil
+			return info.NextAppRoot, info.AdbReady(), nil
 		},
 		LockBridgeOperation: m.lockBridgeOperation,
 		WatchStartLock:      m.watchStartLock,
@@ -1505,7 +1505,7 @@ func (m *Manager) regionalService() *emuregional.Service {
 			if err != nil {
 				return emuregional.LiveInfo{}, err
 			}
-			return emuregional.LiveInfo{Config: in.Regional, Booted: in.Booted, Busy: in.Busy}, nil
+			return emuregional.LiveInfo{Config: in.Regional, Booted: in.AdbReady(), Busy: in.Busy}, nil
 		},
 		WriteFileReplace: writeFileReplace,
 		Push:             m.push,

@@ -19,6 +19,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/guestime"
 	"modavd/internal/emu/livetouch"
@@ -60,6 +61,7 @@ type Manager struct {
 	diagnosticReader *operationalDiagnostics
 	typing           *guestime.Sessions
 	touch            *livetouch.Screens
+	guests           *emuboot.GuestStates
 	hostLanguage     func() (string, error)
 	hostTimeZone     func() (string, error)
 }
@@ -68,7 +70,7 @@ func New(r *root.Root, log *logx.Logger) *Manager {
 	if log == nil {
 		log = logx.Nop()
 	}
-	m := &Manager{Root: r, Log: log, ADB: adb.New(r, log), diagnosticReader: &operationalDiagnostics{}, typing: &guestime.Sessions{}, touch: &livetouch.Screens{},
+	m := &Manager{Root: r, Log: log, ADB: adb.New(r, log), diagnosticReader: &operationalDiagnostics{}, typing: &guestime.Sessions{}, touch: &livetouch.Screens{}, guests: &emuboot.GuestStates{},
 		hostLanguage: regional.HostLanguage, hostTimeZone: regional.HostTimeZone}
 	m.ADB.Booting = func(serial string) bool {
 		port, ok := consolePortOfSerial(serial)

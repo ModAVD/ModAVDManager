@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"modavd/internal/errs"
 	"modavd/internal/host"
 )
 
@@ -228,6 +229,74 @@ func TestCrashedGuestEndsTheWait(t *testing.T) {
 			if answers && (err != nil || probes != 20) || !answers && (err != crash || time.Since(start) != 5*time.Second) {
 				t.Fatalf("answers=%v: error %v after %v and %d probes", answers, err, time.Since(start), probes)
 			}
+		})
+	}
+}
+
+// Android is up and adb never answers: the wait ends a while after that is known, not with the boot timeout. Whatever
+// takes the evidence back (Android shuts down, adb is refused and Recover deals with it) starts that time anew.
+func TestPackagedBootWithoutADBEndsEarly(t *testing.T) {
+	const grace, timeout = 30 * time.Second, 5 * time.Minute
+	at := func(d time.Duration) func(time.Duration) bool {
+		return func(now time.Duration) bool { return now >= d }
+	}
+	unusable := errors.New("only adb does not connect")
+	for _, tc := range []struct {
+		name      string
+		up        func(time.Duration) bool // nil: no evidence but adb
+		adb       func(time.Duration) bool
+		classic   bool
+		want      time.Duration
+		err       error
+		registers int
+	}{
+		{"never answers", at(8 * time.Second), nil, false, 8*time.Second + grace, unusable, 3},
+		{"answers in time", at(8 * time.Second), at(20 * time.Second), false, 20 * time.Second, nil, 1},
+		{"Android never up", at(timeout * 2), nil, false, timeout, nil, 0},
+		{"no evidence", nil, nil, false, timeout, nil, 0},
+		{"taken back", func(now time.Duration) bool { return now >= 8*time.Second && now != 20*time.Second }, nil, false, 21*time.Second + grace, unusable, 4},
+		{"the classic engine has its own report", at(0), nil, true, timeout, nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				q := host.Process{PID: 42, Created: 100}
+				start, registers := time.Now(), 0
+				proc := Processes{
+					Find:    func() (host.Process, bool, error) { return q, true, nil },
+					Stopped: func(host.Process) bool { return false },
+					Closing: func(host.Process) bool { return false },
+				}
+				d := Device{
+					Probe: func(context.Context, bool) (bool, bool) {
+						ok := tc.adb != nil && tc.adb(time.Since(start))
+						return ok, ok
+					},
+					Recover:  func(context.Context) (bool, error) { return false, nil },
+					Register: func(context.Context) bool { registers++; return false },
+					Unusable: func(time.Time) error { return unusable },
+				}
+				b := Reporting{ClassicReported: func(host.Process) bool { return false }}
+				if tc.up != nil {
+					b.AndroidUp = func(p host.Process) bool {
+						if p != q {
+							t.Errorf("asked about %+v", p)
+						}
+						return tc.up(time.Since(start))
+					}
+				}
+				r := Request{PackagedLauncher: !tc.classic, Emulator: &q, Timeout: timeout, Poll: time.Second, ReportPoll: time.Second,
+					RegisterEvery: 10 * time.Second, AdbAfterBoot: grace}
+				got, err := Wait(t.Context(), r, proc, d, b, nil, nil, nil)
+				if took := time.Since(start); took != tc.want || registers != tc.registers {
+					t.Errorf("took %v with %d registrations, want %v with %d", took, registers, tc.want, tc.registers)
+				}
+				switch {
+				case tc.err != nil && !errors.Is(err, tc.err),
+					tc.err == nil && tc.adb != nil && (err != nil || got != q),
+					tc.err == nil && tc.adb == nil && errs.CodeOf(err) != errs.Timeout:
+					t.Errorf("got %+v, %v", got, err)
+				}
+			})
 		})
 	}
 }

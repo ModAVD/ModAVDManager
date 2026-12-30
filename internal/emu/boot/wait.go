@@ -50,7 +50,10 @@ type Reporting struct {
 	OnClassicReported func()
 	// PackagedReported reports only a complete engine marker appended by this launch.
 	PackagedReported func() bool
-	FirstAnswer      func()
+	// AndroidUp: Android has booted and is not shutting down, by other evidence than adb. Asked while a packaged engine's
+	// adb does not answer; nil when there is no such evidence, and the wait then lasts for the whole timeout.
+	AndroidUp   func(host.Process) bool
+	FirstAnswer func()
 	// Crashed is the error of a guest that cannot finish this boot, nil while it still may. Asked while adb does not answer.
 	Crashed  func() error
 	Progress func(time.Duration, bool) bool
@@ -225,6 +228,15 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 			if booted.IsZero() && !answered && !in.PackagedLauncher && b.ClassicReported(q) {
 				booted = time.Now()
 				b.OnClassicReported()
+			}
+			if in.PackagedLauncher && b.AndroidUp != nil {
+				switch {
+				case answered || !b.AndroidUp(q):
+					booted = time.Time{}
+				case booted.IsZero():
+					// The engine has just registered it, and the restore above may have done so again.
+					booted, lastRegister = time.Now(), time.Now()
+				}
 			}
 			if !booted.IsZero() {
 				if time.Since(lastRegister) >= in.RegisterEvery {

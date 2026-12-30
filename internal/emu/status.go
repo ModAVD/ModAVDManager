@@ -21,6 +21,7 @@ import (
 	emuinstallerx "modavd/internal/emu/installerx"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
+	"modavd/internal/guestctl"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
@@ -41,6 +42,46 @@ func LastInstallerStatus(dir string) *InstallerStatus {
 // getprop ran, whatever it printed); false when the device is offline or unknown to the server.
 var statusBooted = func(m *Manager, ctx context.Context, i int) (booted, answered bool) {
 	return m.ADB.BootStatus(ctx, m.Root.Ports().Serial(i), statusAdbTimeout, true)
+}
+
+// guestAskTimeout covers connecting as well. A stop gives the guest directProbe to answer it and may have to wait for this
+// connection to end first, so it has to stay well below that.
+const guestAskTimeout = 700 * time.Millisecond
+
+// askGuest asks the control program behind socket for the state of its Android (a variable for the tests).
+var askGuest = func(ctx context.Context, socket string) (guestctl.State, error) {
+	ctx, cancel := context.WithTimeout(ctx, guestAskTimeout)
+	defer cancel()
+	c, err := guestctl.Dial(ctx, socket)
+	if err != nil {
+		return guestctl.State{}, err
+	}
+	defer c.Close()
+	r, err := c.Call(ctx, guestctl.Status, guestAskTimeout)
+	return r.State(), err
+}
+
+// answersWithoutADB: in can have a control program whose word counts for its state. Every other instance is judged by adb
+// alone.
+func answersWithoutADB(in *avd.Instance, meta *jsonord.Obj) bool {
+	return in.Engine.Runtime().Process == engine.WindowsNextProcess && in.NextPlay() &&
+		avd.DataEncryptionMeta(meta) == avd.DataEncryptionNone
+}
+
+// guestState is what the Android of instance in, running in qemu q, says about itself. For when adb gives no answer:
+// refused, offline or never registered. The zero State when nothing is known.
+func (m *Manager) guestState(ctx context.Context, in *avd.Instance, q host.Process) guestctl.State {
+	i := in.Index
+	socket := guestctl.Find(m.Root.Dir, i)
+	if socket == "" || m.stopping(i) { // the stop needs the channel for itself
+		return guestctl.State{}
+	}
+	return m.guests.Ask(i, q, func() string {
+		if mk, ok := m.readSetupMarker(i); ok && mk.Matches(q) && regularFile(mk.LogFile) {
+			return mk.LogFile
+		}
+		return openLogFile(m.Root.LogsDir(), in.Name+"-", ".log")
+	}, func() (guestctl.State, error) { return askGuest(ctx, socket) })
 }
 
 // closingItself: a running, not booted instance that no modavd is starting, stopping or bridging is going down by
@@ -234,6 +275,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		info.CreationProgress, info.CreateETA = m.createPercent(i)
 	}
 	closing := false
+	var guest guestctl.State
 	if p != nil {
 		info.Running = true
 		m.RecoverOverlay(i) // layer 4 of overlay.go: windows left disabled by an overlay that is gone
@@ -274,8 +316,19 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 			info.Booted = *booted
 		} else {
 			info.Booted, answered = statusBooted(m, ctx, i)
+			if answered {
+				m.guests.Forget(i)
+			} else if info.Creation != creationCreating && answersWithoutADB(in, meta) && !m.lockHeld(i, "start") {
+				// (a start that runs finds out by itself, waitBoot)
+				guest = m.guestState(ctx, in, *p)
+				info.Booted, info.AdbUnavailable = guest.Up(), guest.Up()
+			}
 		}
-		closing = !info.Booted && m.closingItself(i, *p, answered, time.Now())
+		if guest.Known {
+			closing = guest.Down
+		} else {
+			closing = !info.Booted && m.closingItself(i, *p, answered, time.Now())
+		}
 		// Only for a running instance: the name is per console port, not per root, so an offline instance would
 		// report another root's mapping on the same port.
 		if runtimeMode.Process != engine.DarwinNextProcess {
@@ -290,6 +343,9 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	}, emuboot.Readers{
 		Ready: func() (bootSetupState, bool) {
 			guestBootID := sync.OnceValue(m.guestBootIDOf(ctx, i))
+			if info.AdbUnavailable {
+				guestBootID = func() string { return guest.BootID }
+			}
 			setup := m.readiness().State(i, *p, startHeld, time.Now(), guestBootID, "")
 			return setup, runtimeMode.Setup == engine.SetupModules && in.NextPlay() && m.nextBootProxyPending(i, *p, guestBootID)
 		},
@@ -371,7 +427,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 			info.BridgeRecovery = in.NextBridge != m.nextBridgeID() && info.Busy == ""
 			if !info.BridgeRecovery {
 				info.Bridge = bridgeStateUnknown
-				if info.Booted && m.guestBridgeWithin(ctx, i, statusAdbTimeout) == bridgeProp {
+				if info.AdbReady() && m.guestBridgeWithin(ctx, i, statusAdbTimeout) == bridgeProp {
 					info.Bridge = bridgeStateInstalled
 				}
 			}

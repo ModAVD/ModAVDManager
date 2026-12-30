@@ -307,6 +307,7 @@ InstallResult.index number
 InstallResult.output string
 InstallResult.package string
 InstanceInfo.adb_address string
+InstanceInfo.adb_unavailable? bool
 InstanceInfo.app_proxy object|null
 InstanceInfo.app_proxy.apps number
 InstanceInfo.app_proxy.enabled bool

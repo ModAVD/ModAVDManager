@@ -5,6 +5,7 @@
 package emu
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/guestctl"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
@@ -35,6 +37,7 @@ import (
 	"modavd/internal/win"
 	"modavd/internal/win/wintest"
 	"modavd/internal/windowrec"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -6318,6 +6321,227 @@ func TestInfoClosingItself(t *testing.T) {
 	defer l.Unlock()
 	if in := info(); in.Busy != "stopping" || in.ClosingItself {
 		t.Errorf("a modavd stop holds the lock: busy %q closing_itself %v", in.Busy, in.ClosingItself)
+	}
+}
+
+// channelInstance is a new-engine instance with the Google Play image and unencrypted data, and something at the place of
+// its control socket.
+func channelInstance(t *testing.T) (m *Manager, i int, socket string) {
+	t.Helper()
+	local, err := os.MkdirTemp("", "la") // t.TempDir is too long for a socket path
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(local) })
+	t.Setenv("LOCALAPPDATA", local)
+	m, _ = opsTestManager(t)
+	i = nextInstance(t, m)
+	in, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !answersWithoutADB(in, m.Root.InstanceMeta(i)) {
+		t.Fatal("a new instance must have the channel")
+	}
+	if socket = guestctl.Expect(m.Root.Dir, i); socket == "" {
+		t.Skip("no socket path is short enough here")
+	}
+	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, socket, "")
+	return m, i, socket
+}
+
+// An instance that adb does not reach is what its Android says it is.
+func TestInfoWithoutADB(t *testing.T) {
+	const boot = "3f1c1a52-0c0f-4e58-9a63-0d6a4a1f7d11"
+	up := guestctl.State{Booted: true, Known: true, BootID: boot}
+	type want struct {
+		status           Status
+		busy             string
+		booted, noADB    bool
+		closing, isAsked bool
+	}
+	today := want{status: StatusStarting, busy: "stopping", closing: true}
+	todayAsked := today
+	todayAsked.isAsked = true
+	for _, c := range []struct {
+		name  string
+		state guestctl.State
+		err   error
+		setup func(t *testing.T, m *Manager, i int, socket string)
+		want  want
+	}{
+		{"runs", up, nil, nil, want{status: StatusOnline, booted: true, noADB: true, isAsked: true}},
+		{"shuts down", guestctl.State{Booted: true, Down: true, Known: true}, nil, nil, todayAsked},
+		{"still boots", guestctl.State{Known: true}, nil, nil, want{status: StatusStarting, isAsked: true}},
+		{"an older guest", guestctl.State{Booted: true}, nil, nil, todayAsked},
+		{"no answer", guestctl.State{}, errors.New("i/o timeout"), nil, todayAsked},
+		{"no channel", up, nil, func(t *testing.T, _ *Manager, _ int, socket string) { os.Remove(socket) }, today},
+		{"encrypted", up, nil, func(t *testing.T, m *Manager, i int, _ string) {
+			if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{avd.DataEncryptionKey: jsonord.NewString(avd.DataEncryptionEncrypted)}); err != nil {
+				t.Fatal(err)
+			}
+		}, today},
+		{"a start runs", up, nil, func(t *testing.T, m *Manager, i int, _ string) { holdLock(t, m, i, "start") },
+			want{status: StatusStarting, busy: "starting"}},
+		{"a stop runs", up, nil, func(t *testing.T, m *Manager, i int, _ string) { holdLock(t, m, i, "stop") },
+			want{status: StatusStarting, busy: "stopping"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, i, socket := channelInstance(t)
+			if c.setup != nil {
+				c.setup(t, m, i, socket)
+			}
+			q := win.Process{PID: 4242, Created: filetimeOf(time.Now().Add(-10 * time.Minute))}
+			withVar(t, &qemuScan, func([]int) map[int]win.Process { return map[int]win.Process{i: q} })
+			withVar(t, &statusBooted, func(*Manager, context.Context, int) (bool, bool) { return false, false })
+			asked := 0
+			withVar(t, &askGuest, func(context.Context, string) (guestctl.State, error) { asked++; return c.state, c.err })
+			for range 2 { // the second poll goes by the first answer
+				in, err := m.Info(context.Background(), i)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := want{in.Status, in.Busy, in.Booted, in.AdbUnavailable, in.ClosingItself, asked > 0}
+				if got != c.want || asked > 1 {
+					t.Errorf("got %+v, want %+v; asked %d times", got, c.want, asked)
+				}
+			}
+		})
+	}
+}
+
+func holdLock(t *testing.T, m *Manager, i int, kind string) {
+	t.Helper()
+	l, ok, err := win.TryLock(m.lockPath(i, kind))
+	if err != nil || !ok {
+		t.Fatalf("%s lock: %v %v", kind, ok, err)
+	}
+	t.Cleanup(func() { l.Unlock() })
+}
+
+// A start that found adb refused leaves its setup marker behind. The instance still reads as running after that.
+func TestInfoWithoutADBAfterFailedStart(t *testing.T) {
+	m, i, _ := channelInstance(t)
+	q := win.Process{PID: 4242, Created: filetimeOf(time.Now().Add(-time.Minute))}
+	withVar(t, &qemuScan, func([]int) map[int]win.Process { return map[int]win.Process{i: q} })
+	withVar(t, &statusBooted, func(*Manager, context.Context, int) (bool, bool) { return false, false })
+	asked := 0
+	withVar(t, &askGuest, func(context.Context, string) (guestctl.State, error) {
+		asked++
+		return guestctl.State{Booted: true, Known: true}, nil
+	})
+	log := filepath.Join(t.TempDir(), "engine.log")
+	writeTestFile(t, log, "INFO | starting\n")
+	if err := m.writeSetupMarker(i, setupMarker{QemuPID: q.PID, QemuCreated: q.Created, LogFile: log,
+		ValidUntil: time.Now().Add(time.Hour).Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	info := func() InstanceInfo {
+		t.Helper()
+		in, err := m.Info(context.Background(), i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *in
+	}
+	if in := info(); in.Status != StatusStarting || in.Busy != "" || asked != 0 {
+		t.Errorf("the log does not say booted: %s %q, asked %d times", in.Status, in.Busy, asked)
+	}
+	writeTestFile(t, log, "INFO | starting\nWARNING | Boot completed in 7000 ms\n")
+	if in := info(); in.Status != StatusOnline || in.Busy != "" || !in.AdbUnavailable || in.AdbReady() || asked != 1 {
+		t.Errorf("booted: %s %q, asked %d times", in.Status, in.Busy, asked)
+	}
+	statusBooted = func(*Manager, context.Context, int) (bool, bool) { return true, true }
+	if in := info(); in.Status != StatusOnline || in.AdbUnavailable || !in.AdbReady() || asked != 1 {
+		t.Errorf("adb answers again: %s, asked %d times", in.Status, asked)
+	}
+}
+
+// askGuest over a real socket, with a guest that answers and one that does not.
+func TestAskGuest(t *testing.T) {
+	_, _, socket := channelInstance(t)
+	os.Remove(socket)
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Skipf("no Unix sockets here: %v", err)
+	}
+	defer l.Close()
+	var silent atomic.Bool
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			for in := bufio.NewScanner(conn); in.Scan(); {
+				if id, ok := strings.CutPrefix(in.Text(), guestctl.Status+" "); ok && !silent.Load() {
+					fmt.Fprintf(conn, "OK %s boot=1 ss=7 down=0 bootid=x\n", id)
+				}
+			}
+			conn.Close()
+		}
+	}()
+	if s, err := askGuest(context.Background(), socket); err != nil || !s.Up() || s.BootID != "x" {
+		t.Errorf("%+v %v", s, err)
+	}
+	silent.Store(true)
+	t0 := time.Now()
+	if s, err := askGuest(context.Background(), socket); err == nil || s != (guestctl.State{}) || time.Since(t0) > directProbe {
+		t.Errorf("a silent guest: %+v %v after %v", s, err, time.Since(t0))
+	}
+}
+
+// adb that never connects ends the wait with an error that says what works, long before the boot timeout. An instance
+// without the channel waits as it always did.
+func TestWaitBootWithoutADB(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		adopted  bool
+		channel  bool
+		state    guestctl.State
+		refused  bool
+		timeout  time.Duration
+		want     string
+		wantAsks bool
+	}{
+		{"launched", false, true, guestctl.State{Booted: true, Known: true}, false, time.Hour, "无法通过 adb 连接", true},
+		{"launched, the guest does not answer", false, true, guestctl.State{}, false, time.Hour, "无法通过 adb 连接", true},
+		{"adopted", true, true, guestctl.State{Booted: true, Known: true}, false, time.Hour, "无法通过 adb 连接", true},
+		{"adopted, shutting down", true, true, guestctl.State{Booted: true, Down: true, Known: true}, false, 1500 * time.Millisecond, "启动超时", true},
+		{"adopted, an older guest", true, true, guestctl.State{Booted: true}, false, 1500 * time.Millisecond, "启动超时", true},
+		{"no channel", false, false, guestctl.State{Booted: true, Known: true}, false, 1500 * time.Millisecond, "启动超时", false},
+		{"adb refused", false, true, guestctl.State{Booted: true, Known: true}, true, time.Hour, "拒绝管理器连接", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, i, socket := channelInstance(t)
+			if !c.channel {
+				os.Remove(socket)
+			}
+			q, _ := startSleeper(t)
+			newUnauthFakes(t, q)
+			withVar(t, &nextADBAfterBootWait, 400*time.Millisecond)
+			withVar(t, &waitBootUnauthorized, func(context.Context, *Manager, int) bool { return c.refused })
+			asked := 0
+			withVar(t, &askGuest, func(context.Context, string) (guestctl.State, error) { asked++; return c.state, nil })
+			log := filepath.Join(t.TempDir(), "engine.log")
+			report := emuboot.NewPackagedBootReport(log)
+			writeTestFile(t, log, "WARNING | Boot completed in 7000 ms\n")
+			launched, adopted := &q, (*host.Process)(nil)
+			if c.adopted {
+				launched, adopted, report = nil, &q, nil
+			}
+			t0 := time.Now()
+			_, err := m.waitBoot(context.Background(), i, c.timeout, launched, adopted, log, &progressor{}, nil, nil, nil, report)
+			if errs.CodeOf(err) != errs.Timeout || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("got %v, want %q", err, c.want)
+			}
+			if time.Since(t0) > 30*time.Second || (asked > 0) != c.wantAsks {
+				t.Errorf("took %v, asked %d times", time.Since(t0), asked)
+			}
+		})
 	}
 }
 
