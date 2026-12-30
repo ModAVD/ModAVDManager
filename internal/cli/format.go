@@ -285,6 +285,9 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 	if runtime.GOOS == "windows" {
 		kv("老板键", bossKeyText(in.BossKey))
 	}
+	if in.AdbUnavailable {
+		kv("adb 状态", adbUnavailableText)
+	}
 	kv("adb 地址", in.AdbAddress)
 	kv("序列号", in.Serial+"（私有 adb server 上）")
 	kv("端口", fmt.Sprintf("控制台 %d，adb %d，gRPC %d", in.Ports.Console, in.Ports.Adb, in.Ports.Grpc))
@@ -439,8 +442,13 @@ func bossKeyText(key string) string {
 	return key
 }
 
+const adbUnavailableText = "无法连接，安卓仍在运行，画面、触摸和窗口可以照常使用"
+
 func formatStatus(w io.Writer, s *StatusResult) {
 	fmt.Fprintf(w, "实例 %d：%s\n", s.Index, statusDetail(s.Status, s.CreationProgress, s.PID, "", s.Busy))
+	if s.AdbUnavailable {
+		fmt.Fprintf(w, "adb 状态：%s\n", adbUnavailableText)
+	}
 	if s.NextAppRoot != nil {
 		formatAppRoot(w, s.NextAppRoot)
 	}

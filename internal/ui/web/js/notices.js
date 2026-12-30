@@ -3,7 +3,8 @@
 //
 //   1 wrong   a start, a creation or a task failed; components are missing; the back end does not answer. Stays until it
 //             is dealt with or 知道了 is clicked.
-//   2 ask     a drive is nearly full, no graphics acceleration, an instance that stopped answering. Yellow, said once.
+//   2 ask     a drive is nearly full, no graphics acceleration, an instance that stopped answering or that adb does not
+//             reach. Yellow, said once.
 //   3 now     a shutdown that can still be canceled, a phone that asks to be let in. Gone when its time is up.
 //   4 done    what the user asked for is finished (tell). A few seconds, longer when there is something to click.
 //   5 doing   starting, creating, shutting down, tasks: as long as they take, with the step they are at.
@@ -221,6 +222,10 @@ export function collect(does, now = Date.now()) {
       const step = FULLER.find((n) => inst.data_space.host_free_bytes < n * 2 ** 30);
       once(step ? key + ':' + step : key, { title: low.title, text: low.text, acts: [act('usage', T.strip.usage, does.usage)] }, 'ask', 'ask', step ? driveKeys(key, step) : []);
     }
+    // Android runs, only adb does not reach it
+    if (lasts(cutOff, index, inst.status === 'online' && inst.adb_unavailable === true && !v.kind, now)) {
+      once(`${index}:adb:${inst.started_at || ''}`, { inst: index, title: label(inst), word: T.strip.noAdb, text: T.strip.noAdbWhy });
+    }
     if (inst.status === 'online' && inst.software_renderer && !inst.renderer_stale && !softwareSetting(inst)) {
       const soft = `${index}:soft:${inst.started_at || ''}`;
       once(soft, { inst: index, title: label(inst), word: T.strip.soft, tail: T.strip.softTail, text: T.strip.softWhy, acts: [act('got' + soft, T.act.got, () => hush(soft))], got: null });
@@ -311,11 +316,14 @@ function latestTries() {
 // index -> since when it has been going down by itself. A closed window or a shutdown in Android looks the same for some
 // seconds (InstanceInfo.closing_itself); only what lasts longer hangs.
 const going = new Map();
+// index -> since when adb does not reach it (InstanceInfo.adb_unavailable). It may only be connecting again.
+const cutOff = new Map();
 const HANGS_MS = 12000;
-function hangs(inst, v, now) {
-  if (inst.closing_itself !== true || v.kind) return void going.delete(inst.index);
-  if (!going.has(inst.index)) going.set(inst.index, now);
-  return now - going.get(inst.index) > HANGS_MS;
+const hangs = (inst, v, now) => lasts(going, inst.index, inst.closing_itself === true && !v.kind, now);
+function lasts(since, index, is, now) {
+  if (!is) return void since.delete(index);
+  if (!since.has(index)) since.set(index, now);
+  return now - since.get(index) > HANGS_MS;
 }
 
 // The event stream is down. For the first ten seconds only that it is being connected again; after that what is shown may

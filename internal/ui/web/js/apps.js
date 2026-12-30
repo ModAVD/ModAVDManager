@@ -30,7 +30,7 @@ function listOf(i) {
 // (appsChanged) and once in every boot: after a start from the command line the back end reads the apps when it is asked.
 export function needApps(inst) {
   const i = inst.index;
-  const boot = inst.status === 'online' && !inst.busy ? inst.started_at_ms || inst.started_at || '' : null;
+  const boot = inst.status === 'online' && !inst.busy && !inst.adb_unavailable ? inst.started_at_ms || inst.started_at || '' : null;
   const list = listOf(i);
   if (list.asking || Date.now() < list.next || !(list.old || (boot != null && boot !== list.boot))) return;
   void load(i, list, boot);

@@ -339,7 +339,8 @@ func init() {
 				"busy 是另一个 modavd 正在开机（starting）或关机（stopping）它，它自己在关（关了窗口、安卓里关机）也报 stopping；新建中 creation_progress 是做完的百分比（0–100，按做完的步骤算）。" +
 				"online 是安卓开完、并且这次开机后的设置也做完了；中间这段 status 仍是 starting，setup_step 是在做哪一步，setup_progress 是做完的百分比（0–100，按做完的步骤算）。" +
 				"最多等到开机设置开始后 60 秒，到点就报 online（setup_unfinished 是还在做的那一步）；没有 modavd 在做设置的实例（别的工具拉起的，或做设置的那次启动被取消、被结束了），安卓开完就是 online。" +
-				"脚本和工具等 status 是 online 再操作，或者直接用 start（它返回就是准备好了）。",
+				"脚本和工具等 status 是 online 再操作，或者直接用 start（它返回就是准备好了）。" +
+				"adb_unavailable 是 true 表示安卓在运行、但 adb 连不上：画面、触摸和窗口能用，要靠 adb 的操作会失败。",
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			run: runStatus, human: humanOf(formatStatus),
 		},
@@ -747,17 +748,19 @@ func humanOf[T any](f func(io.Writer, *T)) func(io.Writer, any) {
 
 // StatusResult is the `status` subset of emu.InstanceInfo (same JSON names and engine-specific fields).
 type StatusResult struct {
-	Index         int        `json:"index"`
-	Name          string     `json:"name"`
-	Status        emu.Status `json:"status"`
-	Running       bool       `json:"running"`
-	Booted        bool       `json:"booted"`
-	Window        bool       `json:"window"` // emu.InstanceInfo.Window
-	Busy          string     `json:"busy"`
-	PID           int        `json:"pid"`
-	Creation      string     `json:"creation"`
-	CreationError string     `json:"creation_error"`
-	CreationLog   string     `json:"creation_log"`
+	Index   int        `json:"index"`
+	Name    string     `json:"name"`
+	Status  emu.Status `json:"status"`
+	Running bool       `json:"running"`
+	Booted  bool       `json:"booted"`
+	// AdbUnavailable: emu.InstanceInfo.AdbUnavailable
+	AdbUnavailable bool   `json:"adb_unavailable,omitempty"`
+	Window         bool   `json:"window"` // emu.InstanceInfo.Window
+	Busy           string `json:"busy"`
+	PID            int    `json:"pid"`
+	Creation       string `json:"creation"`
+	CreationError  string `json:"creation_error"`
+	CreationLog    string `json:"creation_log"`
 	// CreationProgress: 0–100 while status is creating (emu.InstanceInfo.CreationProgress)
 	CreationProgress int `json:"creation_progress"`
 	// SetupStep, SetupProgress, SetupUnfinished: emu.InstanceInfo's, the after-boot setup behind starting / online
@@ -1212,7 +1215,7 @@ func intPtrOpt(inv *invocation, name string) *int {
 }
 
 func statusOf(in *emu.InstanceInfo) *StatusResult {
-	return &StatusResult{Index: in.Index, Name: in.Name, Status: in.Status, Running: in.Running, Booted: in.Booted, Window: in.Window,
+	return &StatusResult{Index: in.Index, Name: in.Name, Status: in.Status, Running: in.Running, Booted: in.Booted, AdbUnavailable: in.AdbUnavailable, Window: in.Window,
 		Busy: in.Busy, PID: in.PID, Creation: in.Creation, CreationError: in.CreationError, CreationLog: in.CreationLog,
 		CreationProgress: in.CreationProgress, SetupStep: in.SetupStep, SetupProgress: in.SetupProgress,
 		SetupUnfinished: in.SetupUnfinished, Serial: in.Serial, AdbAddress: in.AdbAddress, Ports: in.Ports, DataSpace: in.DataSpace,

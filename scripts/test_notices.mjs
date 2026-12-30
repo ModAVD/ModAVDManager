@@ -476,6 +476,24 @@ test('software rendering is news only where the driver is to blame', () => {
   }
 });
 
+test('Android runs but adb does not reach it: said once it lasts', () => {
+  const now = Date.now();
+  const cut = online(1, '主号', { adb_unavailable: true });
+  show(cut);
+  assert.deepEqual(all(now), []);
+  assert.deepEqual(all(now + 11000), []);
+  const later = now + 13000;
+  const [x, ...more] = all(later);
+  assert.deepEqual(more, []);
+  assert.deepEqual(says(x), ['ask', '主号', '无法打开和安装应用']);
+  show(online(1, '主号')); // adb is back
+  assert.deepEqual(all(later), []);
+  show(cut);
+  assert.deepEqual(all(later), [], 'the time begins anew');
+  press(all(later + 13000)[0], '知道了');
+  assert.deepEqual(all(later + 13000), []);
+});
+
 test('what keeps this computer from starting anything', () => {
   const item = (id) => ({ id, blocking: true, ok: false, reason: id + ' 不行', advice: '办法' });
   S.check = { ready: false, items: [item('components'), item('acceleration')], engine_checks: [{ kind: 'next', ready: false, missing: ['system-image'] }] };

@@ -209,7 +209,8 @@ func toolDefs(caps toolCaps) []*toolDef {
 				"starting / online), adb serial and address, ports, diagnostics logging state and the options of its next boot. "+
 				"online means Android has booted and the setup after that boot is done; until then the status is starting, with "+
 				"setup_step and setup_progress (0-100); at most 60 s after the setup began it reads online anyway "+
-				"(setup_unfinished names the step still running). Wait for online before working on an instance.",
+				"(setup_unfinished names the step still running). Wait for online before working on an instance. "+
+				"adb_unavailable=true means Android runs but adb does not reach it: shell, install and launch fail then.",
 			readOnly(), reflect.TypeFor[emu.ListResult](), nil,
 			func(ctx context.Context, b backend, a args, _ func(emu.Progress)) (any, error) {
 				return b.List(ctx)

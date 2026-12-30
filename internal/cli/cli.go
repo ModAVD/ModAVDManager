@@ -10,7 +10,7 @@
 //	list                                                  emu.ListResult
 //	info <i>                                              emu.InstanceInfo
 //	layer-fps <i>                                         emu.LayerFPSResult (one foreground layer, about 3 seconds)
-//	status <i>                                            StatusResult {index,name,status,running,booted,window,busy,pid,creation,creation_error,creation_log,creation_progress,setup_step,setup_progress,setup_unfinished,serial,adb_address,ports,data_space}
+//	status <i>                                            StatusResult {index,name,status,running,booted,adb_unavailable?,window,busy,pid,creation,creation_error,creation_log,creation_progress,setup_step,setup_progress,setup_unfinished,serial,adb_address,ports,data_space}
 //	create [--index N] [--title T] [--memory M] [--cpu N] [--data-gb auto|N] [--fps F]   emu.InstanceInfo
 //	set <i> [--title T] [--memory M] [--cpu N] [--fps F]  emu.UpdateResult (at least one option)
 //	proxy <i> [on|off] [--server URL|auto | --clear] [--add P] [--remove P] [--apps P]   emu.AppProxyResult
@@ -135,6 +135,8 @@
 // goes on, and setup_unfinished names the step still running ("" otherwise). A qemu that no start sets up (started
 // by another tool, or by a start that was cancelled or killed) is online once Android has booted. A script waits for
 // status "online" before it works on the instance, or calls start, which returns when the instance is ready.
+// adb_unavailable (left out otherwise) says that Android runs while adb does not reach it: online all the same, but only
+// what does not need adb works.
 //
 // Hidden subcommands, routed before any flag parsing or root lookup: __spawn (host.SpawnHelperMain, the helper of
 // host.StartOrphan), __vkprobe (emu.RunVulkanProbe, the Vulkan probe child process) and __bootwatch

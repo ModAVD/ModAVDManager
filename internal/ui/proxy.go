@@ -512,13 +512,15 @@ func (s *server) handleProxyPackages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A recent list that says it is not booted saves an adb call (pm needs Android up anyway).
-	if in, ok := s.hub.cachedInstance(i, statusMaxAge); ok && !in.Booted {
+	if in, ok := s.hub.cachedInstance(i, statusMaxAge); ok && !in.AdbReady() {
 		if pkgs, found := s.savedProxyPackages(i); found {
 			writeJSON(w, http.StatusOK, packageList{Packages: pkgs, Cached: true})
 			return
 		}
-		writeError(w, notRunning(i))
-		return
+		if !in.Booted {
+			writeError(w, notRunning(i))
+			return
+		}
 	}
 	res, err := s.mgr.Shell(r.Context(), i, packagesCmd, packagesWait)
 	if err != nil {

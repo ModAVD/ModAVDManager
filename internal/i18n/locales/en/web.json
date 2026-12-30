@@ -898,6 +898,8 @@
   "安卓系统已停止响应。可以继续等待；强制关机可能丢失最近几秒的数据。": "Android has stopped responding. You can keep waiting; a force stop may lose the last few seconds of data.",
   "安卓系统已停止响应，可以继续等待": "Android has stopped responding. You can keep waiting",
   "安卓系统已重启": "Android restarted",
+  "无法打开和安装应用": "Apps cannot be opened or installed",
+  "安卓运行正常，但管理器无法连接（ADB）。画面和触摸可继续使用；要恢复连接，请关机后重新开机。": "Android is running, but the manager cannot connect to it (ADB). The screen and touch keep working; to restore the connection, shut the instance down and start it again.",
   "安卓系统未能在规定时间内启动。请重新开机；如果仍然失败，可以导出日志并反馈问题。": "Android did not start in time. Start the instance again; if it still fails, export the logs and report the problem.",
   "安卓系统未能在规定时间内启动。请重新开机；如果仍然失败，可以反馈问题。": "Android did not start in time. Start the instance again; if it still fails, report the problem.",
   "安卓系统未能在规定时间内启动，模拟器仍在运行。可以重试，或先关机再开机。": "Android did not start in time, but the emulator is still running. Retry, or shut the instance down and start it again.",

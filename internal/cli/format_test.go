@@ -561,3 +561,19 @@ func TestCreateProgressLoggerKeepsBootTransitionAtInfo(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatADBUnavailable(t *testing.T) {
+	in := sampleInstance(3)
+	in.Status, in.Running, in.Booted = emu.StatusOnline, true, true
+	for _, cut := range []bool{false, true} {
+		in.AdbUnavailable = cut
+		var info, status bytes.Buffer
+		formatInfo(&info, &in)
+		formatStatus(&status, statusOf(&in))
+		for _, out := range []string{info.String(), status.String()} {
+			if strings.Contains(out, "adb 状态：无法连接") != cut || !strings.Contains(out, "运行中") {
+				t.Errorf("adb unavailable %v:\n%s", cut, out)
+			}
+		}
+	}
+}

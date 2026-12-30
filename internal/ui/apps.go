@@ -200,7 +200,7 @@ func (s *server) handleApps(w http.ResponseWriter, r *http.Request) {
 		}
 		in = *info
 	}
-	if in.Status == emu.StatusOnline && in.Busy == "" {
+	if in.Status == emu.StatusOnline && in.Busy == "" && !in.AdbUnavailable {
 		s.ensureApps(in, r.URL.Query().Get("fresh") == "1")
 	}
 	// before the list is loaded: "not reading" then means that it has what every earlier reading found

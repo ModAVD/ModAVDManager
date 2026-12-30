@@ -464,3 +464,28 @@ func TestE25R2PendingMarkEvenWhenSavedOff(t *testing.T) {
 		}
 	}
 }
+
+// Android runs but adb does not reach it: the lists are what they were, and no command is sent that cannot get through.
+func TestAppListsWithoutADB(t *testing.T) {
+	h := newHarness(t, nil)
+	seedInstanceMeta(t, h, 3)
+	if err := h.s.persistProxyPackages(context.Background(), 3, []appPackage{{Package: "a.b", UID: 10100}}); err != nil {
+		t.Fatal(err)
+	}
+	h.f.put(3, emu.StatusOnline)
+	h.f.mu.Lock()
+	in := h.f.instances[3]
+	in.AdbUnavailable = true
+	h.f.instances[3] = in
+	h.f.mu.Unlock()
+	expect(t, h.do("GET", "/api/instances", nil), 200, nil) // fills the hub's cache
+	var got packageList
+	expect(t, h.do("GET", "/api/instances/3/packages", nil), 200, &got)
+	h.apps("3")
+	h.s.apps.wg.Wait()
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if len(got.Packages) != 1 || !got.Cached || len(h.f.shells) != 0 {
+		t.Errorf("packages %+v, shells %v", got, h.f.shells)
+	}
+}
