@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,6 +36,7 @@ import (
 	"modavd/internal/pagestate"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
+	"modavd/internal/typing"
 )
 
 const testToken = "test-token-0123456789"
@@ -75,6 +77,8 @@ type fake struct {
 	shellOut    string
 	shellErr    error
 	typed       []string // "3 text"
+	touched     []string
+	touchErr    error
 	typeErr     error
 	// onShell, when set, answers Shell instead (called without the lock, so it may wait)
 	onShell  func(command string) (*emu.ShellResult, error)
@@ -109,6 +113,7 @@ type fake struct {
 
 	// RaiseWindow answers windows and raiseErr
 	raised   []int
+	hidden   []int
 	detached []int // Detach, which answers raiseErr
 	windows  int
 	raiseErr error
@@ -348,6 +353,10 @@ func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (
 		in.Config.NextTranslator = *req.NextTranslator
 		applied["next_translator"] = *req.NextTranslator
 	}
+	if req.GraphicsBackend != nil {
+		in.Config.GraphicsBackend = *req.GraphicsBackend
+		applied["graphics_backend"] = *req.GraphicsBackend
+	}
 	if req.DeviceProfile != nil {
 		in.Config.DeviceProfile = *req.DeviceProfile
 		applied["device_profile"] = *req.DeviceProfile
@@ -398,6 +407,17 @@ func (b fakeBackend) RaiseWindow(_ context.Context, i int) (*emu.WindowResult, e
 	defer b.f.mu.Unlock()
 	b.f.raised = append(b.f.raised, i)
 	return &emu.WindowResult{Index: i, Visible: true, Windows: b.f.windows}, b.f.raiseErr
+}
+
+func (b fakeBackend) SetWindowVisible(_ context.Context, i int, visible bool) (*emu.WindowResult, error) {
+	b.f.mu.Lock()
+	defer b.f.mu.Unlock()
+	if visible {
+		b.f.raised = append(b.f.raised, i)
+	} else {
+		b.f.hidden = append(b.f.hidden, i)
+	}
+	return &emu.WindowResult{Index: i, Visible: visible, Windows: b.f.windows}, b.f.raiseErr
 }
 
 func (b fakeBackend) Detach(_ context.Context, i int) (*emu.WindowResult, error) {
@@ -590,11 +610,30 @@ func (b fakeBackend) Shell(ctx context.Context, i int, command string, timeout t
 	return &emu.ShellResult{ExitCode: b.f.shellCode, Output: b.f.shellOut}, nil
 }
 
-func (b fakeBackend) TypeText(_ context.Context, i int, text string) error {
+func (b fakeBackend) Type(_ context.Context, i int, ops []typing.Op) error {
 	b.f.mu.Lock()
 	defer b.f.mu.Unlock()
-	b.f.typed = append(b.f.typed, fmt.Sprintf("%d %s", i, text))
+	line := strconv.Itoa(i)
+	for _, op := range ops {
+		if line += " " + op.Text + op.Key; op.Times > 0 {
+			line += "×" + strconv.Itoa(op.Times)
+		}
+	}
+	b.f.typed = append(b.f.typed, line)
 	return b.f.typeErr
+}
+
+func (b fakeBackend) Touch(_ context.Context, i int, source string, fingers []emu.Finger) error {
+	b.f.mu.Lock()
+	defer b.f.mu.Unlock()
+	b.f.touched = append(b.f.touched, fmt.Sprintf("%d %s %v", i, source, fingers))
+	return b.f.touchErr
+}
+
+func (b fakeBackend) TypingDone(i int) {
+	b.f.mu.Lock()
+	defer b.f.mu.Unlock()
+	b.f.typed = append(b.f.typed, fmt.Sprintf("%d done", i))
 }
 
 func (b fakeBackend) AppProxy(ctx context.Context, i int) (*emu.AppProxyResult, error) {
@@ -669,6 +708,14 @@ func (b fakeBackend) InstallAPK(ctx context.Context, i int, apkPath string) (*em
 	b.f.installs = append(b.f.installs, fakeInstall{apkPath, string(data)})
 	b.f.mu.Unlock()
 	return &emu.InstallResult{Index: i, APK: apkPath, Package: "com.example", Output: "Success"}, nil
+}
+
+func (b fakeBackend) InstallNewAPK(ctx context.Context, i int, path, pkg string) (*emu.InstallResult, error) {
+	res, err := b.InstallAPK(ctx, i, path)
+	if err == nil {
+		res.Package = pkg
+	}
+	return res, err
 }
 
 // diskCall records one disk call and returns the injected error, if any.

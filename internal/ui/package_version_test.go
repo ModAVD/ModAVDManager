@@ -37,7 +37,7 @@ func TestInfoAndListDistinguishPackageFromManager(t *testing.T) {
 	saved := buildinfo.Version
 	t.Cleanup(func() { buildinfo.Version = saved })
 	buildinfo.Version = "1.0.0"
-	s := &server{mgr: managerBackend{emu.New(r, nil)}, hub: newHub()}
+	s := &server{root: r, mgr: managerBackend{emu.New(r, nil)}, hub: newHub()}
 	get := func(route string, handler http.HandlerFunc, dst any) {
 		t.Helper()
 		w := httptest.NewRecorder()

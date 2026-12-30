@@ -60,13 +60,18 @@ Keyboard codes are `KeyA` to `KeyZ`, `Digit0` to `Digit9`, `Enter`, `Space`, `Ta
 | `tap` | `point` and `durationMs` |
 | `hold` | `point` |
 | `swipe` | Distinct `from` and `to` points, and `durationMs` |
+| `swipeToCursor` | Fixed start `from` and `durationMs`. Omit `to`. Requires a `button` trigger. |
 | `sequence` | Tap sequence. Runs `steps` in order with a `button` trigger |
 | `joystick` | `center` and `radius`. Use with a `directional` trigger |
 | `ldPlayerJoystick` | `center` and `radius`. Use with a `directional` trigger. Preserves the touch movement and key release behavior of the default LDPlayer directional wheel. |
 | `systemKey` | `key` is `BACK` or `HOME` |
 | `guestKey` | The stored and reported key remains `ESCAPE`: Classic sends Android Escape (111); Next sends Android Back. Mode `pulse` sends one press and release. Mode `hold` follows the trigger and releases on cancellation. Overlapping holds keep the guest key pressed until the last trigger is released. A pulse during a hold releases the guest key immediately. Releasing the original triggers later sends no second release. Use an unmodified keyboard letter, top-row digit or Space. |
 
-Points are two-element arrays `[x, y]` with values from 0 to 1 across the content area. The joystick radius is a fraction of the shorter content edge, greater than 0 and at most 0.5. The full circle must fit in the reference viewport. Durations are whole milliseconds from 1 through 10000. An isolated modifier tap supports one-shot actions. An immediate modifier hold requires `hold` and conflicts with any combination using that modifier. Windows-reserved combinations are invalid.
+Points are two-element arrays `[x, y]` with values from 0 to 1 across the content area. The joystick radius is a fraction of the shorter content edge, greater than 0 and at most 0.5. The full circle must fit in the reference viewport. Durations are whole milliseconds from 1 through 10000. An isolated modifier tap supports `tap`, `swipe` and `systemKey`. An immediate modifier hold requires `hold` and conflicts with any combination using that modifier. Windows-reserved combinations are invalid.
+
+**Swipe to cursor** samples the cursor position in the Android display once when the main key or mouse button goes down. The touch moves from `from` to that point and lifts automatically, even if the mouse moves. A cursor outside the display, over a black bar or at the start point produces no touch. Modifiers can accompany the trigger but cannot trigger the action alone. An example action is `{"type":"swipeToCursor","from":[0.25,0.5],"durationMs":250}`.
+
+This action works in v1 and v2 profiles. Macro steps do not support it. Adding, changing or enabling a profile that uses it requires a paired Windows Next window reporting `protocol=1`, `source=live` and `runtime`, with both `keymap.v1` and `swipeToCursor.v1` in both `execute` and `edit`. Exporting and disabling the profile remain available offline.
 
 You can create a tap sequence in the Windows emulator’s keymap editor or import a profile that contains one. A tap sequence has 1 to 64 steps, at least one `tap`, and a total duration of up to 60000 milliseconds. A `tap` step has `type`, `point`, and `durationMs`. A `wait` step has `type` and `durationMs`. Pressing the trigger button starts the sequence once. The sequence continues after release. Auto-repeat and another press of the same button during the sequence have no effect. Losing focus, pausing, using the emergency stop, reloading, opening the editor, or changing the viewport cancels the sequence. If a tap cannot start because all touch points are in use, the window shows “No free touch point” and skips the rest of that run. Earlier taps have already been released. To enable a profile containing tap sequences, use a Windows build of ModAVD with `sequence` support. Older managers reject instance documents and exchange files that contain `sequence`.
 
@@ -89,7 +94,7 @@ The upgrade saves `modavd-keymap.json.v1-rN.json` beside the document, where N i
 
 After a rollback, go to **Key mapping → Macros → Macro editor → Recover from backup…** and choose the backup and macros you want. The manager adds independent copies to the draft and keeps your current profiles and bindings. You can preview or export them offline. Saving to a v1 instance still requires a compatible window and confirmation to back up and upgrade. On the command line, list revisions with `macro-backups`, retrieve the macros with `export`, and pass the result to `import` if needed. Profiles export in v1 format when the library is empty.
 
-If the backup enabled a guest Esc binding and the window cannot confirm Android Back support, cancel and retry with the matching window open or choose **Turn off and restore** (`--disable-mapping` on the command line). This preserves profiles and bindings, clears the active selection and keeps mapping off even after undoing a replacement. Enabling the binding again still requires a compatible window.
+If the window cannot confirm support for a guest Esc or **Swipe to cursor** binding in the backup, cancel and retry with the matching window open or choose **Turn off and restore** (`--disable-mapping` on the command line). This preserves profiles and bindings, clears the active selection and keeps mapping off even after undoing a replacement. Enabling the binding again still requires a compatible window.
 
 ## Vendor import
 
@@ -145,7 +150,7 @@ After downgrading the emulator, select a compatible profile or choose **Disabled
 To downgrade the manager itself, first prepare each affected instance. The older CLI validates every profile in the document, including inactive profiles and the replacement backup.
 
 1. With the newer CLI, save the full output of `keymap get <i>` as a separate UTF-8 JSON file, including any `replacementBackup`. Use `keymap export <i> [--profile ID]` to keep separate exchange copies of profiles as needed.
-2. In a copy of the full document, remove all `guestKey` bindings or their profiles and remove `replacementBackup`. Select a compatible profile, or set `activeProfileId` to an empty string and `enabled` to `false`. Pass the copy on standard input to the older CLI’s `keymap validate`.
+2. In a copy of the full document, remove bindings the older version does not support (such as `guestKey` or `swipeToCursor`) or their profiles and remove `replacementBackup`. Select a compatible profile, or set `activeProfileId` to an empty string and `enabled` to `false`. Pass the copy on standard input to the older CLI’s `keymap validate`.
 3. Pass the validated copy to the newer CLI’s `keymap save <i> --expect-revision N`, using the draft’s `revision` for N. Read the saved result with the newer `keymap get <i>` and verify it with the older `keymap validate` before switching Managers.
 
 In the CLI, pass the source file on standard input. Without an instance number, `preview-import` uses the portable set of actions. With an instance, it checks the running window or, for a stopped instance, the component selected for the next launch. Inspect the result with `keymap capabilities <i>`. Import the same source with the same options and use the instance preview’s `candidateHash` for `CANDIDATE`. If a component change alters the candidate, preview again. On Next, preview again even if you only changed an omitted row or reopened the window. The Manager wizard passes this hash automatically. A CLI vendor import without `--candidate-hash` uses the portable actions only.

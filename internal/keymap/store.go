@@ -63,11 +63,11 @@ func (o WriteOptions) Save(ctx context.Context, r *root.Root, index int, expecte
 			return invalid("schemaVersion", "请先确认升级到 v2，回退请使用恢复操作")
 		}
 		next.V1BackupRevision = doc.V1BackupRevision
-		// On explicit disable, let the next window start without an Escape
+		// On explicit disable, let the next window start without a gated
 		// selection and publish its own receipt. Keep the profile. Replace
 		// disables automatically and needs the selection for undo.
 		i := findProfile(next.Profiles, next.ActiveProfileID)
-		if !next.Enabled && i >= 0 && requiresGuestKey(next.Profiles[i]) {
+		if !next.Enabled && i >= 0 && requiresWindowFeature(next.Profiles[i]) {
 			if kind, ok := engine.Of(r.InstanceMeta(index)); ok && kind == engine.Next {
 				next.ActiveProfileID = ""
 			}
@@ -131,7 +131,7 @@ func (o WriteOptions) Replace(ctx context.Context, r *root.Root, index int, expe
 		doc.Profiles[i] = next
 		if doc.ActiveProfileID == profileID {
 			doc.Enabled = false
-			if kind, ok := engine.Of(r.InstanceMeta(index)); ok && kind == engine.Next && requiresGuestKey(next) {
+			if kind, ok := engine.Of(r.InstanceMeta(index)); ok && kind == engine.Next && requiresWindowFeature(next) {
 				// Reopening can now obtain a fresh live receipt before undo
 				// restores the prior selection and enabled state.
 				doc.ReplacementBackup.ActiveProfileID = doc.ActiveProfileID
@@ -235,6 +235,14 @@ func requiresGuestKey(p Profile) bool {
 	return slices.ContainsFunc(p.Bindings, func(b Binding) bool { return b.Action.Type == "guestKey" })
 }
 
+func (p Profile) usesCursorSwipe() bool {
+	return slices.ContainsFunc(p.Bindings, func(b Binding) bool { return b.Action.Type == swipeToCursorAction })
+}
+
+func requiresWindowFeature(p Profile) bool {
+	return requiresGuestKey(p) || p.usesCursorSwipe()
+}
+
 func (p Profile) supportsGuestKeys(supported func(string) bool) bool {
 	for _, b := range p.Bindings {
 		if b.Action.Type == "guestKey" && !supported(b.Action.Key) {
@@ -244,13 +252,13 @@ func (p Profile) supportsGuestKeys(supported func(string) bool) bool {
 	return true
 }
 
-func documentRequiresGuestKey(d Document) bool {
-	return slices.ContainsFunc(d.Profiles, requiresGuestKey) || d.ReplacementBackup != nil && requiresGuestKey(d.ReplacementBackup.Profile)
+func documentRequiresWindowFeature(d Document) bool {
+	return slices.ContainsFunc(d.Profiles, requiresWindowFeature) || d.ReplacementBackup != nil && requiresWindowFeature(d.ReplacementBackup.Profile)
 }
 
 // On downgrade keep unsupported profiles available for export. They must match
 // the stored profiles, even when the draft disables mapping in the same write.
-func (c Capabilities) checkGuestKeyWrite(before Document, after *Document, kind engine.Kind) error {
+func (c Capabilities) checkFeatureWrite(before Document, after *Document, kind engine.Kind) error {
 	// Only RestoreV1 can cross this boundary. A validated snapshot may
 	// contain profiles since edited or removed in v2. Keeping them dormant
 	// is safe even offline. A later activation is a normal v1 write.
@@ -258,36 +266,48 @@ func (c Capabilities) checkGuestKeyWrite(before Document, after *Document, kind 
 	if restore && !after.Enabled && after.ActiveProfileID == "" {
 		return nil
 	}
-	unsupported := func() error {
-		if restore {
-			return errs.WithDetail(errs.New(errs.NotReady, "当前窗口无法确认备份中的 Android 返回操作").
-				WithAdvice("请打开配套的新引擎窗口后重试，或停用映射并恢复（命令行加 --disable-mapping）"), errs.Reason, "restore_requires_disable")
-		}
-		if kind == engine.Next {
+	canSwipe := c.canSaveCursorSwipe()
+	check := func(p Profile) error {
+		var problem *errs.Error
+		switch {
+		case !canSwipe && p.usesCursorSwipe():
+			problem = errs.New(errs.NotReady, "当前窗口未确认支持滑动到鼠标位置，请打开配套的新引擎窗口后重试")
+		case p.supportsGuestKeys(c.canSaveGuestKey):
+			return nil
+		case restore:
+			problem = errs.New(errs.NotReady, "当前窗口无法确认备份中的 Android 返回操作")
+		case kind == engine.Next:
 			return errs.New(errs.NotReady, "当前窗口组件未确认支持执行和编辑 Android 返回，无法保存该方案")
+		default:
+			return errs.New(errs.NotReady, "当前窗口组件未确认支持执行和编辑客体 Escape，无法保存该方案")
 		}
-		return errs.New(errs.NotReady, "当前窗口组件未确认支持执行和编辑客体 Escape，无法保存该方案")
+		if restore {
+			problem.WithAdvice("请打开配套的新引擎窗口后重试，或停用映射并恢复（命令行加 --disable-mapping）")
+			return errs.WithDetail(problem, errs.Reason, "restore_requires_disable")
+		}
+		return problem
 	}
 	for _, p := range after.Profiles {
-		if p.supportsGuestKeys(c.canSaveGuestKey) {
+		err := check(p)
+		if err == nil {
 			continue
 		}
 		i := findProfile(before.Profiles, p.ID)
 		if i < 0 || !reflect.DeepEqual(p, before.Profiles[i]) {
-			return unsupported()
+			return err
 		}
 		if p.ID == after.ActiveProfileID {
 			if after.Enabled {
-				return unsupported()
+				return err
 			}
 			// A disabled selection would still be parsed by an older window.
 			after.ActiveProfileID = ""
 		}
 	}
-	if b := after.ReplacementBackup; b != nil && !b.Profile.supportsGuestKeys(c.canSaveGuestKey) {
+	if b := after.ReplacementBackup; b != nil {
 		i := findProfile(before.Profiles, b.Profile.ID)
 		if i < 0 || !reflect.DeepEqual(before.Profiles[i], b.Profile) {
-			return unsupported()
+			return check(b.Profile)
 		}
 	}
 	return nil
@@ -328,7 +348,7 @@ func update(ctx context.Context, r *root.Root, index int, expected int64, change
 	if err := doc.validate(); err != nil {
 		return Document{}, err
 	}
-	if documentRequiresGuestKey(doc) || doc.SchemaVersion == MacroVersion {
+	if documentRequiresWindowFeature(doc) || doc.SchemaVersion == MacroVersion {
 		caps, err := CapabilitiesFor(r, index)
 		if err != nil {
 			return Document{}, err
@@ -342,7 +362,7 @@ func update(ctx context.Context, r *root.Root, index int, expected int64, change
 				return Document{}, errs.New(errs.NotReady, "请打开支持单次宏的新引擎窗口，再重新加载方案")
 			}
 		}
-		if err := caps.checkGuestKeyWrite(prior, &doc, kind); err != nil {
+		if err := caps.checkFeatureWrite(prior, &doc, kind); err != nil {
 			return Document{}, err
 		}
 	}

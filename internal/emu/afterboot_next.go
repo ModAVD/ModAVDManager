@@ -153,7 +153,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		if mode == setupLaunched {
 			ksuService := m.ksuService()
 			ksuService.CheckBootModel(ctx, inst)
-			ksuService.CheckBootNames(ctx, inst)
+			ksuService.CheckBootNames(ctx, inst, settings)
 		}
 		r.nextServices = boot.services
 		if inst.Engine.Runtime().Process == engine.WindowsNextProcess {
@@ -218,7 +218,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		m.Log.Warnf("ModAVD 实例 %d linker64 符号名补丁挂没挂上不确定，这次开机按未确认处理；再运行一次 start 会重新核对", i)
 	}
 	if m.initialized(i) {
-		m.afterBootNextChecks(ctx, inst, mode, orientation, rooted)
+		m.afterBootNextChecks(ctx, inst, settings, mode, orientation, rooted)
 		// Buffer setup holds the instance config lock. Finish orientation
 		// and the other config writes before starting it alongside host IME.
 		if rooted && inst.NextPlay() && mode == setupLaunched && running &&
@@ -245,7 +245,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			Basic:               disableBluetooth,
 			DisablePreinstalled: disable,
 			Launcher:            func() string { return m.guestHome().Install(ctx, i, inst.Engine, rooted) },
-			Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, inst, mode) },
+			Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, inst, settings, mode) },
 		},
 		Check: func() error {
 			if err := ctxErr(ctx); err != nil {
@@ -264,7 +264,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			}
 			return true
 		},
-		GPUConfig:          func() string { return inst.Config.Value("hw.gpu.mode") },
+		GPUConfig:          func() string { return inst.GPUMode(settings) },
 		Orientation:        func() error { return m.setupOrientation(ctx, inst, orientation) },
 		Zone:               func() error { return m.applyZoneOnce(i, mode) },
 		Language:           func() error { return m.applyRegional(ctx, i, mode) },
@@ -371,12 +371,12 @@ const nextADBAuthExpiryCommand = "settings put global adb_allowed_connection_tim
 // (ModAVD/ModAVD#612) runs only on a boot this start launched, never on a
 // taken-over qemu (a guest reboot inside it included). Even an interrupted
 // setup can have a user app in front when a later start takes over.
-func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation string, rooted bool) {
+func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, mode bootSetup, orientation string, rooted bool) {
 	i := inst.Index
 	trace := bootTiming(ctx)
 	trace.Run("launcher-check", func() { m.guestHome().EnsureNext(ctx, inst, mode == setupLaunched, rooted) })
 	if mode == setupLaunched {
-		trace.Run("renderer-recheck", func() { m.guestTune().RecheckRenderer(ctx, inst) })
+		trace.Run("renderer-recheck", func() { m.guestTune().RecheckRenderer(ctx, inst, settings) })
 	}
 	if mode != setupAdopted {
 		rotate := trace.Begin("orientation")

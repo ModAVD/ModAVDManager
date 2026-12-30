@@ -7,7 +7,7 @@
 import { T } from './copy.js';
 import { api } from './api.js';
 import { carry } from './carry.js';
-import { S, instance, update } from './store.js';
+import { S, hostCan, instance, update } from './store.js';
 import { bootGate, bootGateFetch, bootGateHint } from './bootgate.js';
 import { defaultOf, DPI_OF } from './edits.js';
 import { defaultName, fmtMem } from './format.js';
@@ -92,7 +92,7 @@ export function obstacle() {
   if (d?.missing && d.missing.check === S.check) return fetchFirst(d.missing.ids, noVirt);
   if (!gate) return null;
   if (gate.missing?.length) return { kind: 'help', title: T.create.cant, text: bootGateHint(gate) };
-  if (noVirt) return { kind: 'help', title: T.strip.noVirt, text: T.create.virt };
+  if (noVirt && hostCan('windows_features')) return { kind: 'help', title: T.strip.noVirt, text: T.create.virt };
   const wrong = (S.check?.items || []).filter((x) => x.blocking && x.ok === false);
   return { kind: 'help', title: T.create.cant, text: wrong.flatMap((x) => [x.reason, x.advice]).filter(Boolean).join('\n') || bootGateHint(gate) };
 }

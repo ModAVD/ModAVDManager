@@ -1,4 +1,11 @@
 {
+  "FlutterUI 已经开着，不再打开新窗口": "FlutterUI is open already; no new window is opened",
+  "FlutterUI 没有启动，改用浏览器: %v": "FlutterUI did not start; using the browser: %v",
+  "已打开 FlutterUI": "Opened FlutterUI",
+  "没能改用浏览器: %v": "Could not switch to the browser: %v",
+  "没能确认新版: %v": "Could not confirm the new version: %v",
+  "更新没有完成": "The update did not finish",
+  "原来的版本已经恢复，但没能自动打开，请再打开一次管理器。": "The previous version is back but could not be opened automatically. Open the manager once more.",
   "--launch 要和 --start 一起用": "--launch must be used with --start",
   "ModAVD 根目录": "ModAVD root folder",
   "上次运行的管理器在 %s 崩溃，记录在 %s": "The manager that ran before crashed at %s; the record is in %s",

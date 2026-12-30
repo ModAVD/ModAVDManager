@@ -6,7 +6,7 @@
 modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 ```
 
-文中 `modavd` 在 Windows 整包中指 `.\tools\modavd.exe`，在 Linux 构建目录中指 `./modavd`。运行 `modavd help <命令>` 可查看当前构建与平台支持的参数。
+文中 `modavd` 在 Windows 整包中指 `.\tools\modavd.exe`，在 Linux 构建目录中指 `./modavd`。`modavd help` 只列当前构建与平台能用的命令，`modavd help <命令>` 查看它支持的参数。没有列出的命令仍可运行，会返回不支持的原因。
 
 快速跳转：[查询与帮助](#查询与帮助) · [实例生命周期](#实例生命周期) · [开关机和启动应用](#开关机和启动应用) · [应用与客体工具](#应用与客体工具) · [磁盘管理](#磁盘管理) · [检查与诊断](#检查与诊断) · [组件与更新](#组件与更新) · [机读输出与状态契约](#机读输出与状态契约) · [退出码与错误码](#退出码与错误码)
 
@@ -106,7 +106,8 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
                [--language host|preserve|语言] [--timezone host|preserve|IANA]
                [--diagnostics on|off] [--sound always|window|off]
                [--app-keepalive on|off] [--boss-key 组合|none]
-               [--next-translator auto|google|digitalis] [--device-profile ID]
+               [--next-translator auto|google|digitalis] [--graphics-backend vulkan|opengl]
+               [--show-window-fps on|off] [--smart-memory-optimization on|off] [--device-profile ID]
                [--frame-generation off|fsr|xess|dlss] [--frame-multiplier N]
                [--super-resolution off|1080p|1440p|2160p]
                [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]
@@ -115,11 +116,14 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | 参数 | 说明 |
 | --- | --- |
 | `--data-gb auto\|N` | 仅支持扩容，不缩盘，保留游戏数据。新引擎需关机且开启 KernelSU。详见[数据盘](instances.md#数据盘)。 |
-| `--sound` | `off`（默认）、`window`（仅带窗口开启）或 `always`（兼容旧值 `on`）。 |
+| `--sound` | `off`、`window`（仅带窗口开启，新实例默认）或 `always`（兼容旧值 `on`）。 |
 | `--app-keepalive` | `off`（默认，后台 60 秒结束第三方应用）或 `on`。 |
 | `--diagnostics` | 仅 Windows：`on` 或 `off`（立即生效，关闭会立即清理日志）。详见[诊断模式](manager.md#诊断模式)。 |
 | `--boss-key` | 仅 Windows：全局快捷键（如 `Ctrl+Alt+Shift+1`）或 `none`（立即生效）。详见[老板键](manager.md#老板键和托盘)。 |
 | `--next-translator` | Windows 和 Linux 新引擎的 ARM64 转译层，下次冷启动生效。默认值和要求见[高级设置](advanced.md#modavdtoml)。 |
+| `--graphics-backend` | 仅 Linux 新引擎的 Google Play 实例，需要硬件渲染：`vulkan`（默认）或 `opengl`，下次冷启动生效。`opengl` 会加载 KernelSU，允许客体 `adb shell` 使用 root。见[高级设置](advanced.md#modavdtoml)。 |
+| `--show-window-fps` | 仅 Windows 和 Linux 新引擎：`off`（默认）或 `on`，在窗口里显示 Android 帧率，重新打开窗口后生效。 |
+| `--smart-memory-optimization` | 仅 Windows 新引擎：`off`（默认）或 `on`，立即生效。减少内存占用，但游戏可能卡顿。 |
 | `--frame-generation`、`--frame-multiplier` | 测试功能，仅 Windows 新引擎：补帧和倍率（2–6，默认 2），重新打开窗口后生效。要先下载对应的[补帧组件](#components)。详见[补帧和超分辨率](manager.md#补帧和超分辨率测试)。 |
 | `--super-resolution` | 测试功能，仅 Windows 新引擎：将窗口中的画面放大到所选分辨率，重新打开窗口后生效。 |
 | `--device-profile` | 新引擎机型 ID；`default` 恢复系统机型。 |
@@ -142,7 +146,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 > [!NOTE]
 > 没有 `restart` 命令，重启时先执行 `stop`，再执行 `start`。
 >
-> macOS 默认仅支持无头运行。[绑定 NextDisplay](macos.md#独立窗口) 并通过签名校验后可用 `--window`、`window` 和 `play`。macOS 不支持 `stop --force`。
+> macOS 默认仅支持无头运行。[绑定 NextDisplay](macos.md#独立窗口) 并通过签名校验后可用 `--window` 和 `window`。macOS 不支持 `stop --force`。
 
 ### `start`
 
@@ -151,7 +155,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 **语法**：
 
 ```text
-modavd start <i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]]
+modavd start <i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]] [--wait]
 ```
 
 | 参数 | 默认值与说明 |
@@ -160,6 +164,7 @@ modavd start <i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch
 | `--timeout 秒` | 等待 Android 启动上限，默认 `300`。超时或 Ctrl+C 仅停止等待，模拟器继续运行；再次执行 `start` 可接管补完设置。 |
 | `--no-bridge` | 仅本次开机跳过自动安装执行桥。 |
 | `--launch <目标>` | 就绪后打开指定包名或 `包名/Activity`（仅限字母、数字、下划线和点，不支持 `$` 内部类），并等待其进入前台（最多 30 秒）。 |
+| `--wait` | 必须与 `--window`、`--launch` 同时指定，缺少时报退出码 `2`；不支持游戏会话的环境（包括 Windows）在开机前返回 `unsupported`（退出码 `4`）。 |
 
 **返回与退出码注意**：
 
@@ -174,23 +179,22 @@ modavd start 0 --window
 modavd start 0 --headless --launch com.hypergryph.arknights
 ```
 
-### `play`
+#### 带窗口游戏会话
 
-**用途**：带窗口启动游戏，可以一直等到游戏退出。支持 Linux x64 和 Apple Silicon macOS。
+在 Linux x64 的 X11/XWayland、已绑定 NextDisplay 的 Apple Silicon macOS 中，同时指定 `--window` 和 `--launch` 会先核对窗口并报告游戏会话。Windows 和无头启动应用的行为不变。
 
-**语法**：`modavd play <i> <包名[/Activity]> [--timeout 秒] [--wait]`
+旧写法 `modavd play <i> <包名[/Activity]> [--timeout 秒] [--wait]` 仍是 `start <i> --window --launch <包名[/Activity]>` 的兼容别名。
 
-- **窗口**：实例未开机时先开机，已在运行时打开或复用它的窗口。确认不了模拟器窗口时不启动应用，刚开机的实例会继续运行。
+- **窗口**：实例未开机时先开机，已在运行时打开或复用它的窗口。确认不了模拟器窗口时不启动应用，返回 `launch_failed`（退出码 `7`），刚开机的实例会继续运行。
   - Linux x64 需要 Fishtank，以及 X11 或 XWayland，见 [Linux x64 指南](linux.md#实例窗口和图形设置)。
   - macOS 须先[绑定 NextDisplay](macos.md#独立窗口)。
 - **启动结果**：应用到前台后，最多再等 5 秒检查游戏窗口是否已绘制。结果在 `data.game.window`，值为 `drawn`、`timeout` 或 `unavailable`。`drawn` 时游戏可能还在加载。
 - **`--wait`**：游戏连续 12 秒不在前台、主进程也不在时，才算退出。切到登录页但主进程仍在时会继续等待。按 Ctrl+C 只停止观察，游戏和模拟器继续运行。
-- **结束原因**：`data.game.end` 为 `exited`、`stopped`、`rebooted`、`disconnected` 或 `canceled`。启动期间模拟器退出或重启时退出码为 `7`，失去连接为 `6`，取消为 `8`。应用启动失败时与 `start --launch` 相同。
-
-**示例**：
+- **结束原因**：`data.game.end` 为 `exited`、`stopped`、`rebooted`、`disconnected` 或 `canceled`。启动期间模拟器退出或重启时退出码为 `7`，失去连接为 `6`，取消为 `8`。应用启动失败时，退出码和上面的 `--launch` 一样。
+- 同一台实例上，前一个命令还没打开游戏时，再次启动游戏会返回 `busy`（退出码 `5`）。
 
 ```sh
-./modavd play 3 com.example.game/.Main --wait
+./modavd start 3 --window --launch com.example.game/.Main --wait
 ```
 
 ### `launch`
@@ -204,7 +208,7 @@ modavd start 0 --headless --launch com.hypergryph.arknights
 
 ### `stop`
 
-**用途**：安全关机。前台有应用时先按 HOME 等待 2 秒保存，再执行 sync 与 Android 正常关机；失败时退回 sync + kill。
+**用途**：安全关机。前台有应用时先按 HOME 等待 2 秒保存，再执行 sync 与 Android 正常关机；失败时退回 sync + kill。Windows 新引擎的 Google Play 实例不靠 adb 也能做这几步（见 [`next_control`](advanced.md)）。
 
 **语法**：
 
@@ -219,7 +223,7 @@ modavd stop --all [--force]
 | `--cancel-create` | 允许中断正在创建的实例（默认拒绝，`--force` 也不能绕过）。 |
 | `--all` | 关闭全部运行中与新建中的实例（自动标记 `interrupted_create: true`）。部分失败时 JSON 信封仍为 `ok: true` 并附带 `results` 与 `failed`，退出码取首个失败项。 |
 
-结果中的 `adb_state` 会报告关机前私有 ADB server 中该实例的状态（`device`、`registered`、`recovered`、`offline`、`unknown`、`not_found`、`server_down`）。
+结果中的 `adb_state` 会报告关机前私有 ADB server 中该实例的状态（`device`、`registered`、`recovered`、`offline`、`unknown`、`not_found`、`server_down`）。`system_crashed` 为 `true` 表示关机途中安卓的系统进程崩溃了：数据盘已正常关闭，但系统最后要保存的内容可能不完整。
 
 ## 应用与客体工具
 
@@ -227,8 +231,8 @@ modavd stop --all [--force]
 
 | 命令 | 语法 | 说明 |
 | --- | --- | --- |
-| `window` | `modavd window <i> show\|hide\|detach` | 显示或隐藏带窗口运行实例的窗口（无头经典实例无窗口；新引擎 `show` 会按需拉起窗口程序）。`detach` 关闭新引擎实例的窗口，实例不关机，继续无头运行。 |
-| `install` | `modavd install <i> <apk>` | 执行 `adb install -r` 安装或覆盖更新 APK（最长等待 `900` 秒）。 |
+| `window` | `modavd window <i> show\|hide\|detach` | 显示或隐藏带窗口运行实例的窗口（无头经典实例无窗口；新引擎 `show` 会按需拉起窗口程序）。`detach` 关闭新引擎实例的窗口，实例不关机，继续无头运行。Linux 上没有 `hide`，打开窗口需要 X11 或 XWayland。 |
+| `install` | `modavd install <i> <apk> [--new-package 包名]` | 默认执行 `adb install -r`，允许覆盖更新，最长等待 `900` 秒。加 `--new-package com.example.game` 只允许首次安装。管理器先核对 APK 包名，再让安卓用 `-R --pkg` 拒绝覆盖和包名不符的安装。首次安装请直接选择可信来源的单个 APK 文件，不支持指向该文件的符号链接。包名不能证明发布者身份。主机清单或安卓安装会话明确拒绝包名时，`error.details.reason` 为 `package_mismatch`，已有同名应用时为 `package_already_installed`。 |
 | `shell` | `modavd shell <i> [--timeout 秒] <命令...>` | 经私有 ADB 执行客体命令。命令以 `-` 开头时先写 `--`；不带 `--json` 时退出码透传客体命令。 |
 | `adb` | `modavd adb <i> [--] <adb 参数...>` | 直接透传 `adb -P <私有端口> -s <序列号>`，不输出 JSON 信封，stdin/stdout/stderr 与退出码均为 adb 自身。 |
 
@@ -236,9 +240,9 @@ modavd stop --all [--force]
 
 | 命令 | 语法 | 平台 / 引擎与说明 |
 | --- | --- | --- |
-| `proxy` | `modavd proxy <i> [on\|off\|test] [--server URL\|auto \| --clear] [--add P] [--remove P] [--apps P]` | 按应用走代理，详见[按应用走代理](instances.md#按应用走代理)。代理不可达时 `test` 返回退出码 `9`。 |
+| `proxy` | `modavd proxy <i> [on\|off\|test] [--server URL\|auto \| --clear] [--add P] [--remove P] [--apps P]` | 仅 Windows：按应用走代理，详见[按应用走代理](instances.md#按应用走代理)。代理不可达时 `test` 返回退出码 `9`。 |
 | `bridge` | `modavd bridge <i> install\|uninstall\|verify\|restore\|keep-current\|recover-installer\|keep-stock-installer` | 仅 Windows。经典引擎用于管理执行桥与安装器恢复；新引擎（整包带双库且启用 KernelSU 时）支持 `install\|uninstall\|verify\|restore`。详见[arm64 执行桥](instances.md#arm64-执行桥)。 |
-| `playstore` | `modavd playstore <i> install\|uninstall\|status\|gsfid` | 新引擎自带商店（`status` 关机也返回 `built-in`，不支持装卸）。经典引擎操作见 [Google Play 商店](maintenance.md#google-play-商店)。 |
+| `playstore` | `modavd playstore <i> install\|uninstall\|status\|gsfid` | 新引擎自带商店（`status` 关机也返回 `built-in`，不支持装卸）。Linux 和 macOS 只支持 `status`。经典引擎操作见 [Google Play 商店](maintenance.md#google-play-商店)。 |
 | `gles32` | `modavd gles32 <i> on\|off\|status` | 仅经典引擎（需执行桥）：实验性修改报告的 GLES 版本为 3.2。详见[报告 GLES 3.2](instances.md#报告-gles-32)。 |
 | `ksu` | `modavd ksu <i> install\|uninstall [--purge --yes]\|status\|modules\|module install <zip>… [--no-reboot]\|module remove <id> [--no-reboot]` | 仅 Windows 经典引擎（API 34）。详见 [KernelSU](maintenance.md#kernelsu实验)。 |
 | `app-root` | `modavd app-root <i> on\|off\|auto\|status` | 仅 Windows 新引擎：管理是否允许向应用授予 root（`auto` 当前等同 `off`）。详见[应用 Root](instances.md#应用-root新引擎)。 |
@@ -274,7 +278,7 @@ modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation
 ## 磁盘管理
 
 > [!NOTE]
-> 以下磁盘命令仅适用于 Windows 实例。Apple Silicon macOS 和 Linux x64 的 Next 引擎未开放这些操作。
+> `disk info` 各平台都能用。`trim`、`compact` 和 `reclaim` 仅适用于 Windows 实例，Apple Silicon macOS 和 Linux x64 未开放。
 
 | 命令 | 语法 | 说明 |
 | --- | --- | --- |
@@ -288,14 +292,15 @@ modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation
 | 命令 | 语法 | 平台与说明 |
 | --- | --- | --- |
 | `check` | `modavd check [--memory M]` | 开机前检查（路径、组件、模拟器版本、硬件加速、Vulkan、磁盘）。Windows 启用了 `useplatformclock` 时多一项 `clock` 提示，不影响开机。不检查物理内存（`--memory` 仅保留兼容）；未通过也返回 `0`，请看 `ready`。Linux 将 Vulkan 标为未探测（非阻塞）。 |
-| `report-config` | `modavd report-config [--no-clipboard]` | 只读输出电脑配置与在线实例已装游戏并复制到剪贴板。支持 Windows 与 Apple Silicon macOS（Linux 暂不支持）。 |
-| `collect-info` | `modavd collect-info [--instance N]… [--out-dir D] [--stage-dir D] [--keep-stage] [--no-explorer] [--bugreport]` | 只读收集日志与配置并打包为 zip。支持 Windows 与 Apple Silicon macOS（`--bugreport` 仅限 Windows；Linux 暂不支持）。 |
+| `report-config` | `modavd report-config [--no-clipboard]` | 只读输出电脑配置与在线实例已装游戏并复制到剪贴板。支持 Windows、Linux x64 与 Apple Silicon macOS（Linux 上复制需要 `wl-copy` 或 `xclip`）。 |
+| `collect-info` | `modavd collect-info [--instance N]… [--out-dir D] [--stage-dir D] [--keep-stage] [--no-explorer] [--bugreport]` | 只读收集日志与配置并打包为 zip。支持 Windows、Linux x64 与 Apple Silicon macOS（`--bugreport` 仅限 Windows）。 |
 
 **`collect-info` 平台差异**：
 
 - **Windows**：默认输出到桌面并用资源管理器选中。收集模拟器、管理器、开机守护及私有 ADB 日志（末尾各 5 MB）、`%TEMP%\adb.log`（末尾 2 MB）、`netsh` 保留 TCP 端口、在线实例近 3 天 dropbox 崩溃/ANR（免 root，每台最多 40 条 / 2 MB / 30 秒）；`--bugreport` 另跑完整系统报告（慢，每台最多 5 分钟）。诊断实例的扩展预算见[诊断模式](manager.md#诊断模式)。`summary.txt` 还会列出与时钟和虚拟化有关的 Windows 启动选项、客体时钟源退回的原因，以及每台实例最近几次的安卓 CPU 占用（取自最新一份 logcat）。发现启用了 `useplatformclock` 时，会附上关闭它的命令。「电脑的 DNS」一节列出每个 DNS 地址、所在网卡和是否正常。「显存」一节列出每块显卡的专用显存、共享显存和已用量，以及驱动给 Vulkan 程序的内存上限。
   - 如果收进问题包的模拟器日志明确报告 Vulkan 宿主内存分配失败、设备内存分配失败或设备丢失，`summary.txt` 会按日志文件列出相应的 Vulkan 错误名。每类错误在同一文件里只列一次。摘要未列出某种错误，不代表它没有发生。摘要不统计发生次数，也不能用来判断退出原因。
 - **Apple Silicon macOS**：收集硬件、macOS、HVF、Metal 和组件版本、白名单配置及最多 8 份模拟器日志（单份 ≤ 2 MiB、总文本 ≤ 20 MiB），自动脱敏常见凭据、路径与设备标识；不收集截图、系统转储或其他应用日志。
+- **Linux x64**：范围、上限和脱敏与 macOS 相同，硬件部分是发行版、内核、CPU、内存、KVM 能否使用、显卡型号编号和驱动、桌面会话类型。默认放到桌面文件夹，没有桌面文件夹时放到用户目录；有 `xdg-open` 时打开所在文件夹。
 - 中断取消（Ctrl+C）会删除未完成的 ZIP 并清理暂存目录（`--keep-stage` 会保留暂存目录）。
 
 ## 组件与更新
@@ -317,7 +322,7 @@ modavd components prune-legacy [--yes]
 
 - **普通 Google 组件下载**：Windows 和 Apple Silicon macOS 原生构建使用 `fetch` 或 `fetch --engine next` 下载 adb 和 Android 17 Google Play 镜像。Linux 仅提供 `components status` 检查，需要[手动准备 SDK](linux.md#准备根目录和-sdk)。`import-playstore`、`import-ksu` 和 `prune-legacy` 仅用于 Windows。
 - **KernelSU 组件下载（`fetch --kernelsu`）**：仅用于 **Windows x64 Android 14（API 34）经典引擎**，**必须独立使用**，不能与 `--engine`、`--accept-license`、`--mirror`、`--mirror-url`、`--keep-downloads`、`--play-store` 等任何其他 `fetch` 选项组合（否则返回 `usage`，退出码 `2`）。Android 17（API 37）新引擎的 KernelSU 随 ModAVD 整包提供，不通过该命令下载。
-- **补帧组件下载（`fetch --frame-generation`）**：测试功能，仅 Windows 新引擎，同样**必须独立使用**。从 AMD、Intel 或 NVIDIA 的官方 GitHub 发布下载，逐个核对大小和 SHA-256，放在 `sdk\framegen`，更新 ModAVD 时保留。下载前先显示厂商的许可协议，输入 `y` 同意才继续；只有 `--accept-license` 可以一起用，表示已经看过并同意，`--json` 时必须给。协议和文件存在一起。
+- **补帧组件下载（`fetch --frame-generation`）**：测试功能，仅 Windows 新引擎，同样**必须独立使用**。从 AMD、Intel 或 NVIDIA 的官方 GitHub 发布下载，逐个核对大小和 SHA-256，放在 `sdk\framegen`，更新 ModAVD 时保留。下载前先显示厂商的许可协议，输入 `y` 同意才继续；只有 `--accept-license` 可以一起用，表示已经看过并同意。使用 `--json` 下载时，缺少 `--accept-license` 会在联网前返回 `usage`（退出码 `2`）。协议和文件存在一起。 同一份固定校验信息的补帧组件下载中断后可以接着下载，重开 ModAVD 后再次下载仍需同意当前许可协议。
 
 说明、平台差异、镜像规则与退出码见[补全 Google 组件](maintenance.md#补全-google-组件)、[Google Play 商店](maintenance.md#google-play-商店)与 [KernelSU](maintenance.md#kernelsu实验)。
 
@@ -329,7 +334,7 @@ modavd update [status|check|prepare|install|recover]
               [--package ZIP --sha256 HEX]
 ```
 
-`--package` 和 `--sha256` 只用于 macOS 的[本地更新包](../macos/MACOS.md)。`--after-pid`、`--reopen`、`--reopen-arg`、`--handoff-id` 仅供管理器内部交接 `install` 使用。详见[更新 ModAVD](maintenance.md#更新-modavd)。
+`--package` 和 `--sha256` 只用于 macOS 的[本地更新包](../macos/MACOS.md)。`--after-pid`、`--reopen`、`--reopen-arg`、`--handoff-id` 仅供管理器内部交接 `install` 使用。Linux 上只有 `status`、`check` 和 `--channel`，安装在[管理器里](maintenance.md#linux-整包)做。详见[更新 ModAVD](maintenance.md#更新-modavd)。
 
 ## 机读输出与状态契约
 

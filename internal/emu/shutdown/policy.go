@@ -33,6 +33,9 @@ const (
 	FallbackKillMin       = 1 * time.Second
 	FallbackKillMax       = 5 * time.Second
 	FallbackForceKillWait = 1 * time.Second
+	// DirectShutdownTimeout is how long the guest may take to begin a shutdown it was asked for without adb: its sync, its
+	// framework, then init (internal/guestctl). It is part of the graceful window.
+	DirectShutdownTimeout = 11 * time.Second
 )
 
 type Policy struct {

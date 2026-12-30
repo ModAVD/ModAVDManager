@@ -129,6 +129,24 @@ func TestRaiseWindow(t *testing.T) {
 	}
 }
 
+func TestHideWindow(t *testing.T) {
+	h := newHarness(t, nil)
+	h.f.put(3, emu.StatusOnline)
+	const path = "/api/instances/3/window/hide"
+	expect(t, h.do("POST", path, "{}"), http.StatusOK, nil)
+	expectError(t, h.do("POST", path, `{"visible":true}`), http.StatusBadRequest, errs.Usage)
+	expectError(t, h.do("POST", "/api/instances/4/window/hide", "{}"), http.StatusConflict, errs.Busy)
+	h.f.mu.Lock()
+	h.f.raiseErr = errs.New(errs.Unsupported, "test")
+	h.f.mu.Unlock()
+	expectError(t, h.do("POST", path, "{}"), http.StatusUnprocessableEntity, errs.Unsupported)
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if !slices.Equal(h.f.hidden, []int{3, 3}) || len(h.f.detached)+len(h.f.raised) != 0 {
+		t.Errorf("hidden %v, detached %v, raised %v", h.f.hidden, h.f.detached, h.f.raised)
+	}
+}
+
 func TestDetachWindow(t *testing.T) {
 	h := newHarness(t, nil)
 	h.f.put(3, emu.StatusOnline)

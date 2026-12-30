@@ -48,7 +48,7 @@ func restoreReplacementSelection(path string, doc *Document) {
 		return
 	}
 	i := findProfile(doc.Profiles, b.Profile.ID)
-	if i < 0 || !requiresGuestKey(doc.Profiles[i]) {
+	if i < 0 || !requiresWindowFeature(doc.Profiles[i]) {
 		return
 	}
 	info, err := root.OpenShared(replacementSelectionPath(path, doc.Revision))

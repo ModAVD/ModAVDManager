@@ -20,14 +20,17 @@
 //	clone <i> [--title T]                                 emu.CloneResult {source,instance,copied_bytes}
 //	export <i> <file.modavd>                               emu.InstanceArchiveResult {path,instance}
 //	import <file.modavd> [--title T]                       emu.InstanceArchiveResult {path,instance}
-//	play <i> PKG[/ACTIVITY] [--wait] [--timeout 300]    emu.StartResult with game window and optional session outcome
+//	start <i> --window --launch PKG[/ACTIVITY] [--wait]  emu.StartResult with game window and optional session outcome (play is an alias)
 //	start <i> [--window|--headless] [--timeout 300] [--launch PKG[/ACTIVITY]]   emu.StartResult (running the other way
 //	                                                      than asked: busy; with --launch the result has "app", and a
 //	                                                      failure to open the app is the exit code of its error:
 //	                                                      app_not_installed 3, timeout 6, app_launch_failed 7;
 //	                                                      app.state, set when ok: launched = no process before, resumed =
 //	                                                      brought back from the background, already-running = package only
-//	                                                      and in front already, no am start sent)
+//	                                                      and in front already, no am start sent); with --window and --launch,
+//	                                                      where game sessions are supported, the window is confirmed before
+//	                                                      the app opens and the result has "game"; --wait needs both and
+//	                                                      returns when the game has exited
 //	launch <i> <PKG[/ACTIVITY]>                           emu.LaunchResult {instance,app}: opens the app on a running instance,
 //	                                                      never boots (not running: unsupported 4; being started or stopped:
 //	                                                      busy 5); app as with start --launch, same exit codes
@@ -39,12 +42,12 @@
 //	usage                                                 usage.Result (allocated bytes under this root)
 //	report-config [--no-clipboard]                        read-only configuration and installed-game report
 //	collect-info [--out-dir D] [--stage-dir D] [--bugreport] ...   read-only diagnostics zip
-//	window <i> show|hide                                  emu.WindowResult
+//	window <i> show|hide|detach                            emu.WindowResult
 //	disk <i> trim                                         emu.DiskTrimResult {index,discard_max_bytes}
 //	disk <i> info                                         emu.DiskInfoResult {index,overlay,running,needs_shutdown,logical_bytes,on_disk_bytes?,allocated_bytes?,reclaimable_bytes?,sparse?,backing?}
 //	disk <i> compact                                      emu.DiskCompactResult (host sizes, freed_bytes >= 0, signed on_disk_delta_bytes, skipped, estimate/threshold)
 //	disk <i> reclaim [--yes]                              emu.DiskReclaimResult (boots if off, trims and waits, shuts down, compacts; a running instance needs --yes and comes back the same way)
-//	install <i> <apk>                                     emu.InstallResult
+//	install <i> <apk> [--new-package NAME]                emu.InstallResult
 //	shell <i> [--timeout S] <command...>                  emu.ShellResult
 //	adb <i> [--] <adb args...>                            no envelope: adb's own stdio and exit code
 //	servers                                               emu.ServersResult
@@ -192,6 +195,7 @@ type manager interface {
 	Shell(ctx context.Context, i int, command string, timeout time.Duration) (*emu.ShellResult, error)
 	AdbPassthrough(ctx context.Context, i int, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error)
 	InstallAPK(ctx context.Context, i int, apkPath string) (*emu.InstallResult, error)
+	InstallNewAPK(ctx context.Context, i int, apkPath, pkg string) (*emu.InstallResult, error)
 	Bridge(ctx context.Context, i int, action string) (*emu.BridgeResult, error)
 	PlayStore(ctx context.Context, i int, action string) (*emu.PlayStoreResult, error)
 	AppRoot(ctx context.Context, i int, action string) (*emu.AppRootStatus, error)

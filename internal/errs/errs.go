@@ -81,9 +81,12 @@ const (
 const HypervisorAccessDenied = "hypervisor_access_denied"
 
 // Boot-count sub-codes attached with WithBootResult (ModAVD/ModAVD#798). They refine LaunchFailed and PrecheckFailed
-// in monthly usage reporting without changing public Error.Code or Error.Details.
+// in usage reporting without changing public Error.Code or Error.Details. A boot the engine refused over the graphics
+// driver or card is counted under its Reason (GraphicsDriverTooOld, GraphicsCardTooOld), and one whose exit code says
+// it crashed as BootResultEmulatorCrashedBeforeBoot; BootResultEmulatorExitedBeforeBoot is every other exit.
 const (
 	BootResultLaunchSpawnFailed         = "launch_spawn_failed"
+	BootResultEmulatorCrashedBeforeBoot = "emulator_crashed_before_boot"
 	BootResultEmulatorExitedBeforeBoot  = "emulator_exited_before_boot"
 	BootResultEmulatorExitedDuringSetup = "emulator_exited_during_setup"
 	BootResultKernelSUSetupFailed       = "kernelsu_setup_failed"

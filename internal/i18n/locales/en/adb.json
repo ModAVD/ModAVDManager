@@ -1,4 +1,5 @@
 {
+  "控制台 %d 拒绝了命令: %s": "Console %d refused the command: %s",
   "无法确认端口 %d 上的 adb server 属于本目录": "Could not confirm that the adb server on port %d belongs to this installation.",
   "端口 %d 上的 adb server 仍在监听": "The adb server is still listening on port %d.",
   "模拟器的%s连接端口 %d 被 %s 占用": "The emulator’s %s connection port %d is in use by %s",

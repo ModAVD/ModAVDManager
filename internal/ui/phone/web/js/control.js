@@ -6,7 +6,9 @@ import { landscape } from './land.js';
 import { progressOf, showProgress } from './steps.js';
 import { arrange, toPage, toPicture } from './geometry.js';
 import { makeFinger } from './gesture.js';
+import { makeOutbox, CANCELED } from './outbox.js';
 import { makeTyping } from './typing.js';
+import { makeFingers } from './fingers.js';
 import { makeLink } from './link.js';
 import { RUNNING } from './layout.js';
 import { LEVELS, CHOICES, makeAuto } from './quality.js';
@@ -43,8 +45,8 @@ export function makeControl(app) {
   const fly = h('div', { class: 'm-fly' }, ['back', 'home', 'recents'].map(nav), key('m-k', 'keyboard', 'keyboard', T.act.keyboard), key('m-k', 'more', 'more', T.act.more), key('m-k', 'exit', 'leave', T.act.exit));
   const strip = h('div', { class: 'm-ths' });
   const strip2 = h('div', { class: 'm-ths' });
-  const input = h('input', { enterkeyhint: 'send', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', maxlength: '2000', 'aria-label': T.control.input, placeholder: T.control.input });
-  const type = h('form', { class: 'm-type' }, button('m-dn', 'hide', 'down', '', T.aria.keyboardOff), input, button('m-send', 'send', 'send', '', T.aria.send));
+  const input = h('input', { enterkeyhint: 'enter', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'aria-label': T.control.input, placeholder: T.control.input });
+  const type = h('form', { class: 'm-type' }, button('m-dn', 'hide', 'down', '', T.aria.keyboardOff), input, button('m-send', 'send', 'enter', '', T.aria.enter));
   const net = h('p', { class: 'm-net' });
   const pull = h('i', { class: 'm-pull' });
   const drawer = h('aside', { class: 'm-draw', 'aria-label': T.act.more }, pull, strip2,
@@ -103,6 +105,7 @@ export function makeControl(app) {
   function invalidate() {
     layout = '';
     finger.reset();
+    fingers.cancel();
     trails.clear();
   }
   const level = () => (quality === 'auto' ? auto.level : quality);
@@ -144,19 +147,16 @@ export function makeControl(app) {
   const forget = () => { bytes = null; size = null; frames = []; };
 
   // ---- input
-  let chain = Promise.resolve();
-  let queued = 0;
-  // send: one after the other, so that a tap does not overtake the swipe before it; what would pile up is dropped
+  const box = makeOutbox();
+  const post = (to, body) => call('POST', `/r/instances/${to}/input`, { body });
+  // An instance that takes them (touch) gets the fingers as they move; for the others makeFinger waits for the whole gesture.
+  const fingers = makeFingers({ box, send: (on, tag) => post(tag.to, { type: 'touch', layout: tag.layout, fingers: on }), failed: (e) => failed(e) });
+  let tag = { to: -1, layout: '' };
+  // send: nothing overtakes what was done before it; what would pile up is dropped
   function send(body) {
-    if (queued > 6) return Promise.reject(new Error('busy'));
+    if (box.count('do') > 6) return Promise.reject(new Error('busy'));
     const to = index;
-    queued++;
-    const sent = chain.then(() => {
-      if (body.layout && (to !== index || body.layout !== layout)) return;
-      return call('POST', `/r/instances/${to}/input`, { body });
-    });
-    chain = sent.catch(() => {}).finally(() => { queued--; });
-    return sent;
+    return box.add({ kind: 'do', leads: true, run: () => (body.layout && (to !== index || body.layout !== layout) ? CANCELED : post(to, body)) });
   }
   const WHY = { view_only: 'viewOnly', no_field: 'noField', ime_window: 'window', ime_unavailable: 'ime' };
   // noText: why the running instance takes no text, as a text of T.control; the computer knows it beforehand
@@ -168,23 +168,42 @@ export function makeControl(app) {
   };
   const keyboard = makeTyping({
     value: () => input.value,
-    put(text) { input.value = text; attr(type, 'data-has', !!text); },
+    put(text) { if (input.value !== text) input.value = text; },
     commit() { input.blur(); input.focus({ preventScroll: true }); },
-    send: (text) => send({ type: 'text', text }).catch((e) => { failed(e, 'unsent'); throw e; }),
+    box,
+    sender() {
+      const to = index;
+      return {
+        to,
+        send: (ops) => post(to, { type: 'typing', ops }),
+        over: () => post(to, { type: 'typing_end' }), // a window on the computer can have the instance's IME again
+      };
+    },
+    failed: (e) => failed(e, 'unsent'),
+    lost: () => say(T.control.unsent),
   });
   input.addEventListener('compositionstart', keyboard.start);
   input.addEventListener('compositionend', keyboard.end);
-  input.addEventListener('input', () => attr(type, 'data-has', !!input.value));
+  input.addEventListener('input', keyboard.input);
+  const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Home: 'line_start', End: 'line_end', Delete: 'delete' };
   input.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') act('hide');
-    if (ev.key !== 'Enter') return;
+    if (ev.key === 'Enter') ev.preventDefault();
+    if (!keyboard.mine(ev) || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    if (ev.key === 'Enter') keyboard.submit();
+    if (!KEYS[ev.key]) return;
     ev.preventDefault();
-    if (keyboard.enter(ev)) keyboard.submit();
+    keyboard.key(KEYS[ev.key]);
   });
   type.addEventListener('submit', (ev) => { ev.preventDefault(); keyboard.submit(); });
   let leaving = 0;
-  const rested = () => { typing = false; stood(); render(); };
-  input.addEventListener('focus', () => { clearTimeout(leaving); if (!typing) { typing = true; render(); } });
+  let begun = false; // the field stands ready: commit() takes the focus away and gives it back, which is no new beginning
+  const rested = () => { typing = begun = false; keyboard.done(); stood(); render(); };
+  input.addEventListener('focus', () => {
+    clearTimeout(leaving);
+    if (!begun) { begun = true; keyboard.begin(); }
+    if (!typing) { typing = true; render(); }
+  });
   // a moment later: finishing a word takes the focus away and gives it back
   input.addEventListener('blur', () => { leaving = setTimeout(rested, 60); });
   // putAway: also when the browser gave the field no focus, for then there is none to lose
@@ -200,12 +219,20 @@ export function makeControl(app) {
     return (ev) => toPicture(toPage({ x: ev.clientX - r.left, y: ev.clientY - r.top }, g.turned, r.width), g);
   };
   const finger = makeFinger(frame);
+  const at = (v) => Math.round(v * 1e4) / 1e4;
+  let places = new Map(); // pointer -> how its place on the picture is found: a page that is laid out anew under a finger does not move it
   stage.addEventListener('pointerdown', (ev) => {
     if (ev.button || ev.target.closest('button') || kindOf(cur())) return;
     ev.preventDefault();
     if (!app.S.control) { say(T.control.viewOnly); return; }
     if (!layout) { say(layout === null ? T.control.oldScreen : T.control.waitingRotation); return; }
-    if (!finger.down(ev)) return;
+    if (cur().touch) {
+      const place = frame();
+      const p = place(ev);
+      if (tag.to !== index || tag.layout !== layout) tag = { to: index, layout };
+      if (!p.inside || !fingers.down(ev.pointerId, at(p.x), at(p.y), tag)) return;
+      places.set(ev.pointerId, place);
+    } else if (!finger.down(ev)) return;
     try { stage.setPointerCapture(ev.pointerId); } catch { /* it is gone already */ }
     if (flying) { flying = false; render(); }
     trails.down(ev.pointerId, frame()(ev));
@@ -213,19 +240,24 @@ export function makeControl(app) {
   stage.addEventListener('pointermove', (ev) => {
     if (!ev.buttons || !G) return;
     trails.move(ev.pointerId, frame()(ev));
-    finger.move(ev);
+    if (fingers.has(ev.pointerId)) {
+      const p = places.get(ev.pointerId)(ev);
+      fingers.move(ev.pointerId, at(p.x), at(p.y));
+    } else finger.move(ev);
   });
   // the keyboard goes when the finger is lifted: the picture grows then, and must not do so under the finger
   const lifted = (ev) => { trails.up(ev.pointerId); if (typing) putAway(); };
   stage.addEventListener('pointerup', (ev) => {
     const gesture = finger.up(ev);
+    fingers.up(ev.pointerId);
+    places.delete(ev.pointerId);
     const seen = layout;
     lifted(ev);
     if (canFull) laid();
     if (gesture && seen) send({ ...gesture, layout: seen }).catch((e) => failed(e));
   });
   // the system took the finger over (its own back gesture): nothing has been sent, and nothing is
-  stage.addEventListener('pointercancel', (ev) => { finger.cancel(ev); lifted(ev); });
+  stage.addEventListener('pointercancel', (ev) => { finger.cancel(ev); fingers.up(ev.pointerId); places.delete(ev.pointerId); lifted(ev); });
   // no zoom and no scrolling of the page while an instance is controlled
   el.addEventListener('touchmove', (ev) => { if (ev.cancelable && !ev.target.closest('.m-ths, .m-draw')) ev.preventDefault(); }, { passive: false });
   el.addEventListener('gesturestart', (ev) => ev.preventDefault());
@@ -316,6 +348,7 @@ export function makeControl(app) {
     attr(el, 'data-draw', drawn);
     rotor.dataset.mode = G.mode;
     for (const [k, v] of Object.entries({ land: G.land, flip: G.flip, tall: G.tall, typing })) attr(rotor, 'data-' + k, v);
+    attr(type, 'data-has', typing);
     const vars = {
       '--sat': G.ins.t, '--sar': G.ins.r, '--sab': typing ? 0 : G.ins.b, '--sal': G.ins.l, '--sx': G.x, '--sy': G.y, '--sw': G.w, '--sh': G.h, '--sb': G.y + G.h,
       '--kg': clamp((G.H - 250) / 5, 8, 28), '--th': G.land ? clamp(G.H - 262, 56, 104) : clamp(G.H - G.y - G.h - 400, 62, G.W > 600 ? 150 : 122),
@@ -475,7 +508,7 @@ export function makeControl(app) {
       case 'go': go(Number(arg)); return;
       case 'more': drawn = !drawn; flying = false; if (drawn) { thumbs.again(); ping(); } break;
       case 'fly': flying = !flying; break;
-      case 'key': navigator.vibrate?.(8); send({ type: 'key', key: arg }).catch((e) => failed(e)); return;
+      case 'key': navigator.vibrate?.(8); if (begun) keyboard.reset(); send({ type: 'key', key: arg }).catch((e) => failed(e)); return;
       case 'q': quality = arg; auto = makeAuto(); sync(); break;
       // iOS brings the keyboard only when a field that is shown gets the focus inside the tap itself: render shows it, and
       // nothing here may wait
@@ -556,7 +589,11 @@ export function makeControl(app) {
     return stage.animate(back ? steps.reverse() : steps, { duration: back ? 300 : 380, easing: EASE, fill: back ? 'forwards' : 'none' });
   }
   function begin(to) {
+    if (begun) keyboard.done(); // what was typed belongs to the one before
+    fingers.cancel();
+    tag = { to: -1, layout: '' };
     index = to;
+    if (begun) keyboard.begin();
     barred = '';
     take = blind = false;
     wanted = '';

@@ -57,6 +57,7 @@ const choose = async (value, name = 'a.json') => {
   await settle();
 };
 const file = (...profiles) => ({ format: 'modavd-keymap', schemaVersion: 1, profiles });
+const cursorSwipe = () => scheme('c', '指向', [{ ...tap('KeyQ', 0, 0), action: { type: 'swipeToCursor', from: [0.25, 0.5], durationMs: 250 } }]);
 const macroFile = () => JSON.parse(readFileSync(new URL('../internal/keymap/testdata/two-fingers.modavd-macro.json', import.meta.url)));
 const open = async (page = 'keymap', i = 0) => { openPane({ id: i, page }); await settle(); };
 const dialog = () => document.body.querySelectorAll('dialog').filter((x) => x.open).at(-1);
@@ -312,6 +313,66 @@ test('a selection that was left behind can be cleared', async () => {
   assert.deepEqual([doc().activeProfileId, button('清除选择')], ['', undefined]);
 });
 
+test('a swipe to the cursor shows only its start, while a fixed swipe still has both ends', async (t) => {
+  const profile = cursorSwipe();
+  profile.bindings.push({ ...tap('KeyE', 0, 0), action: { type: 'swipe', from: [0.25, 0.5], to: [1, 1], durationMs: 100 } });
+  set(0, { ...v1(), activeProfileId: profile.id, profiles: [profile] });
+  await show(a17());
+  await open();
+  const key = one('.km-map').querySelector('kbd');
+  assert.deepEqual([key.textContent, key.style.left, key.style.top], ['Q', '25.00%', '50.00%']);
+  await tools('指向');
+  const create = document.createElement;
+  const noop = () => {};
+  t.mock.method(document, 'createElement', (tag) => {
+    const el = create(tag);
+    if (tag === 'canvas') el.getContext = () => ({ clearRect: noop, beginPath: noop, moveTo: noop, lineTo: noop, stroke: noop, arc: noop, fill: noop, fillText: noop });
+    return el;
+  });
+  t.mock.method(globalThis, 'getComputedStyle', () => ({ getPropertyValue: () => '' }));
+  await click(button('查看点位'));
+  const detail = dialog().querySelector('.keymap-point-detail');
+  assert.equal(detail.querySelector('strong').textContent, 'Q · 滑动到鼠标位置 · 250 ms');
+  assert.equal(detail.querySelector('p').textContent, '320, 360');
+  await click(dialog().querySelectorAll('.keymap-point-list button')[1]);
+  assert.equal(detail.querySelector('p').textContent, '320, 360 → 1279, 719');
+  fire(dialog(), 'close');
+  await click(pick('不启用'));
+  assert.deepEqual([doc().activeProfileId, doc().profiles[0]], ['', profile]);
+});
+
+test('a swipe to the cursor requires both capabilities from the paired window', async () => {
+  const profile = cursorSwipe();
+  set(0, { ...v1(), activeProfileId: profile.id, profiles: [profile] });
+  await show(a17());
+  await open();
+  const k = keymapOf(0);
+  const caps = k.caps;
+  assert.equal(k.locked(profile), false);
+  for (const missing of [{ runtime: null }, { source: 'offline' }, { edit: ['keymap.v1'] }, { execute: ['keymap.v1'] }, { edit: ['swipeToCursor.v1'] }]) {
+    k.caps = { ...caps, ...missing };
+    assert.equal(k.locked(profile), true);
+    assert.equal(k.locked(v1().profiles[0]), false);
+  }
+  k.caps = { ...caps, edit: ['keymap.v1'] };
+  update();
+  await settle();
+  assert.equal(now()[0], 'is-ok', 'an applied profile can still run in a window with execution support only');
+  await tools('指向');
+  assert.equal(isOff(button('复制')), true);
+});
+
+test('Classic and unpaired windows cannot import a swipe to the cursor', async () => {
+  await show(a17(), a14(1));
+  server.says = 'old';
+  for (const [id, hint] of [[0, T.keymap.oldWin], [1, T.keymap.lockedOld]]) {
+    await open('keymap', id);
+    await choose(file(cursorSwipe()));
+    assert.deepEqual([text('.tip.is-bad', one('.km-check')), isOff(button('导入'))], [hint, true]);
+    p.closePane();
+  }
+});
+
 test('a new one, and its picture while it has no keys', async () => {
   await show(a17(0, { config: { ...WIDE, orientation: 'portrait' } }));
   await open();
@@ -368,6 +429,20 @@ test('a file with something to know is looked at first', async () => {
   await choose(file(scheme('x', '返回方案', [back('KeyF')])));
   await click(button('导入'));
   assert.deepEqual([names().at(-1), one('.km-check'), chosen()], ['返回方案', null, ['基建']]);
+});
+
+test('a swipe to the cursor can be inspected offline and imported once the window is ready', async () => {
+  const profile = cursorSwipe();
+  await show(a17(0, { status: 'offline', running: false, window: false }));
+  await open();
+  await choose(file(profile));
+  assert.ok(text('.km-check').includes(T.keymap.cursorHint));
+  assert.deepEqual([text('.tip.is-bad', one('.km-check')), isOff(button('导入'))], [T.keymap.openCursor, true]);
+  await change(0, ON);
+  assert.equal(isOff(button('导入')), false);
+  await click(button('导入'));
+  await click(pick('指向'));
+  assert.deepEqual([chosen(), doc().profiles.at(-1).bindings[0].action], [['指向'], profile.bindings[0].action]);
 });
 
 test('the first macros: the file is made one that has them once, and can be brought back', async () => {

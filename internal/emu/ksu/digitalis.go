@@ -205,7 +205,9 @@ func (bundle *digitalisBundle) ensureDigitalis(guest GuestIO, profile kernelsu.P
 	if bundle == nil {
 		return false, fmt.Errorf("missing Digitalis launch bundle")
 	}
-	restart, err := ensureStockModule(guest, profile, dir, trace, stockModuleProbe(digitalisSuffix), digitalisVersion, bundle.Digest, bundle.archive)
+	restart, err := ensureStockModule(guest, profile, dir, trace, stockModuleSpec{
+		suffix: digitalisSuffix, version: digitalisVersion, digest: bundle.Digest, archive: bundle.archive,
+	})
 	if err != nil || restart {
 		return restart, err
 	}

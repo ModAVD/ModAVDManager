@@ -25,6 +25,14 @@ func (s *server) handleRaiseWindow(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Hide keeps the existing display session so RaiseWindow can reveal it.
+func (s *server) handleHideWindow(w http.ResponseWriter, r *http.Request) {
+	s.windowAction(w, r, func(i int) error {
+		_, err := s.mgr.SetWindowVisible(detached(r), i, false)
+		return err
+	})
+}
+
 // handleDetachWindow is DELETE /api/instances/{i}/window: the emulator window closes and the instance runs on in the
 // background. One without a window is left as it is.
 func (s *server) handleDetachWindow(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +42,7 @@ func (s *server) handleDetachWindow(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// windowAction runs one of the two on an instance that has booted.
+// windowAction serializes display actions on a booted instance.
 func (s *server) windowAction(w http.ResponseWriter, r *http.Request, run func(i int) error) {
 	i, ok := pathIndex(w, r)
 	if !ok {

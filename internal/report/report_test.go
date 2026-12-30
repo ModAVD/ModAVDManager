@@ -20,6 +20,21 @@ import (
 	"modavd/internal/testutil"
 )
 
+// TestReportGateIsTheDeclaredCapability: reports are refused as unsupported exactly when capabilities.reports says so.
+func TestReportGateIsTheDeclaredCapability(t *testing.T) {
+	r := &root.Root{Dir: testutil.TempDir(t)}
+	out := testutil.TempDir(t)
+	// An instance number that cannot exist stops a supported host right after the gate.
+	_, err := Collect(t.Context(), r, CollectOptions{OutDir: out, StageDir: out, NoExplorer: true, Instances: []int{5}})
+	declared := root.CurrentPlatform().Capabilities().Reports
+	if got := errs.CodeOf(err) == errs.Unsupported; got == declared {
+		t.Errorf("declared %v, answers %v", declared, err)
+	}
+	if entries, err := os.ReadDir(out); err != nil || len(entries) != 0 {
+		t.Errorf("wrote %v (%v)", entries, err)
+	}
+}
+
 func TestDigitalisManifestInSummary(t *testing.T) {
 	dir := testutil.TempDir(t)
 	bundle := filepath.Join(dir, root.SDKDir, "emulator", root.NextEngineDir, "digitalis")

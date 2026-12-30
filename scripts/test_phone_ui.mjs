@@ -207,6 +207,57 @@ test('only the displayed layout accepts a touch, even on a half turn and delayed
   assert.equal(pc.inputs.length, 2);
 });
 
+test('an instance that takes the fingers as they move gets them so; a screen that turns lifts them', async () => {
+  await open();
+  say('state', { ...LIST, instances: [{ ...LIST.instances[0], touch: true }, LIST.instances[1]] });
+  await settled();
+  const point = (type, id, x) => $('.m-stage').fire(type, { pointerId: id, button: 0, buttons: 1, clientX: x, clientY: 160, timeStamp: x });
+  const said = () => pc.inputs.map((b) => [b.type, b.layout, ...b.fingers.map((f) => f.id)].join(' '));
+  point('pointerdown', 1, 100);
+  await pass(20);
+  point('pointermove', 1, 200);
+  await pass(20);
+  point('pointerdown', 2, 300);
+  await pass(20);
+  assert.deepEqual(said(), ['touch test-screen 1', 'touch test-screen 1', 'touch test-screen 1 2']);
+  assert.ok(pc.inputs[1].fingers[0].x > pc.inputs[0].fingers[0].x);
+  pc.streams.at(-1).size('turned');
+  await settled();
+  await pass(20);
+  point('pointermove', 1, 250);
+  point('pointerup', 1, 250);
+  await pass(20);
+  assert.deepEqual(said().slice(3), ['touch test-screen']);
+});
+test('another instance is shown while a touch is on its way: that one fails late, and the finger on the new picture stays', async () => {
+  await open();
+  say('state', { ...LIST, instances: LIST.instances.map((x) => ({ ...LIST.instances[0], index: x.index, title: x.title, touch: true })) });
+  await settled();
+  const point = (type, id, x) => $('.m-stage').fire(type, { pointerId: id, button: 0, buttons: 1, clientX: x, clientY: 160, timeStamp: x });
+  const calls = [];
+  pc.hold = (path) => new Promise((ok, bad) => { calls.push({ to: /instances\/(\d+)/.exec(path)[1], ok, bad }); });
+  point('pointerdown', 1, 100);
+  await pass(20);
+  const other = LIST.instances[1].index;
+  press(`[data-a="go:${other}"]`);
+  await settled();
+  pc.streams.at(-1).size('other-screen');
+  pc.streams.at(-1).frame();
+  await settled();
+  point('pointerdown', 2, 200);
+  await pass(20);
+  calls.shift().bad(new Error('late'));
+  for (let i = 0; i < 6; i++) { await pass(20); calls.shift()?.ok(); }
+  const last = pc.inputs.filter((b) => b.layout === 'other-screen');
+  assert.deepEqual(last.map((b) => b.fingers.map((f) => f.id)), [[2]]);
+  pc.hold = null;
+  point('pointermove', 2, 250);
+  await pass(20);
+  assert.deepEqual(pc.inputs.at(-1).fingers.map((f) => f.id), [2], 'it still moves');
+  point('pointerup', 2, 250);
+  await pass(20);
+  assert.deepEqual(pc.inputs.at(-1).fingers, []);
+});
 // ---- the keyboard
 
 const mode = () => $('.m-rotor').dataset.mode;
@@ -234,17 +285,38 @@ test('an instance that takes no text: the keyboard is grey, and says why instead
   }
 });
 
-test('a window is opened on the computer while the user types: the keyboard goes, the text stays, and it says why', async () => {
+test('a window is opened on the computer while the user types: the keyboard goes, and it says why', async () => {
   await open();
   press('.m-lb [data-a="keyboard"]');
   assert.equal(typing(), true);
   const input = $('.m-type input');
-  input.value = 'abc';
   running({ no_text: 'ime_window' });
   await pass(200);
-  assert.deepEqual([typing(), input.value, input.disabled, chip()], [false, 'abc', true, T.control.window]);
+  assert.deepEqual([typing(), input.value, input.disabled, chip()], [false, '', true, T.control.window]);
 });
 
+test('typing: each letter, backspace and Enter goes at once; put away, the computer gets the keyboard back', async () => {
+  await open();
+  press('.m-lb [data-a="keyboard"]');
+  const input = $('.m-type input');
+  const steps = () => pc.inputs.map((b) => b.ops || b.type);
+  const change = async (text) => { input.value = text; input.fire('input', {}); await pass(200); };
+  const empty = input.value;
+  assert.match(empty, /^\u200b+$/, 'there is something for a backspace to take away');
+  await change(empty + 'h');
+  await change(empty + 'hi');
+  await change(empty + 'h');
+  await change(empty);
+  await change(empty.slice(1));
+  assert.equal(input.value, empty);
+  input.fire('keydown', { key: 'Enter', keyCode: 13 });
+  await pass(200);
+  const back = [{ key: 'backspace', times: 1 }];
+  assert.deepEqual(steps(), [[{ text: 'h' }], [{ text: 'i' }], back, back, back, [{ key: 'enter', times: 1 }]]);
+  press('.m-dn');
+  await pass(200);
+  assert.deepEqual([steps().at(-1), input.value], ['typing_end', '']);
+});
 test('Android\'s back puts the keyboard away and leaves the focus: the page comes back to what it was', async () => {
   await open();
   press('.m-tools [data-a="turn"]');

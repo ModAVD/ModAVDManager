@@ -25,8 +25,8 @@ func TestDarwinReportPackageAndRunningManager(t *testing.T) {
 	writeConfigFile(t, r.Dir, "sdk/engine-next/source.properties", "Pkg.Revision=37.1.11\nPkg.BuildId=0.55.0\n")
 	writeConfigFile(t, r.Dir, root.ManifestFile, `{"version":"0.56.1","build":"0.55.0","components":{"manager":{"version":"0.99.0"}}}`)
 	h := configHost(t)
-	cfg := buildDarwinConfig(t.Context(), r, h, nil, CollectOptions{})
-	result, err := collectDarwin(t.Context(), r, h, CollectOptions{OutDir: t.TempDir(), StageDir: t.TempDir(), NoExplorer: true})
+	cfg := macReport().config(t.Context(), r, h, nil, CollectOptions{})
+	result, err := macReport().collect(t.Context(), r, h, CollectOptions{OutDir: t.TempDir(), StageDir: t.TempDir(), NoExplorer: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestDarwinReportPackageAndRunningManager(t *testing.T) {
 	if err := os.Symlink("moved.json", r.ManifestPath()); err != nil {
 		t.Fatal(err)
 	}
-	cfg = buildDarwinConfig(t.Context(), r, h, nil, CollectOptions{})
+	cfg = macReport().config(t.Context(), r, h, nil, CollectOptions{})
 	if cfg.PackageVersion != "" || !strings.Contains(cfg.Text, "ModAVD 整包：未知") {
 		t.Fatalf("unverified manifest: %+v", cfg)
 	}
@@ -72,7 +72,7 @@ func TestDarwinReportUsesBoundCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := configHost(t)
-	build := func() string { return buildDarwinConfig(t.Context(), bound, h, nil, CollectOptions{}).EmulatorBuild }
+	build := func() string { return macReport().config(t.Context(), bound, h, nil, CollectOptions{}).EmulatorBuild }
 	if got := build(); got != "17204250" {
 		t.Fatalf("wrong core: %q", got)
 	}
@@ -106,7 +106,7 @@ func TestDarwinCollectInstanceSelection(t *testing.T) {
 	for _, index := range []int{1, 2} {
 		name := root.AvdName(index)
 		dir := filepath.Join("avd", name+".avd")
-		write(filepath.Join(dir, "config.ini"), "AvdId="+name+"\n")
+		write(filepath.Join(dir, "config.ini"), "avd.id="+name+"\n")
 		write(filepath.Join(dir, "launch.log"), "launch-marker-"+name)
 		write(filepath.Join("logs", name+"-run.log"), "root-log-marker-"+name)
 	}
@@ -119,7 +119,7 @@ func TestDarwinCollectInstanceSelection(t *testing.T) {
 		{"legacy", nil, true, true}, {"first", []int{1}, true, false}, {"host-only", []int{}, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := collectDarwin(context.Background(), r, host, CollectOptions{Instances: tc.indices, OutDir: t.TempDir(), StageDir: t.TempDir(), NoExplorer: true})
+			result, err := macReport().collect(context.Background(), r, host, CollectOptions{Instances: tc.indices, OutDir: t.TempDir(), StageDir: t.TempDir(), NoExplorer: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -163,7 +163,7 @@ func TestDarwinScopedLogCounts(t *testing.T) {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "config.ini"), []byte("AvdId="+name+"\n"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "config.ini"), []byte("avd.id="+name+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -185,7 +185,7 @@ func TestDarwinScopedLogCounts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	result, err := collectDarwin(context.Background(), r, &fakeHost{sc: &scenario{OSErr: "fixture"}}, CollectOptions{Instances: []int{1, 2, 3}, OutDir: t.TempDir(), StageDir: t.TempDir(), NoExplorer: true})
+	result, err := macReport().collect(context.Background(), r, &fakeHost{sc: &scenario{OSErr: "fixture"}}, CollectOptions{Instances: []int{1, 2, 3}, OutDir: t.TempDir(), StageDir: t.TempDir(), NoExplorer: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ printf '%s\n%s\n%s' "$ANDROID_HOME" "$ANDROID_ADB_SERVER_PORT" "$HOME"
 	if err := os.WriteFile(filepath.Join(core, "emulator-check"), []byte(probe), 0700); err != nil {
 		t.Fatal(err)
 	}
-	res, err := darwinAccel(t.Context(), &macHost{}, frozen, core)
+	res, err := nativeAccel(t.Context(), &macHost{}, frozen, core)
 	parts := strings.Split(string(res.Stdout), "\n")
 	if err != nil || res.ExitCode != 0 || len(parts) != 3 || parts[0] != sdk || parts[1] != "20149" {
 		t.Fatalf("probe: %+v %v", res, err)

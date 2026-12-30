@@ -18,8 +18,11 @@ import (
 )
 
 func smartMemorySupported(in *avd.Instance) bool {
-	return in != nil && root.CurrentPlatform().Windows() && in.Engine == engine.Next && nextServicesAvailable(in)
+	return in != nil && smartMemoryEngine(root.CurrentPlatform(), in.Engine) && nextServicesAvailable(in)
 }
+
+// smartMemoryEngine: the engine and the host have it. Whether an instance does, its image and settings decide.
+func smartMemoryEngine(p root.Platform, k engine.Kind) bool { return p.Windows() && k == engine.Next }
 
 func (w *bootWatch) smartMemoryOptedIn() bool {
 	meta, err := w.m.Root.ReadInstanceMeta(w.i)

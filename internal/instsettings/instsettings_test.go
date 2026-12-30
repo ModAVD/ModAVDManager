@@ -30,7 +30,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextDNS: "auto", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -233,7 +233,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextDNS: "auto", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -449,6 +449,9 @@ func TestSummary(t *testing.T) {
 		"emulator.next_cpu_invariant_tsc = auto（开）",
 		"emulator.next_gpu_low_latency = auto（开）",
 		"emulator.next_window_gpu = auto（开）",
+		"emulator.next_texture_compression = auto（开）",
+		"emulator.next_render_mode = auto（跟随 config.ini 的 hw.gpu.mode，新建的实例是 hardware）",
+		"emulator.next_graphics_backend = auto（config.ini 里有旧版保存的选择就沿用，没有就是 Vulkan）",
 		"emulator.next_dns = auto（开机前检查，优先用电脑自带的 DNS）",
 		"guest.next_kernelsu = auto（开）",
 		"guest.next_linker_alias = auto（关）",
@@ -456,7 +459,12 @@ func TestSummary(t *testing.T) {
 		"guest.next_balloon = auto（开）",
 		"guest.next_minitouch = auto（开）",
 		"guest.next_wifi = auto（开）",
+		"guest.next_control = auto（开）",
 		"guest.next_app_root = auto（关）",
+		"guest.next_soc_manufacturer = auto（config.ini 里有旧版保存的名称就沿用，没有就是安卓自己的名称）",
+		"guest.next_soc_model = auto（config.ini 里有旧版保存的名称就沿用，没有就是安卓自己的名称）",
+		"guest.next_gl_vendor = auto（config.ini 里有旧版保存的名称就沿用，没有就是安卓自己的名称）",
+		"guest.next_gl_renderer = auto（config.ini 里有旧版保存的名称就沿用，没有就是安卓自己的名称）",
 		"guest.launch_prefetch = auto（开）",
 		"guest.bake_lib_patches = auto（开）",
 		"guest.captive_portal_https_url = auto（安卓已有地址就不改；Windows 新引擎 Google Play 实例没有地址、默认检测又不通时，改用小米的检测地址）",
@@ -1674,8 +1682,54 @@ func TestTemplatePerEngine(t *testing.T) {
 	if strings.Contains(next, "userdata-qemu.img.qcow2") {
 		t.Errorf("new-engine template names the classic data disk")
 	}
-	if !strings.Contains(next, "userdata.img.qcow2") {
+	if strings.Contains(next, "userdata.img.qcow2") != nextTemplateHas(KeyDataPrefetch) {
 		t.Errorf("new-engine template does not name its own overlay")
+	}
+}
+
+// nextTemplateHas: whether the new engine's template lists the switch on this computer (TestNextTemplateKeys).
+func nextTemplateHas(key string) bool {
+	keys, limited := map[engine.ProcessModel][]string{
+		engine.LinuxNextProcess: {KeyNextHostComposer, KeyNextSystemGPUMem, KeyNextGPUCheck, KeyNextKernelSU, KeyNextLinkerAlias,
+			KeyNextTranslator, KeyCaptivePortalHTTPSURL, KeyNextRenderMode, KeyNextGraphics,
+			KeyNextSoCMaker, KeyNextSoCModel, KeyNextGLVendor, KeyNextGLRenderer},
+		engine.DarwinNextProcess: {KeyCaptivePortalHTTPSURL},
+	}[engine.Next.Runtime().Process]
+	o, _ := optionOf(key)
+	return slices.Contains(keys, key) || !limited && !o.classicOnly && key != KeyNextLinkerAlias && key != KeyNextGraphics
+}
+
+// TestNextTemplateKeys: a new-engine instance gets only the switches that work on this computer, in a new file and when
+// an older one is completed. What the older file says is kept.
+func TestNextTemplateKeys(t *testing.T) {
+	next := string(Template(engine.Next))
+	dir := t.TempDir()
+	const older = "[guest]\nnext_wifi = \"off\"\n[emulator]\nnext_host_composer = \"off\"\n"
+	write(t, dir, older)
+	added, err := Complete(dir, engine.Next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range options {
+		want := nextTemplateHas(o.key)
+		if strings.Contains(next, "\n# "+o.name()+" = ") != want {
+			t.Errorf("%s in the template: want %v", o.key, want)
+		}
+		if want = want && !strings.Contains(older, o.name()); slices.Contains(added, o.key) != want {
+			t.Errorf("%s added to an older file: want %v", o.key, want)
+		}
+	}
+	for _, sec := range sections {
+		has := slices.ContainsFunc(options, func(o option) bool { return o.section() == sec && nextTemplateHas(o.key) })
+		if strings.Contains(next, "\n["+sec+"]\n") != has {
+			t.Errorf("table [%s]: want %v", sec, has)
+		}
+	}
+	if windows := engine.Next.Runtime().Process == engine.WindowsNextProcess; strings.Contains(next, "# host_gpu = ") != windows {
+		t.Errorf("host_gpu: want %v", windows)
+	}
+	if s, w := Load(dir, noEnv); s.NextWiFi != "off" || s.NextHostComposer != "off" || len(w) != 0 {
+		t.Errorf("the older file's values: %+v %v", s, w)
 	}
 }
 
@@ -1709,6 +1763,9 @@ func TestNextKernelSUSetting(t *testing.T) {
 		}
 	}
 	next := string(Template(engine.Next))
+	if !nextTemplateHas(KeyNextKernelSU) {
+		return
+	}
 	if strings.Contains(string(Template(engine.Classic)), "next_kernelsu") || !strings.Contains(next, `# next_kernelsu = "auto"   # auto | on | off`) || !strings.Contains(next, "加载 KernelSU") || !strings.Contains(next, "Load KernelSU") {
 		t.Fatal("wrong template")
 	}
@@ -1787,6 +1844,9 @@ func TestNextBalloonSetting(t *testing.T) {
 		}
 	}
 	next := string(Template(engine.Next))
+	if !nextTemplateHas(KeyNextBalloon) {
+		return
+	}
 	if strings.Contains(string(Template(engine.Classic)), "next_balloon") ||
 		!strings.Contains(next, "# next_balloon = \"auto\"   # auto | on | off") ||
 		!strings.Contains(next, "气球设备") || !strings.Contains(next, "balloon device") {
@@ -1812,7 +1872,7 @@ func TestNextWiFiSetting(t *testing.T) {
 		}
 	}
 	if strings.Contains(string(Template(engine.Classic)), "next_wifi") ||
-		!strings.Contains(string(Template(engine.Next)), "# next_wifi = \"auto\"   # auto | on | off") {
+		strings.Contains(string(Template(engine.Next)), "# next_wifi = \"auto\"   # auto | on | off") != nextTemplateHas(KeyNextWiFi) {
 		t.Fatal("wrong next_wifi template")
 	}
 }
@@ -1836,6 +1896,9 @@ func TestNextMinitouchSetting(t *testing.T) {
 		}
 	}
 	next := string(Template(engine.Next))
+	if !nextTemplateHas(KeyNextMinitouch) {
+		return
+	}
 	if strings.Contains(string(Template(engine.Classic)), "next_minitouch") ||
 		!strings.Contains(next, "# next_minitouch = \"auto\"   # auto | on | off") ||
 		!strings.Contains(next, "minitouch") || !strings.Contains(next, "primary touchscreen") {
@@ -1853,6 +1916,9 @@ func TestNextHostComposerSetting(t *testing.T) {
 		}
 	}
 	next := string(Template(engine.Next))
+	if !nextTemplateHas(KeyNextHostComposer) {
+		return
+	}
 	const autoLine = "# next_host_composer = \"auto\"   # auto | on | off\n"
 	if !strings.Contains(next, autoLine) ||
 		strings.Contains(string(Template(engine.Classic)), "next_host_composer") {
@@ -1876,7 +1942,7 @@ func TestClassicOnlySwitches(t *testing.T) {
 		want       string // in the summary; in the start's log too when pinned
 		pinned     bool
 	}
-	if s := string(Template(engine.Next)); !strings.Contains(s, "# qos_boost = ") {
+	if s := string(Template(engine.Next)); strings.Contains(s, "# qos_boost = ") != nextTemplateHas(KeyQoSBoost) {
 		t.Error("the new engine's template lacks qos_boost")
 	}
 	for _, sw := range []struct{ key, env, off, auto string }{

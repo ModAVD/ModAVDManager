@@ -25,9 +25,9 @@ type InstanceArchiveResult struct {
 	Instance InstanceInfo `json:"instance"`
 }
 
-func InstanceArchiveSupported() bool {
-	s, e := avd.NewInstanceSpec(engine.Next)
-	return e == nil && s.Launch == engine.LaunchPackage && s.Features.Clone
+func instanceArchiveSupported(p root.Platform) bool {
+	s, ok := engine.ForPlatform(p, engine.Next)
+	return ok && s.Launch == engine.LaunchPackage && s.Features.Clone
 }
 func archiveSpec() (engine.Spec, error) {
 	if e := requireLifecycle(); e != nil {
@@ -352,6 +352,8 @@ func archiveMetadata(opt avd.CreateOptions, initialized bool) *jsonord.Obj {
 	} else {
 		meta.Set(avd.DataDiskModeKey, jsonord.NewString(avd.DataDiskAuto))
 	}
+	// the archive does not carry the sound mode
+	meta.Set(avd.SoundKey, jsonord.NewString(string(avd.DefaultSound)))
 	if opt.DataEncryption == avd.DataEncryptionNone {
 		meta.Set(avd.DataEncryptionKey, jsonord.NewString(avd.DataEncryptionNone))
 	}

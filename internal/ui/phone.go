@@ -19,6 +19,7 @@ import (
 	"modavd/internal/phone"
 	"modavd/internal/remotemodule"
 	"modavd/internal/root"
+	"modavd/internal/typing"
 	phonepage "modavd/internal/ui/phone"
 )
 
@@ -472,11 +473,23 @@ func (b phoneBackend) Key(ctx context.Context, i int, key string) error {
 	return b.send(ctx, i, func() (string, error) { return "input keyevent " + code, nil })
 }
 
+func (b phoneBackend) Touch(ctx context.Context, i int, device string, fingers []phone.Finger, matches phone.ScreenCheck) error {
+	on := make([]emu.Finger, len(fingers))
+	for k, f := range fingers {
+		on[k] = emu.Finger(f)
+	}
+	err := b.s.touch(ctx, i, "phone "+device, on, matches)
+	if errors.Is(err, errStaleScreen) {
+		return phone.Refuse(http.StatusConflict, "stale_screen")
+	}
+	return b.refusal("触摸", i, err)
+}
+
 const phoneTextTime = 7 * time.Second
 
-// Text goes through the host IME, which is the only way in for Chinese. The emulator's window has it to itself, so an
+// Type goes through the host IME, which is the only way in for Chinese. The emulator's window has it to itself, so an
 // instance with a window cannot be typed into from a phone. Neither the text nor its length is logged.
-func (b phoneBackend) Text(ctx context.Context, i int, text string) error {
+func (b phoneBackend) Type(ctx context.Context, i int, ops []typing.Op) error {
 	if err := b.running(ctx, i); err != nil {
 		return b.refusal("打字", i, err)
 	}
@@ -486,7 +499,7 @@ func (b phoneBackend) Text(ctx context.Context, i int, text string) error {
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), phoneTextTime)
 		defer cancel()
-		err := b.s.mgr.TypeText(ctx, i, text)
+		err := b.s.mgr.Type(ctx, i, ops)
 		if err == nil {
 			return nil
 		}
@@ -504,6 +517,8 @@ func (b phoneBackend) Text(ctx context.Context, i int, text string) error {
 		return phone.Refuse(http.StatusConflict, "ime_unavailable")
 	}))
 }
+
+func (b phoneBackend) TypingDone(i int) { b.s.mgr.TypingDone(i) }
 
 // phoneNoText is why no text can get into a running instance; "" when it can, unless its host IME turns out not to answer.
 func phoneNoText(in emu.InstanceInfo) string {
@@ -567,7 +582,7 @@ func phoneInstance(in emu.InstanceInfo, jobs []jobView, bootable bool, now time.
 	if running != nil {
 		kind, p = running.Kind, running.Progress
 	}
-	out := phone.Instance{Index: in.Index, Title: in.Title, Portrait: in.Config.Orientation == "portrait"}
+	out := phone.Instance{Index: in.Index, Title: in.Title, Portrait: in.Config.Orientation == "portrait", Touch: emu.CanTouch(in.Engine)}
 	switch {
 	case kind == kindStop && p != nil && p.Step == "grace":
 		out.State = "grace"

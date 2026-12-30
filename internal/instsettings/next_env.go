@@ -17,6 +17,8 @@ var nextEnv = []struct {
 	{key: KeyNextGPULowLat, env: "ANDROID_EMU_ASG_AWAKE_SPIN_US", off: "0", value: func(s Settings) string { return s.NextGPULowLatency }},
 	// window 0249; "1" would also force it where the window turns it off by itself, so on passes nothing
 	{key: KeyNextWindowGPU, env: "MODAVD_WINDOW_GPU", off: "0", window: true, value: func(s Settings) string { return s.NextWindowGPU }},
+	// gfxstream: ASTC textures stored as BC7 (3) or decoded to RGBA8 (0)
+	{key: KeyNextTexCompress, env: "ANDROID_EMU_VK_ASTC_BC3", on: "3", off: "0", value: func(s Settings) string { return s.NextTextureCompression }},
 }
 
 // NextEngineEnv is what the settings add to the new engine's environment.

@@ -141,7 +141,7 @@ func TestGuestKeyWriteNeedsBothCapabilitiesAndTarget(t *testing.T) {
 			}
 			draft := escapeDocument()
 			draft.Enabled = false
-			err := caps.checkGuestKeyWrite(emptyDocument(), &draft, engine.Classic)
+			err := caps.checkFeatureWrite(emptyDocument(), &draft, engine.Classic)
 			if tt.mutate == nil {
 				if err != nil || draft.ActiveProfileID != "escape" {
 					t.Fatalf("supported write: %+v %v", draft, err)
@@ -207,13 +207,13 @@ func TestGuestKeyStoreRejectsUnsupportedWritesAndAllowsRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	backed, err := DecodeDocument(bytes.NewReader(whole))
-	if err != nil || !documentRequiresGuestKey(backed) {
+	if err != nil || !documentRequiresWindowFeature(backed) {
 		t.Fatalf("backup lost Escape: %v", err)
 	}
 	// A baseline-only document can be saved for an actual Manager downgrade.
 	saved.Profiles = slices.Clone(saved.Profiles[:1])
 	saved, err = Save(ctx, r, 1, saved.Revision, saved)
-	if err != nil || documentRequiresGuestKey(saved) {
+	if err != nil || documentRequiresWindowFeature(saved) {
 		t.Fatalf("legacy recovery failed: %v", err)
 	}
 }

@@ -134,6 +134,8 @@ func EqualServices(a, b map[string]string) bool {
 // common boot-completed prologue that the service tail extends.
 const BootCompleted = `#!/system/bin/sh
 echo 3 > /proc/sys/kernel/printk || echo "<3>modavd: could not quiet the kernel console" > /dev/kmsg
+# Android came up with this permission state: keep it (kernelsu_next_state.sh).
+[ ! -f /data/adb/modavd-state/access.next ] || mv -f /data/adb/modavd-state/access.next /data/adb/modavd-state/access.good
 `
 
 // boot-completed is the first module hook where package manager and

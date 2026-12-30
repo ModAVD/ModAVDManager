@@ -14,6 +14,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
@@ -74,6 +75,9 @@ type Service struct {
 	QemuWindowedOf      func(i int, p host.Process) (bool, bool)
 	ColdRestart         func(ctx context.Context, i int, window bool, expect *host.Process) error
 }
+
+// Supported reports whether the engine starts with the manager's KernelSU modules, which grant and take back access.
+func Supported(rt engine.Runtime) bool { return rt.Setup == engine.SetupModules }
 
 func (s *Service) log() *logx.Logger {
 	if s != nil && s.Log != nil {
@@ -219,6 +223,9 @@ func (s *Service) Run(ctx context.Context, i int, action string) (*Status, error
 	}
 	if !in.NextPlay() {
 		return nil, errs.New(errs.Unsupported, "只有使用新引擎和 Google Play 系统镜像的实例支持授予应用超级用户权限")
+	}
+	if !Supported(in.Engine.Runtime()) {
+		return nil, errs.New(errs.Unsupported, "Linux 和 macOS 上的实例暂不支持授予应用超级用户权限")
 	}
 	if action == "status" {
 		a, booted, err := s.ReadStatusInfo(ctx, i)

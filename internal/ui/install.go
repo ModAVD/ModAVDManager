@@ -72,7 +72,7 @@ func (s *server) handleInstallPick(w http.ResponseWriter, r *http.Request) {
 		writeError(w, errs.Newf(errs.InvalidArgument, "%s 是空文件或不是普通文件", name))
 		return
 	}
-	s.startInstall(w, i, path, func() {})
+	s.startInstall(w, i, path, "", func() {})
 }
 
 func (s *server) pickAPK() (string, error) {
@@ -95,12 +95,18 @@ func checkAPKName(name string) error {
 }
 
 // startInstall begins the job that installs path and answers the request. done runs when path is no longer needed.
-func (s *server) startInstall(w http.ResponseWriter, i int, path string, done func()) {
+func (s *server) startInstall(w http.ResponseWriter, i int, path, pkg string, done func()) {
 	name := filepath.Base(path)
 	v, err := s.startJobFor(kindInstall, i, name, func(ctx context.Context, j *job, b backend) (any, error) {
 		defer done()
 		s.setProgress(j, jobProgress{Step: "install", Message: fmt.Sprintf("实例 %d 正在安装 %s", i, name), Total: progressTotal})
-		res, err := b.InstallAPK(ctx, i, path)
+		var res *emu.InstallResult
+		var err error
+		if pkg != "" {
+			res, err = b.InstallNewAPK(ctx, i, path, pkg)
+		} else {
+			res, err = b.InstallAPK(ctx, i, path)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -144,6 +150,15 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
+	// A separate route is essential. An older server could ignore a new
+	// query or multipart field and perform a replacement install instead.
+	pkg := r.PathValue("package")
+	if pkg != "" {
+		if err := emu.ValidateAppPackage(pkg); err != nil {
+			refuseUpload(w, r, err)
+			return
+		}
+	}
 	if err := s.checkFree(kindInstall, i); err != nil {
 		refuseUpload(w, r, err)
 		return
@@ -167,7 +182,7 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		refuseUpload(w, r, err)
 		return
 	}
-	s.startInstall(w, i, path, func() { os.RemoveAll(dir) })
+	s.startInstall(w, i, path, pkg, func() { os.RemoveAll(dir) })
 }
 
 // receiveAPK streams the "apk" part into a new folder under parent and returns the folder and the file.

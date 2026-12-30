@@ -39,6 +39,8 @@ var keymapCommand = &command{
 	dataOutput: true,
 	final:      true,
 	run:        runKeymap,
+	options: map[string]func(hostCaps) bool{"source-install": hasGameImport, "source-index": hasGameImport,
+		"source-file": hasGameImport, "source-hash": hasGameImport},
 }
 
 func runKeymap(c *cmdCtx) (any, error) {

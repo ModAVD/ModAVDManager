@@ -8,9 +8,9 @@ import (
 )
 
 // Host is the diagnostic source contract shared by the CLI and manager. Windows
-// maps the package scripts' sources directly. macOS supplies native hardware,
-// process and volume data and rejects Windows-only sources; its report layout
-// uses the platform's privacy and ownership rules.
+// maps the package scripts' sources directly. macOS and Linux supply native
+// hardware, process and volume data and reject Windows-only sources; their
+// report has its own layout, privacy and ownership rules (nativeReport).
 type Host interface {
 	WMI
 	Registry

@@ -14,9 +14,12 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/emu/guestime"
 	"modavd/internal/emu/layerfps"
+	"modavd/internal/emu/livetouch"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/host"
+	"modavd/internal/typing"
 )
 
 // adb for callers: one guest shell command (MCP tool) and the `modavd adb <i> ...` passthrough. Both go to the
@@ -77,24 +80,27 @@ func (m *Manager) Shell(ctx context.Context, i int, command string, timeout time
 	return &ShellResult{ExitCode: res.Code, Output: res.Out}, nil
 }
 
-// The details[Reason] of TypeText's error.
+// The details[Reason] of Type's error.
 const (
 	TypeNoField = "no_field"   // no text field in Android has the focus
 	TypeInUse   = "ime_in_use" // the instance's window has the host IME
 )
 
-// TypeText puts text, in any language, into the field that has the focus, through the host IME of a new engine's
-// instance that runs without a window. The text is in no log and no error.
-func (m *Manager) TypeText(ctx context.Context, i int, text string) error {
+// Type puts text, in any language, and a few keys into the field that has the focus, through the host IME of a new
+// engine's instance that runs without a window. The connection stays for what is typed next: TypingDone, a window that
+// opens, a stop or some seconds without typing end it. The text is in no log and no error.
+func (m *Manager) Type(ctx context.Context, i int, ops []typing.Op) error {
 	if _, err := m.instance(i); err != nil {
 		return err
 	}
-	if _, ok, err := m.qemuOf(i); err != nil {
-		return err
-	} else if !ok {
-		return errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有在运行", i)
+	if !m.typing.Has(i) { // finding the process takes longer than all the rest
+		if _, ok, err := m.qemuOf(i); err != nil {
+			return err
+		} else if !ok {
+			return errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有在运行", i)
+		}
 	}
-	err := guestime.Commit(ctx, m.Root.AdbServerPort(), m.Root.Ports().Serial(i), text)
+	err := m.typing.Send(ctx, i, m.Root.AdbServerPort(), m.Root.Ports().Serial(i), ops)
 	switch {
 	case err == nil:
 		return nil
@@ -104,6 +110,50 @@ func (m *Manager) TypeText(ctx context.Context, i int, text string) error {
 		return errs.WithDetail(errs.New(errs.Busy, "实例窗口正在使用电脑输入法"), errs.Reason, TypeInUse)
 	}
 	return errs.Wrap(errs.Unsupported, err, "未能使用电脑输入法").WithOutput(err.Error())
+}
+
+// TypingDone lets go of the host IME of instance i, so that a window can have it at once. Without a connection it does
+// nothing.
+func (m *Manager) TypingDone(i int) {
+	m.typing.Close(i)
+}
+
+// Finger is one that is on the screen (Touch).
+type Finger = livetouch.Finger
+
+// CanTouch: Touch works on an instance of this engine here. The new engine's console passes touches on since 0.53.0;
+// the macOS one has its input elsewhere.
+func CanTouch(engineName string) bool {
+	return engineName == string(engine.Next) && !engine.Next.Runtime().UsesDisplaySession()
+}
+
+// Touch says which fingers of source are on the screen of instance i now (livetouch.Screens.Set); none lifts them all.
+// Who has fingers on it says so again within a second, else they are lifted. Places are on the screen as the hardware
+// has it, not turned.
+func (m *Manager) Touch(ctx context.Context, i int, source string, fingers []livetouch.Finger) error {
+	if !m.touch.Has(i) { // with a connection all this has been looked at, and it takes longer than the rest
+		in, err := m.instance(i)
+		if err != nil {
+			return err
+		}
+		if !CanTouch(string(in.Engine)) {
+			return errs.New(errs.Unsupported, "这台实例不支持实时触摸")
+		}
+		if len(fingers) == 0 {
+			return nil
+		}
+		if _, ok, err := m.qemuOf(i); err != nil {
+			return err
+		} else if !ok {
+			return errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有在运行", i)
+		}
+	}
+	if err := m.touch.Set(ctx, i, m.Root.Ports().Console(i), source, fingers); errors.Is(err, livetouch.ErrTooMany) {
+		return errs.Newf(errs.InvalidArgument, "最多同时按住 %d 根手指", livetouch.MaxFingers)
+	} else if err != nil {
+		return errs.Wrap(errs.Internal, err, "触摸未能发送到实例").WithOutput(err.Error())
+	}
+	return nil
 }
 
 // AdbPassthrough runs `adb -P <private port> -s <serial> args...` with the given stdio and returns adb's exit code
