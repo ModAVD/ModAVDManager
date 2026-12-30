@@ -108,7 +108,7 @@ func (s Service) PlanStockModules(in *avd.Instance, settings instsettings.Settin
 		}
 		s.Log.Warnf("实例 %d 按 next_kernelsu = \"on\" 加载 KernelSU，但这台电脑会给安卓开启处理器的 IBT 防护，当前的模块遇到它会让安卓反复重启。开不了机时请把 next_kernelsu 改为 auto 后冷启动", in.Index)
 	}
-	ramdisk, err := s.NextRamdisk()
+	ramdisk, err := s.NextRamdisk("")
 	if err != nil && m.autoDigitalis && !m.chosen() {
 		s.Log.Warnf("实例 %d 本次使用 Google 转译：%v", in.Index, err)
 		return StockModules{}, "", nil

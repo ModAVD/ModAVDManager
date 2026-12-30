@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"modavd/internal/preinit"
 )
 
 func TestNextProfileKMI(t *testing.T) {
@@ -55,7 +57,7 @@ func TestNextRamdisk(t *testing.T) {
 		}
 	}
 	build := func() string {
-		path, err := NextRamdisk(filepath.Join(dir, "cache"), base, dir, p, nil)
+		path, err := NextRamdisk(filepath.Join(dir, "cache"), base, dir, p, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +105,7 @@ func TestNextRamdisk(t *testing.T) {
 		seen[changed] = true
 	}
 	input("ksud", []byte("corrupted"))
-	if _, err := NextRamdisk(dir, base, dir, p, nil); err == nil {
+	if _, err := NextRamdisk(dir, base, dir, p, nil, ""); err == nil {
 		t.Fatal("unverified daemon")
 	}
 }
@@ -112,11 +114,11 @@ func TestNextRamdiskFirstProgram(t *testing.T) {
 	vendor := encodeLZ4LegacyLiteral(packNewcCPIO([]cpioEntry{{name: "vendor"}}))
 	stock := append(encodeLZ4LegacyLiteral(packNewcCPIO([]cpioEntry{{ino: 7, name: "init", data: []byte("stock")}})), vendor...)
 	cache := t.TempDir()
-	plain, err := cachedRamdisk(cache, stock, []byte("ksuinit"), []byte("ko"), []byte("ksud"), nil)
+	plain, err := cachedRamdisk(cache, stock, []byte("ksuinit"), []byte("ko"), []byte("ksud"), nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, err := cachedRamdisk(cache, stock, []byte("ksuinit"), []byte("ko"), []byte("ksud"), []byte("first"))
+	path, err := cachedRamdisk(cache, stock, []byte("ksuinit"), []byte("ko"), []byte("ksud"), []byte("first"), "")
 	if err != nil || path == plain {
 		t.Fatal(path, err)
 	}
@@ -143,6 +145,61 @@ func TestNextRamdiskFirstProgram(t *testing.T) {
 	want := map[string]string{"init": "first", "init.ksu": "ksuinit", "init.real": "stock", "kernelsu.ko": "ko"}
 	if !maps.Equal(got, want) || len(inodes) != len(want) {
 		t.Fatal(got, inodes)
+	}
+}
+
+func TestNextRamdiskADBKey(t *testing.T) {
+	stock := encodeLZ4LegacyLiteral(packNewcCPIO([]cpioEntry{{ino: 7, name: "init", data: []byte("stock")}}))
+	cache := t.TempDir()
+	build := func(first []byte, key string) (string, map[string]string) {
+		t.Helper()
+		path, err := cachedRamdisk(cache, stock, []byte("ksuinit"), []byte("ko"), []byte("ksud"), first, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stream, _, err := splitFirstLZ4LegacyStream(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := parseNewcCPIO(stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, inodes := map[string]string{}, map[uint32]bool{}
+		for _, f := range files {
+			got[f.name] = string(f.data)
+			inodes[f.ino] = true
+		}
+		if len(inodes) != len(files) {
+			t.Errorf("shared inodes: %v", inodes)
+		}
+		return path, got
+	}
+	first := []byte("first")
+	without, files := build(first, "")
+	if _, ok := files[preinit.ADBKeyFile]; ok {
+		t.Error("a key file without a key")
+	}
+	one, files := build(first, "one")
+	if files[preinit.ADBKeyFile] != "one" {
+		t.Errorf("key file: %q", files)
+	}
+	two, _ := build(first, "two")
+	if one == without || two == one || two == without {
+		t.Error("the key does not count for the name")
+	}
+	// A running instance keeps the file it was started with.
+	for _, path := range []string{without, one} {
+		if _, err := os.Stat(path); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, files := build(nil, "one"); files[preinit.ADBKeyFile] != "" {
+		t.Error("a key without the program that reads it")
 	}
 }
 

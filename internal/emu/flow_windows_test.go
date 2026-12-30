@@ -2725,6 +2725,40 @@ func TestNextLaunchKeepsControlPortsWithArguments(t *testing.T) {
 	}
 }
 
+func TestGuestADBKeyScope(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	old := signingKey
+	defer func() { signingKey = old }()
+	signingKey = func() string { return "key" }
+	encrypted, plain := map[string]*jsonord.Value{}, map[string]*jsonord.Value{avd.DataEncryptionKey: jsonord.NewString(avd.DataEncryptionNone)}
+	for _, c := range []struct {
+		name    string
+		meta    map[string]*jsonord.Value
+		process engine.ProcessModel
+		control string
+		want    string
+	}{
+		{"unencrypted", plain, engine.WindowsNextProcess, "on", "key"},
+		{"encrypted", encrypted, engine.WindowsNextProcess, "on", ""},
+		{"next_control off", plain, engine.WindowsNextProcess, "off", ""},
+		{"Linux", plain, engine.LinuxNextProcess, "on", ""},
+		{"macOS", plain, engine.DarwinNextProcess, "on", ""},
+	} {
+		if err := r.RemoveInstanceMeta(3); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.UpdateInstanceMeta(3, c.meta); err != nil {
+			t.Fatal(err)
+		}
+		settings := instsettings.Defaults()
+		settings.NextControl = c.control
+		if got := m.guestADBKey(3, c.process, settings); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // Test the production spawn hook with an already used second-stamped log and
 // a fixture that writes the engine report before the spawn call returns.
 func TestNextLaunchBootReportStartsBeforeSpawn(t *testing.T) {

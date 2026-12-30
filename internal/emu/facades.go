@@ -2469,8 +2469,8 @@ func (m *Manager) nextKernelSU() (kernelsu.Profile, string, error) {
 	return m.ksuService().NextKernelSU()
 }
 
-func (m *Manager) nextRamdisk() (string, error) {
-	return m.ksuService().NextRamdisk()
+func (m *Manager) nextRamdisk(adbKey string) (string, error) {
+	return m.ksuService().NextRamdisk(adbKey)
 }
 
 func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, balloon, minitouch bool) (nextModuleBoot, error) {

@@ -16,6 +16,10 @@ import (
 // second one is for a ramdisk that has lost ksuinit.
 var Next = []string{"init.ksu", "init.real"}
 
+// ADBKeyFile holds the public key of the computer's adb in the root of the ramdisk (ModAVD/ModAVD#1079). The guest
+// program (internal/guestctl) adds it to the keys Android trusts, before Android's framework starts.
+const ADBKeyFile = "modavd_adb_key"
+
 const (
 	blocks = "sys/block"
 	device = "dev/block/dm-0" // first-stage init creates "system" first

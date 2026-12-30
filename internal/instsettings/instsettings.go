@@ -570,8 +570,8 @@ var options = []option{
 	},
 	{
 		key: KeyNextControl, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
-		zh:    "Windows 新引擎的 Google Play 实例多一条不经过 adb 的通道，adb 连不上时也能保存数据、正常关机。只有本机当前用户能用，安卓里的应用用不了。需要 KernelSU。改成 off 后关机只走 adb，下次冷启动生效。",
-		en:    "Google Play instances on the Windows new engine get a channel besides adb, so that they can save their data and shut down properly while adb cannot connect. Only your Windows account can use it, no app in Android. Requires KernelSU. Set off to shut down through adb only from the next cold boot.",
+		zh:    "Windows 新引擎的 Google Play 实例多一条不经过 adb 的通道，adb 连不上时也能保存数据、正常关机。只有本机当前用户能用，安卓里的应用用不了。数据盘不加密的实例还会自动信任这台电脑的 adb，不弹授权框。需要 KernelSU。改成 off 后关机只走 adb，也不再自动授权，下次冷启动生效。",
+		en:    "Google Play instances on the Windows new engine get a channel besides adb, so that they can save their data and shut down properly while adb cannot connect. Only your Windows account can use it, no app in Android. Instances whose data disk is not encrypted also trust this PC's adb without a dialog. Requires KernelSU. Set off to shut down through adb only and authorize by hand from the next cold boot.",
 		field: func(s *Settings) any { return &s.NextControl },
 	},
 	{

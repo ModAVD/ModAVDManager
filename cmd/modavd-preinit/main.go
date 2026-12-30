@@ -25,8 +25,9 @@ func main() {
 	}
 	// Without the first helper the boot only takes longer, without the second a shutdown needs adb. They keep files 0 to
 	// 2: a Go program that starts without them needs /dev/null, and the init that runs meanwhile is about to replace /dev.
+	env := map[string][]string{guestctl.HelperName: guestctl.Env("/")}
 	for _, name := range []string{helper, guestctl.HelperName} {
-		_, _ = syscall.ForkExec("/init", []string{name}, &syscall.ProcAttr{Files: []uintptr{0, 1, 2}})
+		_, _ = syscall.ForkExec("/init", []string{name}, &syscall.ProcAttr{Env: env[name], Files: []uintptr{0, 1, 2}})
 	}
 	for _, next := range preinit.Next {
 		_ = syscall.Exec("/"+next, os.Args, os.Environ())

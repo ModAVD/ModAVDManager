@@ -36,7 +36,8 @@ func (s Service) NextKernelSU() (kernelsu.Profile, string, error) {
 	return p, p.NextDir(s.Root.NextGuestDir()), nil
 }
 
-func (s Service) NextRamdisk() (string, error) {
+// NextRamdisk returns the ramdisk of the new engine. adbKey is the public key Android is to trust, "" for none.
+func (s Service) NextRamdisk(adbKey string) (string, error) {
 	sdk := s.Root.RuntimeSDK()
 	profile, dir, err := s.NextKernelSU()
 	if err == nil {
@@ -45,7 +46,7 @@ func (s Service) NextRamdisk() (string, error) {
 			first = guest.Preinit()
 		}
 		var path string
-		path, err = kernelsu.NextRamdisk(s.Root.GuestPatchDir(), filepath.Join(sdk, root.NextSystemImageTarget(), "ramdisk.img"), dir, profile, first)
+		path, err = kernelsu.NextRamdisk(s.Root.GuestPatchDir(), filepath.Join(sdk, root.NextSystemImageTarget(), "ramdisk.img"), dir, profile, first, adbKey)
 		if err == nil {
 			return path, nil
 		}

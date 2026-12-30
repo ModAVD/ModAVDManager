@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
@@ -208,7 +209,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			m.Log.Warnf("实例 %d 已跳过 linker64 符号别名，需要 API 37 x86_64 Play 镜像并明确设置 next_kernelsu = \"on\"", i)
 		}
 	} else if modules && settings.NextKernelSU != "off" {
-		ramdisk, err = m.nextRamdisk()
+		ramdisk, err = m.nextRamdisk(m.guestADBKey(i, spec.Process, settings))
 	}
 	if err != nil {
 		return nil, err
@@ -312,6 +313,21 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, dir: dir, memoryMB: memoryMB,
 		nextRuntime: nextRuntime, nextServices: nextServices, stock: stock}, nil
 }
+
+// guestADBKey is the key Android is to trust from the start (ModAVD/ModAVD#1079), "" to leave that to the engine, which
+// only hands over its own key, on the first boot, and to the dialog. An encrypted /data stays as it is.
+func (m *Manager) guestADBKey(i int, process engine.ProcessModel, settings instsettings.Settings) string {
+	if process != engine.WindowsNextProcess || settings.NextControl != "on" {
+		return ""
+	}
+	if mode, err := hostlaunch.DataEncryptionMode(m.Root.InstanceMeta(i)); err != nil || mode != avd.DataEncryptionNone {
+		return ""
+	}
+	return signingKey()
+}
+
+// signingKey is replaced in tests.
+var signingKey = adb.SigningKey
 
 // The macOS engine takes only its default devices. The setting may come with a modavd.toml from another computer, and
 // must not keep the instance from starting there.

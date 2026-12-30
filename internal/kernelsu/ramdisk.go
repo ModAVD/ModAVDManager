@@ -45,11 +45,12 @@ type cpioEntry struct {
 // /lib/modules), rewrites only stream 0 so that /init becomes /init.real and /init is ksuinit
 // alongside /kernelsu.ko, and appends the trailing vendor ramdisk stream(s) verbatim.
 func PatchRamdisk(baseRamdisk, ksuinitBytes, koBytes []byte) ([]byte, error) {
-	return patchRamdisk(baseRamdisk, ksuinitBytes, koBytes, nil)
+	return patchRamdisk(baseRamdisk, ksuinitBytes, koBytes, nil, "")
 }
 
 // patchRamdisk with first: that program becomes /init and ksuinit /init.ksu, which first starts (internal/preinit).
-func patchRamdisk(baseRamdisk, ksuinitBytes, koBytes, first []byte) ([]byte, error) {
+// adbKey, when there is one, goes with it.
+func patchRamdisk(baseRamdisk, ksuinitBytes, koBytes, first []byte, adbKey string) ([]byte, error) {
 	if len(baseRamdisk) < 4 || !bytes.Equal(baseRamdisk[:4], lz4LegacyMagic) {
 		return nil, fmt.Errorf("原版 ramdisk.img 不是 Android lz4_legacy 格式")
 	}
@@ -103,6 +104,9 @@ func patchRamdisk(baseRamdisk, ksuinitBytes, koBytes, first []byte) ([]byte, err
 	if len(first) > 0 {
 		ksuinitName = preinit.Next[0]
 		outEntries = append(outEntries, cpioEntry{ino: maxIno + 3, mode: 0o100750, nlink: 1, name: "init", data: first})
+		if adbKey != "" {
+			outEntries = append(outEntries, cpioEntry{ino: maxIno + 4, mode: 0o100600, nlink: 1, name: preinit.ADBKeyFile, data: []byte(adbKey)})
+		}
 	}
 	outEntries = append(outEntries,
 		cpioEntry{
@@ -413,8 +417,8 @@ func appendConfig(patched []byte) []byte {
 
 // NextRamdisk shares immutable, content-addressed images across instances.
 // Hash the same bytes we patch, including ksud so the whole release moves together.
-// first is the program to put in front of ksuinit (guest.Preinit), or nil.
-func NextRamdisk(cache, basePath, dir string, profile Profile, first []byte) (string, error) {
+// first is the program to put in front of ksuinit (guest.Preinit), or nil. adbKey is the key it makes Android trust, or "".
+func NextRamdisk(cache, basePath, dir string, profile Profile, first []byte, adbKey string) (string, error) {
 	base, err := readBounded(basePath, MaxRamdiskBytes)
 	if err != nil {
 		return "", err
@@ -430,12 +434,16 @@ func NextRamdisk(cache, basePath, dir string, profile Profile, first []byte) (st
 		}
 		inputs[f.Name] = data
 	}
-	return cachedRamdisk(cache, base, inputs["ksuinit"], inputs["kernelsu.ko"], inputs["ksud"], first)
+	return cachedRamdisk(cache, base, inputs["ksuinit"], inputs["kernelsu.ko"], inputs["ksud"], first, adbKey)
 }
 
-func cachedRamdisk(cache string, base, init, ko, daemon, first []byte) (string, error) {
+func cachedRamdisk(cache string, base, init, ko, daemon, first []byte, adbKey string) (string, error) {
+	inputs := [][]byte{base, init, ko, daemon, []byte(nextConfig), first}
+	if adbKey != "" {
+		inputs = append(inputs, []byte(adbKey))
+	}
 	h := sha256.New()
-	for _, input := range [][]byte{base, init, ko, daemon, []byte(nextConfig), first} {
+	for _, input := range inputs {
 		sum := sha256.Sum256(input)
 		h.Write(sum[:])
 	}
@@ -443,7 +451,7 @@ func cachedRamdisk(cache string, base, init, ko, daemon, first []byte) (string, 
 	if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() && fi.Size() > 0 {
 		return path, nil
 	}
-	patched, err := patchRamdisk(base, init, ko, first)
+	patched, err := patchRamdisk(base, init, ko, first, adbKey)
 	if err != nil {
 		return "", err
 	}

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -80,7 +81,8 @@ func becomeRoot() {
 		return
 	}
 	// The file is gone from the ramdisk by now, but not for the process that runs it.
-	_ = syscall.Exec("/proc/self/exe", []string{HelperName, serveArg}, []string{"PATH=/system/bin"})
+	env := []string{"PATH=/system/bin", adbKeyEnv + "=" + os.Getenv(adbKeyEnv)}
+	_ = syscall.Exec("/proc/self/exe", []string{HelperName, serveArg}, env)
 }
 
 // enterInit moves the calling thread, which must be locked and never reused, to init's mount namespace: the ramdisk's
@@ -104,12 +106,16 @@ type server struct {
 
 func serve() {
 	_ = os.WriteFile("/proc/self/oom_score_adj", []byte("-1000"), 0)
+	// Works without the port too.
+	var work sync.WaitGroup
+	defer work.Wait()
+	work.Go(func() { keepADBKey(os.Getenv(adbKeyEnv)) })
 	for end := time.Now().Add(portWait); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		fd, err := openPort("/sys/class/virtio-ports", "/dev")
 		if err != nil {
 			continue
 		}
-		_ = os.WriteFile("/dev/kmsg", []byte("<6>modavd: control port ready\n"), 0)
+		kmsg("control port ready")
 		(&server{port: fd}).run()
 		return
 	}
@@ -442,17 +448,8 @@ func run(timeout time.Duration, env []string, name string, args ...string) (stri
 
 // runContext runs a program of Android in init's mount namespace, and ends everything it started with ctx.
 func runContext(ctx context.Context, env []string, name string, args ...string) (string, error) {
-	type result struct {
-		out string
-		err error
-	}
-	done := make(chan result, 1)
-	go func() {
-		runtime.LockOSThread() // for enterInit; the thread ends with this goroutine
-		if err := enterInit(); err != nil {
-			done <- result{err: err}
-			return
-		}
+	var out []byte
+	err := inInit(func() (err error) {
 		cmd := exec.CommandContext(ctx, name, args...)
 		if env == nil {
 			env = []string{"PATH=/system/bin"}
@@ -461,9 +458,8 @@ func runContext(ctx context.Context, env []string, name string, args ...string) 
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 		cmd.WaitDelay = time.Second
-		out, err := cmd.Output()
-		done <- result{string(out), err}
-	}()
-	r := <-done
-	return r.out, r.err
+		out, err = cmd.Output()
+		return err
+	})
+	return string(out), err
 }
