@@ -255,6 +255,8 @@ modavd keymap version
 modavd keymap validate [--exchange]
 modavd keymap capabilities <i>
 modavd keymap get <i>
+modavd keymap recordings <i>
+modavd keymap save-recordings <i> --expect-revision N
 modavd keymap save <i> --expect-revision N
 modavd keymap import <i> --expect-revision N [--vendor mumu|ldplayer ...] [--allow-partial]
 modavd keymap replace <i> --expect-revision N --profile ID
@@ -264,7 +266,7 @@ modavd keymap sources [--vendor ID [--source-install ID [--source-index N]]]
 modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]
 ```
 
-命令输出 UTF-8 JSON。`save`、原生 `import` 和 `replace` 从标准输入读取 JSON。写入操作必须带 `--expect-revision`，防止并发覆盖。导入厂商方案还支持 `--source-install`、`--source-index`、`--source-file`、`--source-hash`、`--candidate-hash` 与 `--allow-partial`。交换文件示例、原生宏和升级步骤见[按键方案规范](../protocols/keymap.md)。
+命令输出 UTF-8 JSON。`save`、`save-recordings`、原生 `import` 和 `replace` 从标准输入读取 JSON。写入操作必须带 `--expect-revision`，防止并发覆盖。保存录制库时，正文保留 `recordings` 返回的独立版本号，`--expect-revision` 填同一版本号。导入厂商方案还支持 `--source-install`、`--source-index`、`--source-file`、`--source-hash`、`--candidate-hash` 与 `--allow-partial`。交换文件示例、原生宏和升级步骤见[按键方案规范](../protocols/keymap.md)。
 
 ### 从模拟器导入游戏
 

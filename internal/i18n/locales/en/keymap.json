@@ -1,4 +1,5 @@
 {
+  "同一毫秒内的触摸顺序无法保留，请调整间隔": "Adjust the delays to preserve the order of touches in the same millisecond",
   "当前模拟器组件不支持滚轮映射或方向技能": "This emulator does not support wheel bindings or directional skills",
   "滚轮不能触发按住循环或两段宏": "Wheel input cannot trigger hold loops or two-phase macros",
   "请只选择一条录制转换为宏": "Choose one recording to convert to a macro",

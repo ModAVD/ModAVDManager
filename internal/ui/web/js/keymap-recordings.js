@@ -146,6 +146,7 @@ export async function openRecordings(index, targets, signal) {
     render();
   }
   function commit(items) {
+    status.textContent = '';
     past.push({ list, current, page });
     if (past.length > 10) past.shift();
     future.length = 0;

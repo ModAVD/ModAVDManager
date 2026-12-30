@@ -255,6 +255,8 @@ modavd keymap version
 modavd keymap validate [--exchange]
 modavd keymap capabilities <i>
 modavd keymap get <i>
+modavd keymap recordings <i>
+modavd keymap save-recordings <i> --expect-revision N
 modavd keymap save <i> --expect-revision N
 modavd keymap import <i> --expect-revision N [--vendor mumu|ldplayer ...] [--allow-partial]
 modavd keymap replace <i> --expect-revision N --profile ID
@@ -264,7 +266,7 @@ modavd keymap sources [--vendor ID [--source-install ID [--source-index N]]]
 modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]
 ```
 
-Commands return UTF-8 JSON. `save`, native `import` and `replace` read JSON from standard input. Writes require `--expect-revision` to prevent concurrent overwrites. Vendor imports also accept `--source-install`, `--source-index`, `--source-file`, `--source-hash`, `--candidate-hash` and `--allow-partial`. See the [keymap specification](../protocols/keymap.en.md) for sample exchange files, native macros and upgrade steps.
+Commands return UTF-8 JSON. `save`, `save-recordings`, native `import` and `replace` read JSON from standard input. Writes require `--expect-revision` to prevent concurrent overwrites. For `save-recordings`, keep the revision returned by `recordings` in the JSON and pass it as `--expect-revision`. Vendor imports also accept `--source-install`, `--source-index`, `--source-file`, `--source-hash`, `--candidate-hash` and `--allow-partial`. See the [keymap specification](../protocols/keymap.en.md) for sample exchange files, native macros and upgrade steps.
 
 ### Game import
 

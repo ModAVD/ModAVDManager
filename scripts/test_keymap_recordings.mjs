@@ -57,7 +57,7 @@ test('wheel capture only consumes vertical input while listening and supports mo
   assert.equal(macroTrigger({ mode: 'once' }, 'MouseWheelDown', []).device, 'mouse');
 });
 
-test('editing the delay retains the chosen recording and destination instance', async t => {
+test('field commits keep click targets and copy the latest draft to the chosen instance', async t => {
   const { api } = await import('../internal/ui/web/js/api.js');
   const viewport = { width: 1280, height: 720, rotation: 0, displayId: 0 };
   const playback = { speed: 1, loopMode: 'count', loopCount: 1, loopIntervalMs: 50 };
@@ -112,6 +112,10 @@ test('editing the delay retains the chosen recording and destination instance', 
   assert.deepEqual(copied.playback, { ...playback, speed: 2, loopIntervalMs: 200 });
   assert.equal(recordings[0].name, 'a');
   assert.equal(events[1].atMs, 30);
+  const mode = field(T.recordings.mode);
+  mode.value = 'duration';
+  mode.onchange();
+  assert.equal(dialog.querySelector('[role="status"]').textContent, T.recordings.changed);
 });
 
 for (const field of ['name', 'delay']) {

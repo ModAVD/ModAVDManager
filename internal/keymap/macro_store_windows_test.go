@@ -254,3 +254,45 @@ func TestPressReleaseRequiresPairedEditorAndExecutor(t *testing.T) {
 		t.Fatalf("snapshot sent to incompatible window: %v", err)
 	}
 }
+
+func TestSnapshotChecksOnlySelectedMacroControls(t *testing.T) {
+	r := keymapRoot(t)
+	receipt, _, _ := pairNext(t, r)
+	base := []string{"keymap.v1", "keymap.v2", "macro.once.v2"}
+	full := append(base, MacroControlsFeature)
+	receipt["execute"], receipt["edit"] = full, full
+	publishNext(t, r, receipt, loading)
+	x := macroFile(t)
+	macro := x.Macros[0]
+	profile := macroProfile(macro)
+	profile.Bindings[0].Trigger = Trigger{Type: "modifier", Key: "Shift", Mode: "isolatedTap"}
+	plain := Profile{ID: "plain", Name: "Plain", Viewport: profile.Viewport, Bindings: []Binding{}}
+	loop := macro
+	loop.ID, loop.Name, loop.Mode, loop.LoopIntervalMS = "loop", "Loop", "toggleLoop", new(100)
+	doc := Document{SchemaVersion: 2, Profiles: []Profile{plain, profile}, Macros: []Macro{macro, loop}, ActiveProfileID: plain.ID, Enabled: true}
+	got, err := (WriteOptions{Upgrade: true}).Save(t.Context(), r, 1, 0, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt["execute"], receipt["edit"] = base, base
+	publishNext(t, r, receipt, loading)
+	loaded, err := WindowSnapshot(t.Context(), r, 1, strings.NewReader(`{"session":"launch","guestEpoch":2}`))
+	if err != nil || !reflect.DeepEqual(loaded, got) {
+		t.Fatal(err, loaded)
+	}
+	got.ActiveProfileID = profile.ID
+	if _, err = Save(t.Context(), r, 1, got.Revision, got); errs.CodeOf(err) != errs.NotReady {
+		t.Fatal("old window enabled modifier", err)
+	}
+	if got.supportsSelectedControls(profile) {
+		t.Fatal("modifier accepted")
+	}
+	profile.Bindings[0].Trigger = Trigger{Type: "button", Device: "keyboard", Code: "KeyH"}
+	if !got.supportsSelectedControls(profile) {
+		t.Fatal("ordinary macro blocked")
+	}
+	profile.Bindings[0].Action.MacroID = loop.ID
+	if got.supportsSelectedControls(profile) {
+		t.Fatal("loop accepted")
+	}
+}

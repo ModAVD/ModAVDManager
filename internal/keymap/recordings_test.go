@@ -61,3 +61,28 @@ func TestRejectInvalidRecording(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordingRevisionAndFrameOrder(t *testing.T) {
+	if _, err := DecodeRecordings(strings.NewReader(strings.Replace(recordingExample, `"revision":0,`, "", 1))); err == nil {
+		t.Fatal("missing revision treated as zero")
+	}
+	lib, err := DecodeRecordings(strings.NewReader(recordingExample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	touch := func(op string, slot, at int) RecordedEvent {
+		return RecordedEvent{Op: op, Slot: &slot, At: &at, Point: []float64{0.2, 0.4}}
+	}
+	events := []RecordedEvent{touch("touchDown", 0, 0), touch("touchDown", 1, 20), touch("touchUp", 0, 20), touch("touchUp", 1, 40)}
+	lib.Recordings[0].Events = events
+	if err = lib.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = RecordingMacro(lib); err == nil {
+		t.Fatal("second press would be reordered after first lift")
+	}
+	events[1], events[2] = events[2], events[1]
+	if _, err = RecordingMacro(lib); err != nil {
+		t.Fatal(err)
+	}
+}

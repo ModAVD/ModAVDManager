@@ -123,9 +123,17 @@ func (lib RecordingLibrary) validate() error {
 
 func DecodeRecordings(r io.Reader) (RecordingLibrary, error) {
 	var lib RecordingLibrary
-	if err := decode(r, &lib); err != nil {
+	wire := struct {
+		*RecordingLibrary
+		Revision *int64 `json:"revision"`
+	}{RecordingLibrary: &lib}
+	if err := decode(r, &wire); err != nil {
 		return RecordingLibrary{}, err
 	}
+	if wire.Revision == nil {
+		return RecordingLibrary{}, invalid("revision", "录制库版本无效")
+	}
+	lib.Revision = *wire.Revision
 	if err := lib.validate(); err != nil {
 		return RecordingLibrary{}, err
 	}
@@ -145,25 +153,47 @@ func RecordingMacro(lib RecordingLibrary) (Exchange, error) {
 	m := Macro{ID: rec.ID, Name: rec.Name, Viewport: rec.Viewport, Mode: "once", Reentry: "ignore"}
 	var points [8][]float64
 	last := 0
+	// A macro frame sends moves, then lifts, then presses. Reject simultaneous
+	// samples that would change the contact sequence during conversion.
+	const (
+		move = iota
+		lift
+		press
+	)
+	order := move
 	for _, e := range rec.Events {
+		if *e.At != last {
+			order = move
+		}
 		for last < *e.At {
 			wait := min(*e.At-last, 10000)
 			m.OnPress = append(m.OnPress, MacroStep{Op: "wait", DurationMS: &wait})
 			last += wait
 		}
 		step := MacroStep{Op: e.Op, Slot: e.Slot}
+		first, final := move, move
 		switch e.Op {
 		case "systemKey":
+			order = move // navigation ends the current frame
 			step.Key = &e.Key
 		case "touchUp":
+			first, final = lift, lift
 			// A macro lifts at the last position. Preserve a distinct final sample.
 			if !slices.Equal(points[*e.Slot], e.Point) {
+				first = move
 				m.OnPress = append(m.OnPress, MacroStep{Op: "touchMove", Slot: e.Slot, Point: e.Point})
 			}
 		default:
+			if e.Op == "touchDown" {
+				first, final = press, press
+			}
 			points[*e.Slot] = e.Point
 			step.Point = e.Point
 		}
+		if first < order {
+			return Exchange{}, invalid("events", "同一毫秒内的触摸顺序无法保留，请调整间隔")
+		}
+		order = final
 		m.OnPress = append(m.OnPress, step)
 		if len(m.OnPress) > 256 {
 			break

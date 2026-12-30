@@ -758,6 +758,18 @@ test('a hold loop can replace its own Ctrl chord with Ctrl and back', async () =
   assert.equal(sent.length, 2);
 });
 
+test('a window without extended keys cannot save a quick macro binding to F2', async () => {
+  await show(a17());
+  await open('keymap.macro');
+  const k = keymapOf(0);
+  k.caps = { ...k.caps, edit: k.caps.edit.filter(code => code !== 'extendedKeys.v1') };
+  const el = all('.km-key')[0];
+  await click(el);
+  await press(el, 'F2');
+  assert.equal(text('.tip.is-bad'), T.keymap.oldWin);
+  assert.deepEqual(sent, []);
+});
+
 test('a key: the one that is pressed, unless it is taken', async () => {
   await show(a17());
   await open('keymap.macro');

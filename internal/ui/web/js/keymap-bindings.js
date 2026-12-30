@@ -13,8 +13,9 @@ const extendedKeys = [
   ['NumpadDivide', 'Num /'], ['NumpadDecimal', 'Num .'], ['NumpadEnter', 'Num Enter'],
 ];
 const extendedCodes = new Set([...extendedKeys.map(([code]) => code), 'MouseMiddle']);
+export const isExtendedKey = code => extendedCodes.has(code);
 export const usesExtendedKeys = (profile) => !!profile?.bindings.some(({ trigger: tr }) =>
-  [tr?.code, tr?.up, tr?.down, tr?.left, tr?.right].some(code => extendedCodes.has(code)));
+  [tr?.code, tr?.up, tr?.down, tr?.left, tr?.right].some(isExtendedKey));
 
 export const isWheel = code => code === 'MouseWheelUp' || code === 'MouseWheelDown';
 export const usesWheelAim = profile => !!profile?.bindings.some(b => isWheel(b.trigger?.code) || b.action?.type === 'aim');

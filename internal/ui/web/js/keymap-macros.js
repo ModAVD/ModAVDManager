@@ -4,7 +4,7 @@ import { T } from './copy.js';
 import { openDialog } from './ui.js';
 import { newStep, stepEditor } from './keymap-macro-steps.js';
 import { editCommands } from './keymap-macro-commands.js';
-import { isWheel, usesWheelAim, keys, keyLabel, macroSummary, captureKey, reservedShortcut, takenBy, macroTrigger, needsMacroControls } from './keymap-bindings.js';
+import { isWheel, usesWheelAim, usesExtendedKeys, keys, keyLabel, macroSummary, captureKey, reservedShortcut, takenBy, macroTrigger, needsMacroControls } from './keymap-bindings.js';
 
 export const compatible = (a, b) => a.width === b.width && a.height === b.height && a.rotation === b.rotation;
 const references = (doc, macro) => doc.profiles.flatMap(profile =>
@@ -86,14 +86,16 @@ function chooseBackup(revisions) {
 }
 
 // start: the macro it opens at
-export function openMacroLibrary({ start, saved, viewport, copyName, download, confirmChange, path, writable, releaseWritable, controlsWritable, wheelWritable, save }) {
+export function openMacroLibrary({ start, saved, viewport, copyName, download, confirmChange, path, writable, releaseWritable, controlsWritable, wheelWritable, extendedWritable, save }) {
   const doc = { ...structuredClone(saved), schemaVersion: 2 };
   doc.macros ||= [];
   delete doc.replacementBackup;
   const base = JSON.stringify(doc);
   const missingControls = () => !controlsWritable && needsMacroControls(doc);
-  const missingWheel = () => !wheelWritable && doc.profiles.some(p =>
-    usesWheelAim(p) && JSON.stringify(p) !== JSON.stringify(saved.profiles.find(x => x.id === p.id)));
+  const changedProfilesUse = uses => doc.profiles.some(p =>
+    uses(p) && JSON.stringify(p) !== JSON.stringify(saved.profiles.find(x => x.id === p.id)));
+  const missingKeys = () => (!wheelWritable && changedProfilesUse(usesWheelAim) && T.keymap.openWheel)
+    || (!extendedWritable && changedProfilesUse(usesExtendedKeys) && T.keymap.openExtended);
   const needsRelease = () => !releaseWritable && doc.macros.some(m => m.onRelease);
   let macro = doc.macros.find(m => m.id === start) || doc.macros[0], editor, profileId, committed = false;
   const dirty = () => JSON.stringify(doc) !== base;
@@ -164,7 +166,7 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
     notice.textContent = T.macroEditor.exported;
   }));
   const saveButton = btn('btn btn-primary', T.macroEditor.save, () => run(async () => {
-    if (!writable || needsRelease() || missingControls() || missingWheel() || !dirty()) return;
+    if (!writable || needsRelease() || missingControls() || missingKeys() || !dirty()) return;
     const affected = doc.macros.filter(m => {
       const old = saved.macros?.find(p => p.id === m.id);
       return old && JSON.stringify(old) !== JSON.stringify(m);
@@ -212,9 +214,10 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
   }
   function update(clear = true) {
     if (clear) error.hidden = true;
-    const missing = needsRelease() || missingControls() || missingWheel();
+    const keyWarning = missingKeys();
+    const missing = needsRelease() || missingControls() || !!keyWarning;
     offline.hidden = writable && !missing;
-    offline.textContent = missingWheel() ? T.keymap.openWheel
+    offline.textContent = keyWarning ? keyWarning
       : missingControls() ? T.macroEditor.needControls
       : missing ? T.macroEditor.needRelease
       : T.macroEditor.needOnce;
