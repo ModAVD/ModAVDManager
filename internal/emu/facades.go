@@ -3393,15 +3393,15 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 }
 
 // firstBootInit binds the SDK initialization to the already selected guest.
-func (m *Manager) firstBootInit(ctx context.Context, inst *avd.Instance, gpuMode string) {
+func (m *Manager) firstBootInit(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, gpuMode, graphics string) {
 	i := inst.Index
-	emuboot.InitializeSDK(ctx, m.Root, i, gpuMode, m.Log, emuboot.ClassicInitialization{
+	emuboot.InitializeSDK(ctx, m.Root, i, gpuMode, graphics, m.Log, emuboot.ClassicInitialization{
 		Basic: func() adb.Result {
 			return m.shell(ctx, i, "svc bluetooth disable ; settings put secure immersive_mode_confirmations confirmed", 0)
 		},
 		DisablePreinstalled: func() string { return m.guestTune().DisableClassicPreinstalled(ctx, i) },
 		Launcher:            func() string { return m.guestHome().Install(ctx, i, engine.Classic, true) },
-		Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, inst, mode) },
+		Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, inst, settings, mode) },
 	})
 }
 
@@ -3423,9 +3423,9 @@ var (
 
 func (m *Manager) apkInstallService() *appctl.InstallService {
 	return &appctl.InstallService{
-		Root: m.Root,
-		Log:  m.Log,
-		ADB:  m.ADB,
+		Root:   m.Root,
+		Log:    m.Log,
+		RunADB: m.ADB.Run,
 		CheckInstance: func(i int) error {
 			_, err := m.instance(i)
 			return err
@@ -3443,6 +3443,15 @@ func (m *Manager) apkInstallService() *appctl.InstallService {
 
 func (m *Manager) InstallAPK(ctx context.Context, i int, apkPath string) (*InstallResult, error) {
 	return m.apkInstallService().Install(ctx, i, apkPath)
+}
+
+// ValidateAppPackage checks an install target before streaming the APK.
+func ValidateAppPackage(pkg string) error {
+	return appctl.ValidateInstallPackage(pkg)
+}
+
+func (m *Manager) InstallNewAPK(ctx context.Context, i int, apkPath, pkg string) (*InstallResult, error) {
+	return m.apkInstallService().InstallNew(ctx, i, apkPath, pkg)
 }
 
 func (m *Manager) lockGuestForInstall(ctx context.Context, i int) (*host.FileLock, error) {

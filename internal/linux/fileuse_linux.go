@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -50,20 +51,37 @@ func readOpenFiles(proc string) OpenFiles {
 			o.unsure = true
 			continue
 		}
-		if p.euid != os.Geteuid() {
+		// A zombie has closed its files and only waits for its parent to notice.
+		if p.euid != os.Geteuid() || p.zombie {
 			continue
 		}
 		self = self || pid == uint64(os.Getpid())
 		// Some of the user's own processes never show their files (ssh-agent,
 		// systemd's "(sd-pam)"). They run all the time and write none of our
 		// logs: counting them would keep every log forever.
-		if err := o.add(filepath.Join(dir, "fd")); err != nil && !processGone(err) && p.mayWriteLogs() {
+		if err := o.add(filepath.Join(dir, "fd")); err != nil && !processGone(err) && p.mayWriteLogs() && !o.addEnding(dir) {
 			o.unsure = true
 		}
 	}
 	// Without this very process the view is not the one of this system.
 	o.unsure = o.unsure || !self
 	return o
+}
+
+// addEnding: the files of a process cannot be listed any more once it has begun to exit, and closing them takes it a
+// moment longer. It reports whether the process was gone, or had shown its files, within a few tries.
+func (o OpenFiles) addEnding(dir string) bool {
+	for range 5 {
+		time.Sleep(10 * time.Millisecond)
+		status, err := os.ReadFile(filepath.Join(dir, "status"))
+		if p, _ := parseProcStatus(string(status)); processGone(err) || p.zombie {
+			return true
+		}
+		if err := o.add(filepath.Join(dir, "fd")); err == nil || processGone(err) {
+			return true
+		}
+	}
+	return false
 }
 
 // ownedByOther: /proc mounted with hidepid=1 lists the processes of other
@@ -127,9 +145,10 @@ func (o OpenFiles) InUse(path string) (busy, vanished bool) {
 
 // procOwner is the part of /proc/<pid>/status that everybody may read.
 type procOwner struct {
-	name string // at most 15 bytes
-	ppid int
-	euid int
+	name   string // at most 15 bytes
+	ppid   int
+	euid   int
+	zombie bool
 }
 
 func parseProcStatus(status string) (procOwner, bool) {
@@ -140,6 +159,10 @@ func parseProcStatus(status string) (procOwner, bool) {
 		switch key {
 		case "Name":
 			p.name = value
+		case "State": // "Z (zombie)"
+			p.zombie = strings.HasPrefix(value, "Z")
+		case "Threads": // the main thread can end first: the others still hold the files
+			p.zombie = p.zombie && value == "1"
 		case "PPid":
 			if n, err := strconv.Atoi(value); err == nil {
 				p.ppid = n

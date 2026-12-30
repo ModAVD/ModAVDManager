@@ -4,6 +4,8 @@
 
 macOS 版还在开发，没有可下载的整包，要自己装配。只支持 Apple Silicon 和 Android 17 新引擎（`next`，`arm64-v8a`）。
 
+官方只发布后端：命令行、HTTP API、MCP 和在浏览器里打开的管理页面。桌面界面由社区提供，macOS 用 [ModAVD-Mac-UI](https://github.com/ModAVD/ModAVD-Mac-UI)。
+
 ## 准备根目录
 
 按 ModAVD 仓库的 [Next 无头测试包](https://github.com/ModAVD/ModAVD/blob/main/docs/macos/NextHeadless.md)构建命令行并装配根目录。装好后的 `sdk` 里有：
@@ -26,6 +28,7 @@ macOS 版还在开发，没有可下载的整包，要自己装配。只支持 A
 
 - 放在根目录下时会自动找到根目录，放在别处时用 `--root` 指定。
 - 默认用系统浏览器打开界面。加 `--chrome-window` 时用单独的 Chrome 窗口，Chrome 不可用时改用默认浏览器。
+- 没有[绑定独立窗口](#独立窗口)时，从页面开机不带窗口，实例在后台运行。
 - 状态和 Chrome 配置保存在 `~/Library/Application Support/ModAVD`。
 - 对同一根目录再次启动只会重新打开页面。关闭页面后，等运行中的任务结束，管理器才退出。
 
@@ -48,6 +51,8 @@ macOS 版还在开发，没有可下载的整包，要自己装配。只支持 A
 - 原生工作区没有开机守护，客体自行重启后要再运行一次 `start`。
 - `stop` 先执行 `sync`，再发送 `emu kill`，等启动器、QEMU、运行记录、锁和三个端口都释放后才算关机完成。核对不了身份时会报错并保留占用。不支持 `--force`。
 - 不要手动删除运行锁或租约文件。
+
+实例的 `modavd.toml` 模板只列出在 macOS 上有效的开关，目前只有 `captive_portal_https_url`，作用见[高级设置](advanced.md#modavdtoml)。已有的文件不会改写。从别的电脑带来的 `next_host_composer = "off"` 不起作用，开机时只在日志里提醒。
 
 ## 独立窗口
 
@@ -114,11 +119,12 @@ PYTHON
 
 ## 尚不支持
 
-- 复制、导出和导入实例。
-- `disk info`、`trim`、`compact` 和 `reclaim`。
-- 按应用走代理、应用 root、按键映射和诊断模式。
-- 手机访问、老板键、托盘，以及从模拟器导入游戏。
-- 软件渲染，`config.ini` 的 `hw.gpu.mode` 须为 `host`。
+- 复制、导出和导入实例，以及指定实例存放位置。
+- 磁盘命令 `trim`、`compact` 和 `reclaim`，以及给已有实例的数据盘扩容。`disk <i> info` 可以用。
+- 按应用走代理、应用保活、应用 root、按键映射和诊断模式。
+- 机型预设、自定义 CPU 和 GPU 名称，以及设置实例的语言和时区。
+- 手机访问、老板键、托盘和导入游戏。
+- 软件渲染。`modavd.toml` 的 `next_render_mode` 只能是 `"auto"` 或 `"hardware"`。`"auto"` 时，`config.ini` 的 `hw.gpu.mode` 须为 `host`。
 
 ## 工作方式
 

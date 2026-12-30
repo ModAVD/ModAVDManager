@@ -33,18 +33,40 @@ On Windows, if ModAVD can identify the installed package but the Next engine fil
 
 On Windows, when a package includes `qemu-img.exe.manifest`, the manager ensures that the disk tool reloads this manifest after a delta update.
 
+### Linux full package
+
+The Linux x64 full package (`ModAVD-<version>-linux-x64.tar.gz`) is updated only from the manager: run `modavd-gui` from the root folder, then check and install under **Settings** → **Update**. On the command line, `update status` and `update check` work; `prepare`, `install` and `recover` point to the manager.
+
+- The installed files are compared first. If you changed a file of the package or put your own files into its folders, there is no automatic update, and the message lists the files. Once extra files are moved away the update works; back up changed files and [update by hand](#updating-the-linux-full-package-by-hand).
+- While `modavd mcp`, another `modavd` command or a separate Fishtank window is open, no instance is shut down. The message names the program and its PID; close it, then click **Update** again. FlutterUI can stay open and connects to the new manager by itself; reopen it to get its new version.
+- Only files listed by the old and the new package are replaced. `sdk`, `avd`, `downloads`, `logs`, `mas-avd.json` and any other files of yours stay as they are, and a root with `sdkRoot` can be updated too.
+- After a power cut or a killed process during the update, or if the new manager cannot start, the previous version comes back, and Settings shows the reason. What the new manager printed when it started is in `logs/modavd-update.log`.
+- The drive of the installation folder must support atomic exchange (ext4, Btrfs and XFS do). If it does not, [update by hand](#updating-the-linux-full-package-by-hand).
+- If the root folder is not a full package (for example a standalone manager with your own SDK), Settings says that you have to update it yourself, and nothing is checked online.
+
+#### Updating the Linux full package by hand
+
+Do not unpack a new package over an old one: files that only the old version had would stay behind and block every later automatic update. Do not move `sdk` and `avd` to a new folder either: the disks of the instances hold their full path and may not boot afterwards.
+
+1. Download the Linux x64 full package from the [ModAVD releases page](https://github.com/ModAVD/ModAVD/releases) and unpack it somewhere else.
+2. Shut down all instances and close the manager.
+3. Move the package's own files out of the root folder: `modavd`, `modavd-gui`, `modavd-manifest.json`, `install-desktop.sh`, `LICENSE`, `LICENSES`, `NOTICE`, `README.md`, `README.en.md`, `ui/fishtank`, `ui/flutter`, and the hidden folder `.modavd-updating` if there is one. Skip what is not there. Leave `sdk`, `avd` and `mas-avd.json` alone.
+4. Put the unpacked files into the root folder, without the empty `sdk` folder.
+5. Open the manager. Delete the old files you moved away once your instances start as usual.
+
 ### Sources and credentials
 
 - **Checking**: Asks MirrorChyan (without the CDK) and GitHub at once, whichever source is chosen. MirrorChyan's answer counts; GitHub's is used when that fails or has no package for this platform. A higher version on GitHub is reported in `github_newer` and `notices`. `--source github` asks only GitHub. Downloads still use the chosen source.
 - **Update channel**: Releases only by default. After you choose **Preview** in **Settings** → **Update** → **Update channel**, you also get `X.Y.Z-beta.K` and are offered whichever is newer. Previews come out before the release and may not be fully tested yet. The channel is saved per root folder in `mas-avd.json` and does not affect other root folders.
   - A release is newer than its own previews, so you can update to it directly once it is out. Switching back to releases does not downgrade: the installed preview stays until a newer release is out, and a preview that was already downloaded is no longer installed.
   - Previews are currently available as the Windows package only. Older managers without this setting never see previews; update to a release that has it first.
-- **GitHub**: Public updates require no GitHub token. The manager selects the highest version with a package for this platform among the latest 30 stable `ModAVD/ModAVD` releases. If an anonymous request returns HTTP 403 or 429, it tries the official asset list and release notes for the version GitHub marks as Latest. It proceeds only if the package size, digest and upgrade requirements are available for this platform.
+- **GitHub**: Public updates require no GitHub token. The manager selects the highest version with a package for this platform among the latest 30 stable `ModAVD/ModAVD` releases (100 on Linux). If an anonymous request returns HTTP 403 or 429, it tries the official asset list and release notes for the version GitHub marks as Latest. It proceeds only if the package size, digest and upgrade requirements are available for this platform.
   - Official downloads prefer HTTP Range delta downloads and fall back to the full package when ranges are unsupported, changes exceed 40% or 3,000 files, or verification fails. With mirrors enabled and an official digest available, this switch is silent.
-- **MirrorChyan**: Requires a CDK. Windows requests a delta package when the local manifest is valid. macOS always requests a full package. If the download URL request fails, the updater falls back to GitHub and records a notice in `notices`.
+- **MirrorChyan**: Requires a CDK. Windows requests a delta package when the local manifest is valid. macOS always requests a full package. If the download URL request fails, the updater falls back to GitHub and records a notice in `notices`. The Linux full package comes only from GitHub and is always downloaded whole.
 - **Secret storage**:
   - **Windows**: CDK and GitHub token are encrypted with Windows DPAPI in `%LOCALAPPDATA%\ModAVD\update-settings.json`.
   - **macOS**: Encrypted with AES-GCM in `~/Library/Application Support/ModAVD/update-settings.json`, with the wrapping key kept in the user's Keychain. If the Keychain is locked or access is denied, saving new credentials fails and the original file stays intact.
+  - **Linux**: There is no protected storage, so a CDK or GitHub token cannot be saved, and Settings has neither these nor the update source. The update proxy and the GitHub download mirror are saved in `${XDG_CONFIG_HOME:-$HOME/.config}/ModAVD/update-settings.json`.
   - Switching the update source keeps the saved CDK and GitHub token even if they cannot be decrypted at the time. If the settings file is unreadable, malformed or contains unknown fields, the manager reports a save error and leaves the file intact.
 - **Per-run overrides**: `status`, `check`, `prepare` and `install` accept `--source github|mirrorchyan`, `--channel stable|beta` and `--cdk-dpapi <base64>` (never saved, logged or returned; `""` disables any saved CDK for this run). `--automas-version <V>` enforces minimum AUTO-MAS compatibility. When another program calls it this way without `--channel`, the release channel is used.
 

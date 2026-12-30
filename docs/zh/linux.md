@@ -2,9 +2,14 @@
 
 **简体中文** | [English](../en/linux.md) · [返回首页](../../README.md) · [文档目录](README.md)
 
-Linux x64 仅支持 Android 17 新引擎（`next`）。命令行（含 MCP 服务）和桌面管理器可以分别构建和运行。
+Linux x64 仅支持 Android 17 新引擎（`next`）。官方只发布后端：命令行（含 MCP 服务）和 `modavd-gui`。`modavd-gui` 提供 HTTP API 和管理页面，页面在系统浏览器里打开。桌面界面由社区提供，Linux 用 [FlutterUI](https://github.com/ModAVD/ModAVD-FlutterUI)。
 
-在[管理器 Releases](https://github.com/ModAVD/ModAVDManager/releases) 选择提供 `linux-x64.zip` 的版本，按同一 Release 的 `SHA256SUMS.txt` 核对后解压。用 `./modavd-gui --root <已有根目录>` 启动，或用 `./modavd --root <已有根目录> check` 检查环境。GTK 桌面版也接受 `--browser` 参数，但两种方式都需要 GTK 3 和 WebKitGTK 4.1 运行库；没有这些库可直接用 CLI。ZIP 不带 SDK、引擎、镜像或 Fishtank。手工准备的 SDK 没有整包版本，主页不会把 SDK 或 Preview 引擎号当作整包号，Linux 不检查或安装整包更新。
+有两种下载：
+
+- **单独的管理器**：在[管理器 Releases](https://github.com/ModAVD/ModAVDManager/releases) 选择提供 `linux-x64.zip` 的版本，按同一 Release 的 `SHA256SUMS.txt` 核对后解压。ZIP 不带 SDK、引擎、镜像、Fishtank 和 FlutterUI，换新版时要重新下载。
+- **Linux x64 整包**：在 [ModAVD 的发布页](https://github.com/ModAVD/ModAVD/releases)选择提供 `ModAVD-<版本>-linux-x64.tar.gz` 的版本。整包也不带 SDK、引擎和镜像。以后可以在管理器的「设置」里更新，见[Linux 整包](maintenance.md#linux-整包)。
+
+用 `./modavd-gui --root <已有根目录>` 启动，或用 `./modavd --root <已有根目录> check` 检查环境。两个程序都不需要 GTK 等运行库。手工准备的 SDK 没有整包版本，主页不会把 SDK 或 Preview 引擎号当作整包号，也不会联网检查整包更新。
 
 > [!WARNING]
 > **升级前请保留旧实例。** 先用旧版管理器关机并备份。预览版使用 `userdata.img`，无法直接启动带 `userdata-qemu.img` 或其覆盖层的旧实例。请给 Next 新建实例，原有文件不会自动转换或删除。
@@ -14,7 +19,6 @@ Linux x64 仅支持 Android 17 新引擎（`next`）。命令行（含 MCP 服�
 | 用途 | 要求 |
 | --- | --- |
 | 通用构建 | Go `1.26.5` 或更新版本（见 `go.mod` 的 `toolchain`） |
-| GTK 桌面管理器（仅 `gui`） | C 编译器、`pkg-config`、GTK 3（`gtk+-3.0`）和 WebKitGTK 4.1（`webkit2gtk-4.1`）开发文件 |
 | 运行实例 | 可读的 `/proc`、当前用户可用的 KVM（`/dev/kvm`）、足够的磁盘空间 |
 | 强制终止进程 | 内核支持 `pidfd_open` 和 `pidfd_send_signal`（Linux 5.3 起且未被系统策略禁止） |
 
@@ -26,15 +30,15 @@ Linux x64 仅支持 Android 17 新引擎（`next`）。命令行（含 MCP 服�
 仓库根目录提供 `build.sh`，默认输出目录为 `out/linux-x64`（可通过环境变量 `OUT_DIR` 覆盖）：
 
 ```sh
-./build.sh          # 同时构建 cli 和 gui
-./build.sh cli      # CGO_ENABLED=0 -> out/linux-x64/modavd（不含图形依赖）
-./build.sh gui      # CGO_ENABLED=1 -tags gtk3 -> out/linux-x64/modavd-gui
-./build.sh browser  # CGO_ENABLED=0 -> out/linux-x64/modavd-gui-browser
+./build.sh      # 同时构建 cli 和 gui
+./build.sh cli  # out/linux-x64/modavd
+./build.sh gui  # out/linux-x64/modavd-gui
 ```
 
-- **桌面版（`modavd-gui`）**：启用 `gtk3` 构建标签，使用 Wails v3 与系统窗口边框，复用管理器页面。
-- **浏览器版（`modavd-gui-browser`）**：适用于没有 GTK 开发环境的主机。直接运行 `go build ./cmd/modavd-gui` 也会构建为浏览器模式。
-- **命令行（`modavd`）**：静态无 cgo 构建，内含 `modavd mcp` 服务。
+两个程序都用 `CGO_ENABLED=0` 静态构建，不需要 C 编译器和图形库：
+
+- **`modavd`**：命令行，内含 `modavd mcp` 服务。
+- **`modavd-gui`**：HTTP API 和管理页面。
 
 ## 准备根目录和 SDK
 
@@ -77,13 +81,23 @@ ROOT="/path/to/ModAVD"
 
 - **ADB 行为**：默认使用根目录私有 ADB 服务，**不会**主动向默认 `5037` 端口登记实例（除非在 `mas-avd.json` 中显式配置 `"shareDefaultAdbServer": true`）。
 - **Vulkan 检查**：`check` 在 Linux 上将「显卡 Vulkan」标为未探测（非阻塞），不会调用 Windows 的 `vulkan-1.dll` 探测。实际渲染设备请查看模拟器日志。
+- **安卓日志**：Linux 不在后台保存 logcat。要看运行中实例的日志，运行 `./modavd --root "$ROOT" adb 0 -- logcat -d`。桌面界面可以通过 HTTP API 现读安卓日志和崩溃记录。
+- **磁盘占用**：`disk 0 info` 查看数据盘大小和占用。
+- **收集问题信息**：`report-config` 输出电脑配置，`collect-info` 把日志和配置打包成 zip。`--bugreport` 只能在 Windows 上用。收集的内容见[检查与诊断](cli.md#检查与诊断)。
 - **MCP 服务**：直接运行 `./modavd mcp --root "$ROOT"`，配置方式见 [MCP 服务](mcp.md)。
+
+每次开机还会做这些事：
+
+- **清理旧日志**：每台实例的每类日志保留最新 10 份，开机失败现场保留 3 个，整个根目录最多 512 MiB。正在写入的日志不会删除。确认不了有没有程序在用的，留到下次再清理。
+- **调整安卓设置**：关闭崩溃和无响应弹窗，让 adb 授权不再 7 天后过期，并允许应用安装 APK。你改过的应用不动。这些步骤不需要 root，没做成时只在日志里提醒，下次开机再试。
+
+实例的 `modavd.toml` 模板只列出在 Linux 上有效的开关，已有的文件不会改写。每项的作用见[高级设置](advanced.md#modavdtoml)。
 
 完整命令与选项见[命令行参考](cli.md)。
 
-## 桌面和浏览器
+## 打开管理器
 
-运行桌面管理器：
+运行管理器：
 
 ```sh
 ./modavd-gui --root "$ROOT"
@@ -91,18 +105,22 @@ ROOT="/path/to/ModAVD"
 
 | 场景 / 参数 | 行为 |
 | --- | --- |
-| 默认（有 `DISPLAY` 或 `WAYLAND_DISPLAY`） | GTK 构建启动原生桌面窗口（独立 `__ui-window` 子进程，主进程与 CLI 不运行 GTK 事件循环）。再次运行会通过管道请求唤回并聚焦同一窗口。 |
-| 窗口子进程启动失败或异常退出 | 自动回退到私人本地登录文件，并调用 `xdg-open` 打开系统浏览器。 |
-| `--browser` | 跳过 GTK 桌面窗口，直接使用系统浏览器打开本地登录文件。 |
-| `--no-window` | 不打开窗口或浏览器，仅在输出中打印本地登录文件 URI。 |
+| 默认（有 `DISPLAY` 或 `WAYLAND_DISPLAY`） | 运行整包根目录里的 `modavd-gui`，并且整包带有 FlutterUI 时，打开 FlutterUI。其他情况用 `xdg-open` 在系统浏览器里打开本地登录文件。再次运行会重新打开页面。FlutterUI 已经开着时，不会再开一个。 |
+| FlutterUI 启动不了，或刚打开就出错退出 | 自动改用系统浏览器。 |
+| `--browser` | 不用 FlutterUI，直接在系统浏览器里打开。更新后重新打开时也一样。 |
+| `--no-window` | 不打开 FlutterUI 或浏览器，仅在输出中打印本地登录文件 URI。 |
 | 无 `DISPLAY` 且无 `WAYLAND_DISPLAY` | 视作无头宿主机：管理器只打印本地登录文件 URI；从页面启动实例时也会自动采用无头模式。 |
 
+管理器打开 FlutterUI 后会一直运行，FlutterUI 最小化时也一样。关掉 FlutterUI 约 5 秒后，管理器做完正在跑的任务就退出。在浏览器里打开时，所有页面关掉 60 秒后，管理器做完任务再退出。
+
+截图保存到桌面设置的图片文件夹（`user-dirs.dirs`），中文桌面上通常是 `~/图片`。下载文件夹也这样找。没有设置或文件夹不存在时，改用 `~/Pictures` 和 `~/Downloads`。
+
 > [!CAUTION]
-> 浏览器模式的状态和登录文件保存在 `${XDG_CACHE_HOME:-$HOME/.cache}/ModAVD`，该目录必须归当前用户所有且权限为 `0700`。登录文件含本次启动令牌，请勿分享；管理器退出后会自动清理。
+> 管理器的状态和登录文件保存在 `${XDG_CACHE_HOME:-$HOME/.cache}/ModAVD`，该目录必须归当前用户所有且权限为 `0700`。登录文件含本次启动令牌，请勿分享；管理器退出后会自动清理。
 
 ## 实例窗口和图形设置
 
-Linux Next 以 `-no-window -no-qt` 启动预览版引擎。要从管理器或用 `start 0 --window` 打开实例窗口，请把 Linux 版 Fishtank 和随附的 `lib64/` 等文件装到 `<根目录>/ui/fishtank/`，确保其中的 `fishtank` 可执行，并提供 X11 或 XWayland。窗口组件缺失时，带窗口启动会报错。创建实例和 `start 0 --headless` 无需安装该组件。实例已经在后台运行时，`start 0 --window` 只打开或复用独立窗口，`info 0` 可查看引擎和窗口各自的进程号。
+Linux Next 以 `-no-window -no-qt` 启动预览版引擎。要从管理器或用 `start 0 --window` 打开实例窗口，请把 Linux 版 Fishtank 和随附的 `lib64/` 等文件装到 `<根目录>/ui/fishtank/`，确保其中的 `fishtank` 可执行，并提供 X11 或 XWayland。窗口组件缺失时，带窗口启动会报错。创建实例和 `start 0 --headless` 无需安装该组件。实例已经在后台运行时，`start 0 --window` 和 `window 0 show` 只打开或复用独立窗口。`window 0 detach` 只关闭窗口，安卓继续运行。`info 0` 可查看引擎和窗口各自的进程号。
 
 要在窗口中编辑按键映射，把本次构建的命令行程序放到 `<根目录>/modavd` 并保留执行权限。打开目标应用后按 F10 或点标题栏的键盘按钮，添加控件并选择「保存并启用」。窗口调用管理器保存到对应实例的 `modavd-keymap.json`，可以用 `keymap get 0` 核对。
 
@@ -112,7 +130,15 @@ Linux Next 以 `-no-window -no-qt` 启动预览版引擎。要从管理器或用
 
 运行中改档后重新打开窗口不会提前应用。应用的实际帧率仍取决于应用和硬件。
 
-关闭实例后可在实例目录的 `config.ini` 设置 `hw.gpu.mode=host`（默认）或 `hw.gpu.mode=software`。带窗口和无头启动都使用该配置。下次冷启动后可用 `info 0` 核对实际渲染器。
+关闭实例后，可在实例目录 `modavd.toml` 的 `[emulator]` 下设置 `next_render_mode`。`"hardware"` 用显卡渲染，`"software"` 只用处理器，很慢。不写或写 `"auto"` 时沿用 `config.ini` 的 `hw.gpu.mode`，新建的实例是硬件渲染。带窗口和无头启动都使用该设置。下次冷启动后可用 `info 0` 核对实际渲染器。
+
+使用硬件渲染的 Google Play 实例可以选择图形后端，默认是 Vulkan。某个游戏花屏或闪退时，可以换成 OpenGL 对比：
+
+- 在实例设置的「系统」中选择，或运行 `set 0 --graphics-backend opengl`。切回默认用 `--graphics-backend vulkan`。下次冷启动生效，`info 0` 里的渲染器也在那时重新检测。
+- OpenGL 需要通过校验的 [KernelSU 组件](#机型和-arm64-转译)，开机时会加载 KernelSU。**客体 ADB shell 可获得 root**，普通应用默认没有授权。第一次使用会自动多重启一次。
+- 设了 `next_kernelsu = "off"` 时不能选 OpenGL。已经选了 OpenGL 的实例会改用 Vulkan 开机。
+- 使用 OpenGL 时，自定义的 GPU 厂商和名称会保留，但不生效。
+- 0.61 版选过的后端保存在 `config.ini` 里。`modavd.toml` 没写或写 `"auto"` 时，它继续有效。
 
 使用 `modavd start <i> --window --launch <包名> --wait` 启动游戏并等待退出的说明见[命令行参考](cli.md#start)。
 
@@ -124,13 +150,15 @@ Linux x64 整包在 `ui/flutter/data/engine-next/` 下自带 Digitalis 和 Kerne
 
 请先备份实例，在该实例的 `modavd.toml` 的 `[guest]` 下明确设置 `next_kernelsu = "on"`，再从机型列表选择内置预设。机型只影响 Android 报告的制造商、品牌和型号，不会改变实际硬件或保证游戏开放高帧率。
 
+iQOO 13（vivo V2408A）预设只在 Linux 上提供。旧版整包已经装好的机型模块可以继续使用，不用重装。如果装的是不含 iQOO 13 的旧模块，第一次选它后冷启动会自动多重启一次来更新模块。
+
 也可以只设置 CPU 和 GPU 名称，不选机型。在「机型」里手填四项，或点「填入所选机型的名称」再修改。切换机型不会覆盖手填值，留空并冷启动可恢复镜像值。名称影响整个实例的 Android Build SoC 字段和 ANGLE 的 OpenGL ES 查询，不改变频率、温控或 Vulkan 设备。应用可能改变画质或出现渲染问题。名称会出现在配置和启动参数中，请勿填写隐私信息。使用自定义 GPU 厂商或名称时暂停记录渲染器，清空后冷启动再检测变更的渲染设置。
 
 Android 17 x86_64 Google Play 实例默认优先使用 [Digitalis](#digitalis) 做 ARM64 转译。组件不可用时，自动模式会退回镜像自带的 Google 转译器。
 
 在 Linux Next 的 Android 17 x86_64 Play 实例上，如果明日方舟停在启动画面，日志显示 `pool-3-thread-1` 在 `linker64` 的 `solist_get_head` 处发生段错误，可在同一节设置 `next_kernelsu = "on"` 和 `next_linker_alias = true`。符号别名默认关闭，使用上面的 KernelSU 组件，无需选择机型或安装 Digitalis。冷启动时仅为该实例挂载带兼容符号别名的 `linker64` 副本，共享系统镜像和游戏文件保持不变。设回 `next_linker_alias = false` 后冷启动即可恢复原版 `linker64`，机型预设和 Digitalis 可以继续使用。
 
-机型预设、自定义名称、Digitalis 和符号别名首次一起安装时，只会自动多重启一次。启用其中任一项都会让客体 ADB shell 获得 root 权限，普通应用默认没有授权。游戏可能限制这类环境。将 `next_kernelsu` 设为 `"off"` 后，冷启动使用原始启动镜像，已安装的客体文件会保留。
+机型预设、自定义名称、Digitalis、符号别名和 OpenGL 图形后端首次一起安装时，只会自动多重启一次。启用其中任一项都会让客体 ADB shell 获得 root 权限，普通应用默认没有授权。游戏可能限制这类环境。将 `next_kernelsu` 设为 `"off"` 后，冷启动使用原始启动镜像，已安装的客体文件会保留。
 
 ### Digitalis
 
@@ -155,9 +183,15 @@ Android 17 x86_64 Google Play 实例默认优先使用 [Digitalis](#digitalis) �
 
 ## 已知限制
 
-- 管理器窗口与模拟器窗口相互独立。
-- 暂无官方 Linux x64 整包及在线组件下载（`components fetch` 不支持）。
-- 尚不支持执行桥、向应用授予 root、客体库补丁、克隆和离线磁盘工具。
-- `report-config` 和 `collect-info` 暂不可用。
+- 管理页面与模拟器窗口相互独立。
+- 模拟器窗口只能打开和关闭，不能隐藏。
+- 管理页面里没有按键映射，请在模拟器窗口中设置。
+- 不能用 `components fetch` 在线下载组件。
+- 整包只能在管理器里更新，每次下载整包。命令行只有 `update status` 和 `update check`。不能自动更新时，不要把新整包直接解压到旧整包上，请按[手动更新 Linux 整包](maintenance.md#手动更新-linux-整包)操作。
+- 尚不支持执行桥、向应用授予 root 和客体库补丁。
+- 尚不支持复制、导出和导入实例，也不能指定实例存放位置。
+- 磁盘只能用 `disk <i> info` 查看，不支持 `trim`、`compact` 和 `reclaim`。已有实例的数据盘不能扩容。
+- 尚不支持按应用走代理、应用保活、诊断模式，以及设置实例的语言和时区。
+- 尚不支持手机访问、老板键、托盘和导入游戏。
 - 尚未实现 Linux 上的 Vulkan 自动探测；诊断时请直接查阅模拟器日志。
 - 宿主调度和客体优化开关（如下载盘、预读、Vulkan 叠加层禁用）以 Windows 为主，见[高级设置](advanced.md)。

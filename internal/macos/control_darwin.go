@@ -191,13 +191,40 @@ func sendOffer(c *net.UnixConn, r displayRequest, offer *DisplayOffer, verify fu
 // Match each v1 field exactly once, including case. A normal decode into
 // a struct accepts duplicate keys and an attacker-controlled final value.
 func decodeReply(data []byte, reply *displayReply) bool {
+	// The v1 peer uses a flat ASCII vocabulary without JSON escapes.
+	// Rejected.error is an ASCII enum code, never a localized message.
+	// DecodeFields alone normalizes escaped names and accepts null strings.
+	for _, b := range data {
+		if b == '\\' || b >= 0x7f {
+			return false
+		}
+	}
+	*reply = displayReply{}
+	var issue json.RawMessage
 	fields := map[string]any{
 		"window_protocol": &reply.Protocol, "window_session_id": &reply.Session,
 		"launch_id": &reply.Launch, "boot_id": &reply.Boot, "request_id": &reply.Request,
 		"command": &reply.Command, "client_nonce": &reply.ClientNonce, "nonce": &reply.Nonce,
-		"state": &reply.State, "error": &reply.Error,
+		"state": &reply.State, "error": &issue,
 	}
-	return displayproto.DecodeFields(data, fields, "error") && reply.State != ""
+	if !displayproto.DecodeFields(data, fields, "error") {
+		return false
+	}
+	switch reply.State {
+	case "Rejected":
+		if len(issue) == 0 || json.Unmarshal(issue, &reply.Error) != nil || reply.Error == "" {
+			return false
+		}
+		for _, c := range reply.Error {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
+				return false
+			}
+		}
+		return true
+	case "Challenge", "Preparing", "Ready", "Active", "Paused", "Closing", "Closed":
+		return len(issue) == 0
+	}
+	return false
 }
 
 func readDisplayReply(c io.Reader, r displayRequest, challenge bool) (displayReply, error) {
@@ -222,6 +249,8 @@ func readDisplayReply(c io.Reader, r displayRequest, challenge bool) (displayRep
 			return displayReply{}, ErrDisplayPeer
 		}
 		r.Nonce = reply.Nonce
+	} else if reply.State == "Challenge" {
+		return displayReply{}, ErrDisplayControl
 	}
 	if reply.displayRequest != r {
 		return displayReply{}, ErrStaleSession

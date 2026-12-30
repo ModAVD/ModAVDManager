@@ -7,6 +7,7 @@ package avd
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -20,6 +21,7 @@ import (
 
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/regional"
 	"modavd/internal/root"
@@ -218,6 +220,16 @@ func (c *Ini) Get(key string) (string, bool) {
 }
 
 func (c *Ini) Value(key string) string { v, _ := c.Get(key); return v } // "" when absent
+
+// Delete removes the key and reports whether it was there.
+func (c *Ini) Delete(key string) bool {
+	if _, ok := c.Get(key); !ok {
+		return false
+	}
+	delete(c.m, key)
+	c.keys = slices.DeleteFunc(c.keys, func(k string) bool { return k == key })
+	return true
+}
 
 // Set changes the value in place, or appends the key (a Python dict assignment).
 func (c *Ini) Set(key, value string) {
@@ -889,8 +901,8 @@ func ValidateOptionsFor(k engine.Kind, memoryMB, cpu, dataGB *int) (int, int, in
 		if memory < engine.NextMinMemoryMB || memory > engine.NextMaxMemoryMB {
 			return 0, 0, 0, errs.Newf(errs.InvalidArgument, "内存只能是 %d–%d MB 之间的整数", engine.NextMinMemoryMB, engine.NextMaxMemoryMB)
 		}
-		if cores < engine.NextMinCPU || cores > engine.NextMaxCPU {
-			return 0, 0, 0, errs.Newf(errs.InvalidArgument, "CPU 核数只能是 %d–%d 之间的整数", engine.NextMinCPU, engine.NextMaxCPU)
+		if cpu := engine.NextCPURange(k.Runtime().Process); cores < cpu.Min || cores > cpu.Max {
+			return 0, 0, 0, errs.Newf(errs.InvalidArgument, "CPU 核数只能是 %d–%d 之间的整数", cpu.Min, cpu.Max)
 		}
 	} else {
 		if choices := MemoryChoicesFor(k); !slices.Contains(choices, memory) {
@@ -1416,14 +1428,11 @@ func baseCreateConfig(spec engine.Spec) *Ini {
 	return cfg
 }
 
-// DataEncryptionConfigurable: a new instance of the engine can have plaintext /data on this host, i.e. the create
+// DataEncryptionConfigurable: a new instance of the engine can have plaintext /data on host p, i.e. the create
 // form may offer the encryption switch (and an omitted choice means plaintext).
-func DataEncryptionConfigurable(kind engine.Kind) bool {
-	spec, err := CreateSpec(kind)
-	if err != nil {
-		return false
-	}
-	return ValidateDataEncryption(spec.Kind, baseCreateConfig(spec), DataEncryptionNone) == nil
+func DataEncryptionConfigurable(p root.Platform, kind engine.Kind) bool {
+	spec, ok := engine.ForPlatform(p, kind)
+	return ok && validateDataEncryption(spec.Kind, baseCreateConfig(spec), DataEncryptionNone, p.Windows()) == nil
 }
 
 // resolveDataEncryption returns the mode Create persists: "none" or "" (encrypted). An explicit "none" must be
@@ -1610,7 +1619,11 @@ func FreeIndex(plan root.PortPlan, existing map[int]bool, busy func(ports []int)
 }
 
 type UpdateOptions struct {
+	// DeviceNames ("" clears one) and GraphicsBackend are written to modavd.toml, so the caller holds the instance's
+	// start lock. The keys that earlier versions kept in config.ini go.
 	DeviceNames
+	GraphicsBackend *string
+
 	DeviceProfile *string
 	Title         *string
 	MemoryMB      *int
@@ -1701,7 +1714,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		return nil, soundModeInvalid()
 	}
 	// Sound alone also works with an old out-of-range data disk.
-	if opt.Sound != nil && !opt.DeviceNames.Changed() && opt.DeviceProfile == nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
+	if opt.Sound != nil && !opt.DeviceNames.Changed() && opt.GraphicsBackend == nil && opt.DeviceProfile == nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
 		opt.Resolution == nil && opt.DPI == nil && opt.Orientation == nil && opt.DataPartitionGB == nil && !opt.DataDiskAuto {
 		if _, err := r.ReadMetadata(); err != nil {
 			return nil, err
@@ -1799,11 +1812,17 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		return nil, err
 	}
 
-	var changes [][2]string
+	var changes, settings [][2]string // of config.ini and of modavd.toml
+	var moved []string                // the config.ini keys that settings replaces
 	for _, f := range opt.DeviceNames.Fields() {
 		if f.Value != nil {
-			changes = append(changes, [2]string{"modavd." + f.Key, *f.Value})
+			settings = append(settings, [2]string{"guest.next_" + f.Key, cmp.Or(*f.Value, instsettings.AutoValue)})
+			moved = append(moved, "modavd."+f.Key)
 		}
+	}
+	if opt.GraphicsBackend != nil {
+		settings = append(settings, [2]string{instsettings.KeyNextGraphics, *opt.GraphicsBackend})
+		moved = append(moved, graphicsBackendKey)
 	}
 	if opt.DeviceProfile != nil {
 		changes = append(changes, [2]string{deviceProfileKey, *opt.DeviceProfile})
@@ -1846,7 +1865,13 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		}
 		changes = append(changes, [2]string{"avd.ini.displayname", title})
 	}
-	if err := writeInstanceConfig(r, i, changes); err != nil {
+	// modavd.toml first: until it is written the old keys keep their values.
+	if len(settings) > 0 {
+		if err := instsettings.Save(in.Dir, in.Engine, settings); err != nil {
+			return nil, err
+		}
+	}
+	if err := writeInstanceConfig(r, i, changes, moved...); err != nil {
 		return nil, err
 	}
 	metaChanges := map[string]*jsonord.Value{}
@@ -1880,6 +1905,9 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		if f.Value != nil {
 			applied[f.Key] = *f.Value
 		}
+	}
+	if opt.GraphicsBackend != nil {
+		applied["graphics_backend"] = *opt.GraphicsBackend
 	}
 	if opt.DeviceProfile != nil {
 		applied["device_profile"] = *opt.DeviceProfile
@@ -1959,19 +1987,23 @@ func configUnreadable(i int, cause error) error {
 	return errs.Wrap(code, cause, fmt.Sprintf("实例 %s 的配置读不出", root.AvdName(i)))
 }
 
-// writeInstanceConfig reads a nonempty config.ini and writes the supplied changes in order.
+// writeInstanceConfig reads a nonempty config.ini, writes the supplied changes in order and removes the keys in drop.
 // The caller holds the instance's root.LockInstanceConfig.
-func writeInstanceConfig(r *root.Root, i int, changes [][2]string) error {
+func writeInstanceConfig(r *root.Root, i int, changes [][2]string, drop ...string) error {
 	path := ConfigPath(r, i)
 	cfg, err := ReadIni(path)
 	if err != nil || cfg.Len() == 0 {
 		return configUnreadable(i, err)
 	}
-	if len(changes) == 0 {
-		return nil
-	}
+	write := len(changes) > 0
 	for _, kv := range changes {
 		cfg.Set(kv[0], kv[1])
+	}
+	for _, key := range drop {
+		write = cfg.Delete(key) || write
+	}
+	if !write {
+		return nil
 	}
 	return WriteIni(path, cfg)
 }

@@ -36,7 +36,7 @@ async function readFrame(res, room) {
   return room;
 }
 
-// livePicture(i, changed): {el, state, run(on), setFPS(n), retry(), inputGuard(), press(e), move(e), release(e, waiting), cancel(e), close()}. changed() is called when state is another one:
+// livePicture(i, changed): {el, state, run(on), setFPS(n), retry(), inputGuard(), spot(e, edge), press(e), move(e), release(e, waiting), cancel(e), close()}. changed() is called when state is another one:
 // {drawn: a picture of now is in el, fails: how often in a row it could not be read, error: why, width, height: the
 // screen's, in its own pixels}. Turned off, el is hidden and keeps the last picture.
 export function livePicture(i, changed) {
@@ -188,6 +188,14 @@ export function livePicture(i, changed) {
       stop();
       set({ fails: 0, error: null });
       schedule(0);
+    },
+    // spot is the place of a pointer on the picture, 0-1, and the layout it belongs to; null beside it, or while Android is
+    // turning. edge: a place beside it is the nearest one on it.
+    spot(e, edge) {
+      if (!state.drawn || !layout) return null;
+      const { width, height } = state;
+      const p = displayTap(el.getBoundingClientRect(), width, height, e.clientX, e.clientY, edge);
+      return p && { x: p.x / (width - 1), y: p.y / (height - 1), layout };
     },
     inputGuard() {
       const epoch = inputEpoch;

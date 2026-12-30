@@ -77,14 +77,20 @@ type settingsFile struct {
 var cdkEntropy = []byte("ModAVD update: MirrorChyan CDK")
 var githubTokenEntropy = []byte("ModAVD update: GitHub token")
 
-func settingsSupported() bool {
-	p := root.CurrentPlatform()
-	return p.Windows() || nativeDarwinSettings && p.Supported()
+// supported: this build can update the package here, and so save what an update needs. A variable for
+// the tests, which check both answers on every computer.
+var supported = func() bool { return root.CurrentPlatform().Capabilities().Update }
+
+// protectedStorage: this computer can keep a CDK and a token. A variable for the tests, which run on every computer.
+var protectedStorage = func() bool { return root.CurrentPlatform().Capabilities().UpdateCredentials }
+
+func githubOnly() error {
+	return errs.New(errs.Unsupported, "当前平台不能安全保存 CDK 和 GitHub 访问令牌，更新只能从 GitHub 下载")
 }
 
 // settingsPath is per user, independent of the installation; a variable for tests.
 var settingsPath = func() string {
-	if !settingsSupported() {
+	if !supported() {
 		return ""
 	}
 	base := host.UserSettingsDir()
@@ -143,10 +149,16 @@ func checkCDK(cdk string) (string, error) {
 	return v, nil
 }
 
-// CheckSource is source when it is SourceGitHub or SourceMirrorChyan, else invalid_argument.
+// CheckSource is source when it is SourceGitHub or SourceMirrorChyan, else invalid_argument. MirrorChyan delivers nothing
+// without a CDK, so it is unsupported where none can be saved.
 func CheckSource(source string) (string, error) {
 	switch source {
-	case SourceGitHub, SourceMirrorChyan:
+	case SourceMirrorChyan:
+		if !protectedStorage() {
+			return "", githubOnly()
+		}
+		return source, nil
+	case SourceGitHub:
 		return source, nil
 	}
 	return "", errs.Newf(errs.InvalidArgument, "更新源只能是 %s 或 %s，收到「%s」", SourceGitHub, SourceMirrorChyan, source)
@@ -217,8 +229,11 @@ func SaveSettings(source string, cdk *string) (Settings, error) {
 // SaveCredentials clears an individual credential, proxy or mirror on an empty string.
 func SaveCredentials(change SettingsChange) (Settings, error) {
 	var s Settings
-	if !settingsSupported() {
+	if !supported() {
 		return s, errs.New(errs.Unsupported, "当前平台暂不支持保存更新设置")
+	}
+	if (change.CDK != nil || change.GitHubToken != nil) && !protectedStorage() {
+		return s, githubOnly()
 	}
 	path := settingsPath()
 	if path == "" {

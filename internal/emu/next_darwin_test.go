@@ -274,6 +274,19 @@ func TestStoredNextWithoutPreview(t *testing.T) {
 	if len(list.Engines) != 1 || list.Engines[0].Kind != string(engine.Next) || len(list.Instances) != 1 || list.Instances[0].Engine != string(engine.Next) {
 		t.Fatalf("creation options %v, instances %+v", list.Engines, list.Instances)
 	}
+	row := list.Instances[0]
+	if row.CreatedAt != "" || row.EngineCaps == nil || !row.EngineCaps.WindowHide {
+		t.Fatalf("missing timestamp or window capability: %+v", row)
+	}
+	for _, created := range []string{"2026-12-28T12:00:01", "2026-12-28T12:00:02"} {
+		if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{"createdAt": jsonord.NewString(created)}); err != nil {
+			t.Fatal(err)
+		}
+		updated, err := m.List(t.Context())
+		if err != nil || len(updated.Instances) != 1 || updated.Instances[0].CreatedAt != created {
+			t.Fatalf("did not pick up slot replacement: %+v, %v", updated, err)
+		}
+	}
 	if d, err := m.readDiagnosticPolicy(i); err != nil || !d.Enabled {
 		t.Fatalf("diagnostic policy %+v, %v", d, err)
 	}
@@ -383,6 +396,19 @@ func TestW2RevokeWarning(t *testing.T) {
 		GrantRequestID: macos.DisplayID(), Rendezvous: macos.DisplayID()[:16], WindowSessionID: macos.DisplayID()}
 	if err := windowrec.WriteNext(m.Root, l.Instance, rec); err != nil {
 		t.Fatal(err)
+	}
+	// A late exit from W1 on the same boot must never clear W2, even
+	// if the two records differ only in their window session.
+	old := rec
+	old.WindowSessionID = macos.DisplayID()
+	if m.currentDisplay(l, old) {
+		t.Fatal("previous window still owns input")
+	}
+	if err := m.clearExitedDisplay(old, l); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := m.readNextDisplay(l.Instance); !ok || got != rec {
+		t.Fatal("late exit removed a replacement holder")
 	}
 	m.revokeNextDisplay(t.Context(), l)
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "display_unavailable") {

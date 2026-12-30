@@ -11,6 +11,7 @@ import (
 	"modavd/internal/emu/regional"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/guestctl"
 	"modavd/internal/host"
 	"modavd/internal/i18n"
 	"modavd/internal/root"
@@ -93,6 +94,10 @@ func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache 
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, errs.Wrap(errs.Internal, err, "无法创建模拟器运行所需的文件夹").WithOutput(err.Error())
 		}
+	}
+	// A start knows which socket it picked (extra). The window program can be there before QEMU has made the socket.
+	if !slices.ContainsFunc(extra, func(kv string) bool { return strings.HasPrefix(kv, guestctl.EnvSocket+"=") }) {
+		env = append(env, guestctl.EnvSocket+"="+guestctl.Expect(r.Dir, i))
 	}
 	// Its window speaks the manager's language, not Windows'.
 	env = append(env, i18n.EnvVar+"="+i18n.Current())

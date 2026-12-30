@@ -938,38 +938,22 @@ func (u *Updater) lockForSwap(verb string) (unlock func(), err error) {
 	if err := u.ensureNotInUse(verb); err != nil {
 		return nil, err
 	}
-	var locks []*host.FileLock
+	releaseStarts, err := u.lockStarts(verb)
+	if err != nil {
+		return nil, err
+	}
 	var releaseImages func()
 	release := func() {
 		if releaseImages != nil {
 			releaseImages()
 		}
-		for _, lock := range locks {
-			lock.Unlock()
-		}
+		releaseStarts()
 	}
 	defer func() {
 		if err != nil {
 			release()
 		}
 	}()
-	for i := 0; i <= root.MaxIndex; i++ {
-		if !root.ValidIndex(i) {
-			continue
-		}
-		// Create writes the instance files under .create.lock before its first start.
-		for _, kind := range []string{"start", "create"} {
-			path := filepath.Join(u.Root.AvdHome(), "."+root.AvdName(i)+"."+kind+".lock")
-			lock, free, err := host.TryLock(path)
-			if err != nil {
-				return nil, errs.Wrap(errs.Internal, err, "无法确认实例是否允许更新").WithOutput(fmt.Sprintf("%s: %v", path, err))
-			}
-			if !free {
-				return nil, swapBlocked("实例 %d 正在准备或开机，本次未更改安装，请稍后再%s", i, verb)
-			}
-			locks = append(locks, lock)
-		}
-	}
 	releaseImages, err = u.lockSDKImages()
 	if err != nil {
 		return nil, err
@@ -990,6 +974,36 @@ func (u *Updater) lockForSwap(verb string) (unlock func(), err error) {
 	}
 	if len(uses) != 0 {
 		return nil, processesBlocked(verb, uses)
+	}
+	return release, nil
+}
+
+// lockStarts keeps every instance of the root from being started or created until release.
+func (u *Updater) lockStarts(verb string) (release func(), err error) {
+	var locks []*host.FileLock
+	release = func() {
+		for _, lock := range locks {
+			lock.Unlock()
+		}
+	}
+	for i := 0; i <= root.MaxIndex; i++ {
+		if !root.ValidIndex(i) {
+			continue
+		}
+		// Create writes the instance files under .create.lock before its first start.
+		for _, kind := range []string{"start", "create"} {
+			path := filepath.Join(u.Root.AvdHome(), "."+root.AvdName(i)+"."+kind+".lock")
+			lock, free, err := host.TryLock(path)
+			if err != nil {
+				release()
+				return nil, errs.Wrap(errs.Internal, err, "无法确认实例是否允许更新").WithOutput(fmt.Sprintf("%s: %v", path, err))
+			}
+			if !free {
+				release()
+				return nil, swapBlocked("实例 %d 正在准备或开机，本次未更改安装，请稍后再%s", i, verb)
+			}
+			locks = append(locks, lock)
+		}
 	}
 	return release, nil
 }

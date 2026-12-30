@@ -58,7 +58,7 @@ func (s *server) updateView() updateView { return s.updateViewAfterCheck(nil) }
 
 func (s *server) updateViewAfterCheck(fresh *update.Status) updateView {
 	u := s.updater()
-	st := u.Status()
+	st := s.updateStatus(u)
 	lastFailure := u.LastManagerFailure(st)
 	p := s.upd
 	p.mu.Lock()
@@ -71,6 +71,9 @@ func (s *server) updateViewAfterCheck(fresh *update.Status) updateView {
 			cur, known := update.ParseVersion(st.CurrentVersion)
 			st.UpdateAvailable = known && cur.Less(latest) || !known && u.Offers(latest)
 		}
+		if st.UpdateAvailable {
+			st.PackageID = c.PackageID
+		}
 		if c == fresh && st.Updatable && c.Updatable && st.CurrentVersion == c.CurrentVersion &&
 			st.EngineDamaged == c.EngineDamaged && st.UpdateAvailable == c.UpdateAvailable {
 			// This response and its event can use the scan from the check that
@@ -82,6 +85,9 @@ func (s *server) updateViewAfterCheck(fresh *update.Status) updateView {
 		}
 	}
 	can := s.canInstall()
+	if st.LinuxPackage {
+		can = s.packageInstallable(st)
+	}
 	v := updateView{Status: st, Checking: p.checking, Error: p.err, InstallByCLI: !can, CanInstall: can, PreparedUpdate: stagedNewer(u, st),
 		Handoff: p.handoff, LastUpdateFailure: lastFailure}
 	if repair := st.RepairMessage(v.PreparedUpdate); repair != "" {
@@ -97,8 +103,8 @@ func (s *server) updateViewAfterCheck(fresh *update.Status) updateView {
 	return v
 }
 
-// canInstall: 更新 may be tried here — the manager knows how to come back, and updating is supported on this platform
-// (Windows only for now).
+// canInstall: 更新 may be tried here — the manager knows how to come back, and the package is one that the command line
+// replaces for it (Windows). A Linux package has its own answer (packageInstallable).
 func (s *server) canInstall() bool { return s.reopen != nil && root.CurrentPlatform().Windows() }
 
 func (s *server) handleUpdateGet(w http.ResponseWriter, r *http.Request) {
@@ -180,7 +186,7 @@ func (s *server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), updateCheckTimeout)
 	defer cancel()
-	st, err := s.updater().Check(ctx)
+	st, err := s.checkUpdate(ctx)
 	p.mu.Lock()
 	p.checking, p.at = false, time.Now()
 	if err != nil {

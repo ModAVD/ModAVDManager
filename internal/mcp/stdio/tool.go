@@ -21,6 +21,10 @@ type Tool struct {
 	Annotations  *Annotations   `json:"annotations,omitempty"`
 	Meta         map[string]any `json:"_meta,omitempty"`
 
+	// Unlisted keeps the tool out of tools/list. A call by name still runs it, so its own refusal is the answer.
+	Unlisted bool `json:"-"`
+	// unlisted are the arguments that HideInput took out of InputSchema.
+	unlisted map[string]bool
 	// Keep allows file-writing tools to finish within the shutdown deadline.
 	Keep bool `json:"-"`
 	// Invoke returns the result and optional work to finish after sending it.
@@ -58,13 +62,23 @@ func (t *Tool) AddInput(name string, required bool, schema map[string]any) {
 	}
 }
 
-// CheckArgs checks the object schema produced by NewTool and AddInput.
+// HideInput takes an optional argument out of the schema, but CheckArgs still lets it through: older callers may send
+// its default value, and any other value gets the refusal of the operation itself.
+func (t *Tool) HideInput(name string) {
+	delete(t.InputSchema["properties"].(map[string]any), name)
+	if t.unlisted == nil {
+		t.unlisted = map[string]bool{}
+	}
+	t.unlisted[name] = true
+}
+
+// CheckArgs checks the object schema produced by NewTool, AddInput and HideInput.
 // The caller maps usage errors to its own tool result before invoking the backend.
 func (t *Tool) CheckArgs(a Arguments) error {
 	props, _ := t.InputSchema["properties"].(map[string]any)
 	var unknown []string
 	for k := range a {
-		if _, ok := props[k]; !ok {
+		if _, ok := props[k]; !ok && !t.unlisted[k] {
 			unknown = append(unknown, k)
 		}
 	}

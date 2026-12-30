@@ -7,6 +7,7 @@
 - [transaction.go](transaction.go)：在调用方持有关机/重启锁后，等待并固定目标进程、校验身份条件、发布停机回执并收尾（无法核实的目标不执行关机）。
 - [sequence.go](sequence.go) / [policy.go](policy.go)：`Policy.Run` 决定正常关机或强杀回退，`Policy.Graceful` 检查客体是否已开始关机，`RunLaunching` 处理尚在启动中的进程；`policy.go` 定义时间预算与重试默认值。
 - [next.go](next.go) 的 `DrainNext` 在同步数据前后核对 macOS Next 的客体身份，提交关机记录后再发送 `emu kill`。这条路径不回退到强制终止。
+- `Ops.Direct` 是不经 adb 的客体通道（[internal/guestctl](../../guestctl)）。有它时保存和关机先走它，私有 adb 不可用也不再直接断电；它没有应答时照旧走 adb。
 - [launch.go](launch.go)：开机与关机交叠时，等待进程登记并区分刚启动与已运行的进程。
 
 ## 边界

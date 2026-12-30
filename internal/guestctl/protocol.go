@@ -1,0 +1,86 @@
+// Package guestctl is the way to Android that does not need adb (ModAVD/ModAVD#1043): a small program in the guest
+// (Main, started by cmd/modavd-preinit from the ramdisk) answers on a virtio-serial port, and QEMU puts the other end of
+// it on a Unix socket that only the current user can open (Client).
+//
+// A request is one line, "<verb> <id>", with an id the client makes up. The answer is "OK <id> <key>=<value> ..." or
+// "ERR <id> <reason>". Only the verbs below exist and none takes an argument, so nothing a client sends reaches a shell.
+package guestctl
+
+import (
+	"fmt"
+	"strings"
+)
+
+// PortName names the virtio-serial port, in QEMU's arguments and in the guest's sysfs.
+const PortName = "org.modavd.control"
+
+const (
+	// Status: boot (sys.boot_completed), ss (the pid of system_server, 0 when there is none).
+	Status = "STATUS"
+	// Sync writes the guest's page cache to the virtual disks.
+	Sync = "SYNC"
+	// Home sends an app in the foreground home; home=app when there was one, home=home when not.
+	Home = "HOME"
+	// Shutdown syncs and has Android power off: via=android through its framework, via=init when there is no framework
+	// to ask, or with framework=silent when it is there but did not begin in time, via=underway when a shutdown runs
+	// already. It is answered once the shutdown has begun. If the framework of a booted Android is gone or ends before it
+	// has handed over to init, "EV <id> crashed" follows.
+	Shutdown = "SHUTDOWN"
+)
+
+const (
+	idLen   = 16
+	maxLine = 256
+	crashed = "crashed"
+	silent  = "framework=silent"
+)
+
+// HomeCommand presses HOME unless nothing or the home screen is in front (the top resumed activity is the home
+// activity's package), and says which: "app" when it pressed it, "home" when not.
+const HomeCommand = `home=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1); ` +
+	`top=$(dumpsys activity activities | grep -m 1 topResumedActivity); ` +
+	`case "$top" in ""|*=null*|*" ${home%%/*}/"*) echo home ;; *) input keyevent KEYCODE_HOME && echo app ;; esac`
+
+// parseRequest accepts exactly "<verb> <id>".
+func parseRequest(line string) (verb, id string, err error) {
+	verb, id, ok := strings.Cut(line, " ")
+	if !ok || !validID(id) {
+		return "", "", fmt.Errorf("malformed request")
+	}
+	switch verb {
+	case Status, Sync, Home, Shutdown:
+		return verb, id, nil
+	}
+	return "", id, fmt.Errorf("unknown request")
+}
+
+func validID(id string) bool {
+	return len(id) == idLen && strings.Trim(id, "0123456789abcdef") == ""
+}
+
+// Reply holds the values of an OK line.
+type Reply map[string]string
+
+// parseReply reads a line of the guest. ok is false for anything that does not answer id: what the guest sent to an
+// earlier client can still be in the port.
+func parseReply(line, id string) (kind string, r Reply, reason string, ok bool) {
+	kind, rest, _ := strings.Cut(line, " ")
+	got, rest, _ := strings.Cut(rest, " ")
+	if got != id {
+		return "", nil, "", false
+	}
+	switch kind {
+	case "OK":
+		r = Reply{}
+		for _, f := range strings.Fields(rest) {
+			if k, v, found := strings.Cut(f, "="); found {
+				r[k] = v
+			}
+		}
+	case "ERR", "EV":
+		reason = rest
+	default:
+		return "", nil, "", false
+	}
+	return kind, r, reason, true
+}

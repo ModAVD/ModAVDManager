@@ -32,6 +32,9 @@ func forwardHandoff(st state, id update.HandoffID) error {
 	return nil
 }
 
+// postTimeout is how long postManager waits for the answer. A variable for the tests.
+var postTimeout = 3 * time.Second
+
 // postManager sends one JSON POST to the running manager's local API (path without the leading slash) and returns the
 // status and the body (at most 64 KiB). Only the manager's own address from its state file is accepted, the login
 // cookie goes nowhere else, and neither an environment proxy nor a redirect is followed.
@@ -45,7 +48,7 @@ func postManager(st state, path string, body any) (int, []byte, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), postTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, st.URL+path, strings.NewReader(string(data)))
 	if err != nil {

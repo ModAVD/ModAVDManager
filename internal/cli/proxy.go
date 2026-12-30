@@ -35,6 +35,7 @@ func proxyCommand() *command {
 		posNames: []string{"实例编号", "on、off 或 test"}, minPos: 1, maxPos: 2,
 		final: true,
 		run:   runProxy, human: humanProxy,
+		available: func(h hostCaps) bool { return h.next.AppProxy },
 	}
 }
 

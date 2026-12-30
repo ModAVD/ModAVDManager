@@ -308,6 +308,11 @@ func (f *fakeManager) InstallAPK(ctx context.Context, i int, apkPath string) (*e
 	return &emu.InstallResult{Index: i, APK: apkPath, Output: "Success"}, nil
 }
 
+func (f *fakeManager) InstallNewAPK(_ context.Context, i int, apkPath, pkg string) (*emu.InstallResult, error) {
+	f.record("install-new " + itoa(i) + " " + pkg + " " + apkPath)
+	return &emu.InstallResult{Index: i, APK: apkPath, Package: pkg, Output: "Success"}, nil
+}
+
 func (f *fakeManager) LaunchApp(ctx context.Context, i int, t emu.AppTarget) (*emu.LaunchResult, error) {
 	f.record("launch " + itoa(i) + " " + t.String())
 	if f.launch != nil {
@@ -1047,8 +1052,13 @@ func TestHelp(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit %d", r.code)
 	}
+	listed := 0
 	for _, c := range commands {
-		if !strings.Contains(r.stdout, "  "+strings.TrimPrefix(c.usage(), "modavd ")) {
+		if !c.listed(thisHost()) {
+			continue
+		}
+		listed++
+		if !strings.Contains(r.stdout, "  "+strings.TrimPrefix(entryOf(c).Usage, "modavd ")) {
 			t.Errorf("help lacks %s", c.name)
 		}
 	}
@@ -1067,7 +1077,7 @@ func TestHelp(t *testing.T) {
 	}
 	r = h.run(t, nil, "help", "--json")
 	m := envelope(t, r.stdout)
-	if len(m["data"].(map[string]any)["commands"].([]any)) != len(commands) {
+	if len(m["data"].(map[string]any)["commands"].([]any)) != listed {
 		t.Errorf("help --json: %s", r.stdout)
 	}
 	if r := h.run(t, nil, "help", "bogus"); r.code != 2 {

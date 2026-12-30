@@ -7,12 +7,14 @@ import (
 	"image/png"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
 
 	"modavd/internal/emu"
 	"modavd/internal/errs"
+	"modavd/internal/typing"
 )
 
 const (
@@ -97,6 +99,26 @@ func (c *shotCache) forget(i int) {
 	}
 	delete(c.by, i)
 	c.mu.Unlock()
+}
+
+// A visible thumbnail can keep the rotation watcher alive long after a
+// full-size screenshot was saved. Age each PNG independently, including
+// on platforms without a watcher. Callers still own their response bytes.
+func (c *shotCache) expireIdle(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, e := range c.by {
+		e.full.expireIdle(now)
+		for _, shot := range e.thumbnails {
+			shot.expireIdle(now)
+		}
+	}
+}
+
+func (shot *shotImage) expireIdle(now time.Time) {
+	if shot.flight == nil && now.Sub(shot.at) >= shotRotationIdle {
+		shot.data = nil
+	}
 }
 
 func (s *server) handleScreenshot(w http.ResponseWriter, r *http.Request) {
@@ -374,15 +396,21 @@ func (s *server) instanceNow(ctx context.Context, i int) (emu.InstanceInfo, erro
 // Re-read the live layout inside sendInput, after acquiring the instance.
 // The shared memory header suffices, no PNG or JPEG needs to be encoded.
 func (s *server) inputLayout(i int) (width, height int, layout string, err error) {
+	width, height, layout, _, err = s.inputScreen(i)
+	return width, height, layout, err
+}
+
+// inputScreen: angle is how the picture was turned to stand upright.
+func (s *server) inputScreen(i int) (width, height int, layout string, angle displayRotation, err error) {
 	s.shots.mu.Lock()
 	e := s.shots.entry(i)
 	s.shots.mu.Unlock()
 	f, angle, _, err := s.readSharedFrame(i, e, mxFmtBGRA, func(string) bool { return true })
 	defer f.releasePixels()
 	if angle == rotation90 || angle == rotation270 {
-		return f.height, f.width, f.layout, err
+		return f.height, f.width, f.layout, angle, err
 	}
-	return f.width, f.height, f.layout, err
+	return f.width, f.height, f.layout, angle, err
 }
 
 // handleInput is POST /api/instances/{i}/input: a tap or swipe in display pixels, or back / home / recents.
@@ -392,14 +420,16 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Type   string   `json:"type"`
-		X      *float64 `json:"x"`
-		Y      *float64 `json:"y"`
-		ToX    *float64 `json:"to_x"`
-		ToY    *float64 `json:"to_y"`
-		MS     int      `json:"ms"`
-		Key    string   `json:"key"`
-		Layout *string  `json:"layout"`
+		Type    string       `json:"type"`
+		X       *float64     `json:"x"`
+		Y       *float64     `json:"y"`
+		ToX     *float64     `json:"to_x"`
+		ToY     *float64     `json:"to_y"`
+		MS      int          `json:"ms"`
+		Key     string       `json:"key"`
+		Layout  *string      `json:"layout"`
+		Ops     []typing.Op  `json:"ops"`
+		Fingers []emu.Finger `json:"fingers"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -423,8 +453,26 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		command = "input keyevent " + code
+	case "typing":
+		s.handleTyping(w, r, i, body.Ops)
+		return
+	case "touch":
+		layout := ""
+		if body.Layout != nil {
+			layout = *body.Layout
+		}
+		if err := s.touch(r.Context(), i, "desk", body.Fingers, func(now string) bool { return now == layout }); err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
+	case "typing_end":
+		s.mgr.TypingDone(i)
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
 	default:
-		writeError(w, errs.Newf(errs.InvalidArgument, "type 只能是 tap、swipe 或 key（给的是 %q）", body.Type))
+		writeError(w, errs.Newf(errs.InvalidArgument, "type 只能是 tap、swipe、key、touch、typing 或 typing_end（给的是 %q）", body.Type))
 		return
 	}
 
@@ -468,6 +516,78 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 			return fmt.Sprintf("input swipe %d %d %d %d %d", int(x), int(y), int(toX), int(toY), min(body.MS, maxInputSwipeMS)), nil
 		}
 		return fmt.Sprintf("input tap %d %d", int(x), int(y)), nil
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct{}{})
+}
+
+// errStaleScreen: the picture is another one by now, turned or of another size.
+var errStaleScreen = errs.New(errs.Busy, "画面已变化，请在新画面上重试")
+
+// touch says which fingers of source are on the picture of instance i, by shares of the picture (0–1) as it stands
+// upright. matches: the picture is still the one they are on; when it is not, they are lifted. No finger is lifting too,
+// and that is always possible.
+func (s *server) touch(ctx context.Context, i int, source string, fingers []emu.Finger, matches func(layout string) bool) error {
+	ctx = context.WithoutCancel(ctx)
+	if len(fingers) == 0 {
+		return s.mgr.Touch(ctx, i, source, nil)
+	}
+	for _, f := range fingers {
+		if !(f.X >= 0 && f.X <= 1 && f.Y >= 0 && f.Y <= 1) { // also NaN
+			return errs.New(errs.InvalidArgument, "点击位置不在画面里")
+		}
+	}
+	return s.whileBooted(ctx, i, func(emu.InstanceInfo) error {
+		_, _, layout, angle, err := s.inputScreen(i)
+		if err != nil {
+			return err
+		}
+		if layout == "" || !matches(layout) {
+			s.mgr.Touch(ctx, i, source, nil)
+			return errStaleScreen
+		}
+		return s.mgr.Touch(ctx, i, source, onHardware(angle, fingers))
+	})
+}
+
+// onHardware is the way back of sharedFrame.upright: from the upright picture to the screen as the hardware has it.
+func onHardware(angle displayRotation, fingers []emu.Finger) []emu.Finger {
+	out := slices.Clone(fingers)
+	for k, f := range out {
+		switch angle {
+		case rotation90:
+			out[k].X, out[k].Y = 1-f.Y, f.X
+		case rotation180:
+			out[k].X, out[k].Y = 1-f.X, 1-f.Y
+		case rotation270:
+			out[k].X, out[k].Y = f.Y, 1-f.X
+		}
+	}
+	return out
+}
+
+const typingTime = 7 * time.Second
+
+// handleTyping puts what is typed at the large picture into Android. What it was is in no log and no error.
+func (s *server) handleTyping(w http.ResponseWriter, r *http.Request, i int, ops []typing.Op) {
+	if typing.Check(ops) != nil {
+		writeError(w, errs.New(errs.InvalidArgument, "ops 要给 1 到 64 步，每步是一段文字或一个支持的按键"))
+		return
+	}
+	err := s.whileBooted(r.Context(), i, func(in emu.InstanceInfo) error {
+		switch phoneNoText(in) {
+		case "ime_window":
+			return errs.WithDetail(errs.New(errs.Busy, "实例窗口正在使用电脑输入法"), errs.Reason, emu.TypeInUse)
+		case "":
+		default:
+			return errs.New(errs.Unsupported, "这台实例不支持在预览里打字")
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), typingTime)
+		defer cancel()
+		return s.mgr.Type(ctx, i, ops)
 	})
 	if err != nil {
 		writeError(w, err)

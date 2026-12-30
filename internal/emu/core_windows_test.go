@@ -11821,6 +11821,10 @@ func TestPollTakesGuestArchFromListedConfig(t *testing.T) {
 // TestInstanceInfoStartedAtMS: started_at_ms is started_at's moment in Unix milliseconds; both empty when off.
 func TestInstanceInfoStartedAtMS(t *testing.T) {
 	m := New(managerTestRoot(t, 1), nil)
+	const created = "2026-10-27T09:00:00"
+	if err := m.Root.UpdateInstanceMeta(1, map[string]*jsonord.Value{"createdAt": jsonord.NewString(created)}); err != nil {
+		t.Fatal(err)
+	}
 	in, err := m.instance(1)
 	if err != nil {
 		t.Fatal(err)
@@ -11833,6 +11837,9 @@ func TestInstanceInfoStartedAtMS(t *testing.T) {
 		t.Fatalf("running: started_at %q, started_at_ms %d (want %d)", info.StartedAt, info.StartedAtMS, at.UnixMilli())
 	}
 	off := m.instanceInfo(ctx, in, nil, nil)
+	if info.CreatedAt != created || off.CreatedAt != created {
+		t.Errorf("creation marker changed with power state: running %q, off %q", info.CreatedAt, off.CreatedAt)
+	}
 	if off.StartedAtMS != 0 || off.StartedAt != "" || off.Bridge != "pending" {
 		t.Fatalf("off: %+v", off)
 	}

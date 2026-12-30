@@ -17,9 +17,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"modavd/internal/logx"
+	"modavd/internal/typing"
 )
 
 const (
@@ -28,9 +28,10 @@ const (
 
 	maxBody    = 32 << 10
 	bodyTime   = 10 * time.Second
-	maxText    = 2000
 	maxSwipeMS = 5000
-	inputRate  = 20 // a second, per phone
+	inputRate  = 20  // a second, per phone
+	touchRate  = 130 // a second, per phone: the fingers on the picture, as they move
+	maxFingers = 5
 	inputQueue = 4  // on their way at the same time, per phone
 	thumbRate  = 20 // small pictures a second, per phone: ten instances, and again at once
 	screenRate = 5  // picture streams begun a second, per phone
@@ -490,7 +491,7 @@ func (s *Server) act(do func(ctx ctx, i int) error) deviceHandler {
 		if !ok || !read(w, r, &struct{}{}) {
 			return
 		}
-		if no := s.allow(d.ID); no != nil {
+		if no := s.allow(d.ID, false); no != nil {
 			answer(w, no)
 			return
 		}
@@ -511,7 +512,7 @@ func (s *Server) act(do func(ctx ctx, i int) error) deviceHandler {
 func (s *Server) limitOf(id string) *limit {
 	l := s.limits[id]
 	if l == nil {
-		l = &limit{input: bucket{rate: inputRate}, thumbs: bucket{rate: thumbRate}, screens: bucket{rate: screenRate}}
+		l = &limit{input: bucket{rate: inputRate}, touch: bucket{rate: touchRate}, thumbs: bucket{rate: thumbRate}, screens: bucket{rate: screenRate}}
 		s.limits[id] = l
 	}
 	return l
@@ -519,7 +520,7 @@ func (s *Server) limitOf(id string) *limit {
 
 // allow counts one action of a phone; release has to follow when it says yes (nil). It asks again whether the phone may do
 // something: that can have been taken away while the request was still coming in.
-func (s *Server) allow(id string) *Refusal {
+func (s *Server) allow(id string, touch bool) *Refusal {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch d := s.set.deviceByID(id); {
@@ -529,7 +530,11 @@ func (s *Server) allow(id string) *Refusal {
 		return refuse(403, "view_only")
 	}
 	l := s.limitOf(id)
-	if l.waiting >= inputQueue || !l.input.take(s.now()) {
+	kind := &l.input
+	if touch {
+		kind = &l.touch
+	}
+	if l.waiting >= inputQueue || !kind.take(s.now()) {
 		return refuse(429, "slow_down")
 	}
 	l.waiting++
@@ -544,22 +549,24 @@ func (s *Server) release(id string) {
 	}
 }
 
-// input is a tap, a swipe, a key or text. Nothing of it is logged.
+// input is a tap, a swipe, a key or what is typed. Nothing of it is logged.
 func (s *Server) input(w http.ResponseWriter, r *http.Request, d device) {
 	i, ok := index(w, r)
 	if !ok {
 		return
 	}
 	var body struct {
-		Type   string   `json:"type"`
-		X      *float64 `json:"x"`
-		Y      *float64 `json:"y"`
-		ToX    *float64 `json:"to_x"`
-		ToY    *float64 `json:"to_y"`
-		Layout string   `json:"layout"`
-		MS     int      `json:"ms"`
-		Key    string   `json:"key"`
-		Text   string   `json:"text"`
+		Type    string      `json:"type"`
+		X       *float64    `json:"x"`
+		Y       *float64    `json:"y"`
+		ToX     *float64    `json:"to_x"`
+		ToY     *float64    `json:"to_y"`
+		Layout  string      `json:"layout"`
+		MS      int         `json:"ms"`
+		Key     string      `json:"key"`
+		Text    string      `json:"text"`
+		Ops     []typing.Op `json:"ops"`
+		Fingers []Finger    `json:"fingers"`
 	}
 	if !read(w, r, &body) {
 		return
@@ -576,8 +583,14 @@ func (s *Server) input(w http.ResponseWriter, r *http.Request, d device) {
 		}
 	case body.Type == "key" && (body.Key == "back" || body.Key == "home" || body.Key == "recents"):
 		do = func() error { return back.Key(ctx, i, body.Key) }
-	case body.Type == "text" && typeable(body.Text):
-		do = func() error { return back.Text(ctx, i, body.Text) }
+	case body.Type == "text" && typing.Check([]typing.Op{{Text: body.Text}}) == nil: // pages of before 1.10
+		do = func() error { return back.Type(ctx, i, []typing.Op{{Text: body.Text}}) }
+	case body.Type == "typing" && typing.Check(body.Ops) == nil:
+		do = func() error { return back.Type(ctx, i, body.Ops) }
+	case body.Type == "touch" && onPicture(body.Fingers):
+		do = func() error { return back.Touch(ctx, i, d.ID, body.Fingers, matches) }
+	case body.Type == "typing_end":
+		do = func() error { back.TypingDone(i); return nil }
 	default:
 		answer(w, refuse(400, "bad_request"))
 		return
@@ -586,7 +599,7 @@ func (s *Server) input(w http.ResponseWriter, r *http.Request, d device) {
 		answer(w, refuse(409, "taken"))
 		return
 	}
-	if no := s.allow(d.ID); no != nil {
+	if no := s.allow(d.ID, body.Type == "touch"); no != nil {
 		answer(w, no)
 		return
 	}
@@ -600,23 +613,22 @@ func (s *Server) input(w http.ResponseWriter, r *http.Request, d device) {
 	}{true})
 }
 
+// onPicture: not too many fingers, each on the picture and there once. None is all right: they have been lifted.
+func onPicture(fingers []Finger) bool {
+	seen := map[int64]bool{}
+	for _, f := range fingers {
+		if seen[f.ID] || !inside(&f.X, &f.Y) {
+			return false
+		}
+		seen[f.ID] = true
+	}
+	return len(fingers) <= maxFingers
+}
+
 // inside: every number is there, finite, and a place on the picture.
 func inside(at ...*float64) bool {
 	for _, v := range at {
 		if v == nil || math.IsNaN(*v) || *v < 0 || *v > 1 {
-			return false
-		}
-	}
-	return true
-}
-
-// typeable: text of a sensible length without control characters other than a new line and a tab.
-func typeable(text string) bool {
-	if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > maxText {
-		return false
-	}
-	for _, r := range text {
-		if r < ' ' && r != '\n' && r != '\t' || r == 0x7f {
 			return false
 		}
 	}

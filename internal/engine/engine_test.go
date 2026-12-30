@@ -58,7 +58,7 @@ func TestSDKMatchesPlatform(t *testing.T) {
 			s.Dir != root.NextEngineDir || s.Launcher != p.Emulator || s.Qemu != p.QEMU || s.QemuDir != "bin" ||
 			s.QemuHeadless != "" || s.AccelCheck.Exe != "emulator-check" || !s.AccelCheck.Code ||
 			!slices.Equal(s.AccelCheck.Args, []string{"accel"}) || s.ImageSysdir != p.SystemImageDir+"/" ||
-			s.Disk != (engine.DiskOps{}) || s.Features != (engine.Features{}) {
+			s.Disk != (engine.DiskOps{Info: true}) || s.Features != (engine.Features{}) {
 			t.Fatalf("stock Preview spec: %+v", s)
 		}
 		return

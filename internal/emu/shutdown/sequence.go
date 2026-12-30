@@ -62,10 +62,110 @@ type Ops struct {
 	// consoleKill sends the console kill and waits for qemu to exit, both within timeout.
 	ConsoleKill func(timeout time.Duration) error
 	Alive       func() bool
+	// Direct finds the way to the guest that does not need adb (internal/guestctl); nil, or a nil result, without one.
+	Direct func() *Direct
+	// OnCrash is told that system_server ended during a graceful shutdown.
+	OnCrash func()
 	// forceKill terminates qemu (and its children) and waits up to wait for it to be gone (qemuKill.run). nil when it
 	// is gone, and also when it was terminated but is still exiting after the wait (a warning then); an error only when
 	// Windows refuses to end it at all (see qemuNotEnded), errs.Canceled when the wait was canceled.
 	ForceKill func(wait time.Duration) error
+	// refused: the guest answered adb at some point of this stop, but only to refuse it.
+	refused bool
+	// accepted: Android took a shutdown the direct way.
+	accepted bool
+}
+
+// noteRefusals remembers whether the guest refuses adb, whichever step hears of it: the last one may be cut short.
+func (ops *Ops) noteRefusals() {
+	note := func(output string) {
+		ops.refused = ops.refused || strings.Contains(strings.ToLower(output), "device unauthorized")
+	}
+	home, sync, graceful := ops.Home, ops.Sync, ops.Graceful
+	ops.Home = func(timeout time.Duration) (bool, string) {
+		sent, failure := home(timeout)
+		note(failure)
+		return sent, failure
+	}
+	ops.Sync = func(timeout time.Duration) (bool, string) {
+		ok, output := sync(timeout)
+		if !ok {
+			note(output)
+		}
+		return ok, output
+	}
+	ops.Graceful = func(window time.Duration) string {
+		reason := graceful(window)
+		note(reason)
+		return reason
+	}
+}
+
+// Direct are requests to the guest that do not go through adb. Home and Sync are like those of Ops.
+type Direct struct {
+	Home func(timeout time.Duration) (bool, string)
+	Sync func(timeout time.Duration) (bool, string)
+	// Shutdown has Android begin to power off; "" when it has, else why not.
+	Shutdown func(timeout time.Duration) string
+	WaitExit func(d time.Duration)
+	// Crashed: system_server ended before it had handed the shutdown over to init. Asked once, after the exit.
+	Crashed func() bool
+	Close   func()
+}
+
+// directMinLeft is the least that must be left of a step's time to try it the second way: both ways share that time, so
+// that Android keeps its part of Budget.
+const directMinLeft = 200 * time.Millisecond
+
+// useDirect puts the direct way in front of adb, which stays behind it. problem is why adb is of no use, or "".
+func (ops *Ops) useDirect(log *logx.Logger, i int, problem string, d *Direct) {
+	adbHome, adbSync, adbGraceful := ops.Home, ops.Sync, ops.Graceful
+	ops.Home = func(timeout time.Duration) (bool, string) {
+		// adb first: its script also looks for the download disk.
+		started := time.Now()
+		if problem == "" {
+			sent, failure := adbHome(timeout)
+			if failure == "" || timeout-time.Since(started) < directMinLeft {
+				return sent, failure
+			}
+		}
+		return d.Home(timeout - time.Since(started))
+	}
+	ops.Sync = func(timeout time.Duration) (bool, string) {
+		started := time.Now()
+		ok, output := d.Sync(timeout)
+		left := timeout - time.Since(started)
+		if ok || problem != "" || left < directMinLeft {
+			return ok, output
+		}
+		return adbSync(left)
+	}
+	ops.Graceful = func(window time.Duration) string {
+		started := time.Now()
+		ops.Trace.Mark("control", "send")
+		failure := d.Shutdown(min(window, DirectShutdownTimeout))
+		if failure == "" {
+			ops.accepted = true
+			ops.Trace.Mark("control", "return state=accepted")
+			d.WaitExit(max(window-time.Since(started), 0))
+			if ops.Alive() {
+				return fmt.Sprintf("%.0f 秒内没有自己退出", window.Seconds())
+			}
+			if d.Crashed() && ops.OnCrash != nil {
+				ops.Trace.Mark("control", "system-server-crashed")
+				ops.OnCrash()
+				log.Warnf("ModAVD 实例 %d 关机时安卓的系统进程崩溃了。数据盘已正常关闭，但系统最后要保存的内容可能不完整", i)
+			}
+			return ""
+		}
+		ops.Trace.Mark("control", "return state=failed")
+		left := window - time.Since(started)
+		if problem != "" || left <= 0 {
+			return failure
+		}
+		log.Infof("ModAVD 实例 %d 不经 adb 的关机没有开始（%s），改走 adb", i, failure)
+		return adbGraceful(left)
+	}
 }
 
 // gracefulSteps are the side effects of gracefulShutdown, separated for tests: the shutdown command and the probe
@@ -209,12 +309,31 @@ func ShutdownSign(res adb.Result) string {
 func (p Policy) Run(ctx context.Context, log *logx.Logger, i int, force bool, started time.Time, ops Ops) (string, bool, error) {
 	// Starting the private server and registering the instance count against the budget too: when that fails
 	// there is neither a graceful shutdown nor a sync, only the console.
+	// The direct way is looked for meanwhile, so that it takes no time of its own.
+	found := make(chan *Direct, 1)
+	if ops.Direct != nil {
+		go func() { found <- ops.Direct() }()
+	} else {
+		found <- nil
+	}
 	ops.Trace.Mark("private-adb", "start")
 	_, problem := ops.Prepare()
 	if problem == "" {
 		ops.Trace.Mark("private-adb", "return state=ready")
 	} else {
 		ops.Trace.Mark("private-adb", "return state=unavailable")
+	}
+
+	ops.noteRefusals()
+	if d := <-found; d != nil {
+		defer d.Close()
+		ops.useDirect(log, i, problem, d)
+		if problem != "" {
+			log.Infof("ModAVD 实例 %d 私有 adb 用不了（%s），不经 adb 关机", i, problem)
+			problem = ""
+			// These need adb.
+			ops.BeforeShutdown, ops.ReleaseDownloadDisk = nil, nil
+		}
 	}
 
 	if force {
@@ -270,15 +389,10 @@ func (p Policy) Run(ctx context.Context, log *logx.Logger, i int, force bool, st
 	}
 	log.Warnf("ModAVD 实例 %d 正常关机没成（%s），退回 sync + 控制台 kill", i, reason)
 	ops.Trace.Mark("fallback", "start path=graceful-failed")
-	refused := false
-	synced := syncBeforeKill(log, i, "", FallbackSyncTimeout, func(timeout time.Duration) (bool, string) {
-		ok, output := ops.Sync(timeout)
-		refused = !ok && strings.Contains(strings.ToLower(output), "device unauthorized")
-		return ok, output
-	})
-	if refused && !presynced && !p.EndRefused {
-		// Android runs and refuses adb: neither the shutdown nor a sync can reach it, so the console kill would cut the
-		// power under it (ModAVD/ModAVD#990). Only force does that.
+	synced := syncBeforeKill(log, i, "", FallbackSyncTimeout, ops.Sync)
+	if ops.refused && !ops.accepted && !presynced && !synced && !p.EndRefused {
+		// Android runs and refuses adb, and does not answer without it either: neither the shutdown nor a sync can reach
+		// it, so the console kill would cut the power under it (ModAVD/ModAVD#990). Only force does that.
 		ops.Trace.Mark("fallback", "return reason=adb-refused")
 		return "graceful", false, adbRefusedError(i)
 	}

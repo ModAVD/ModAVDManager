@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 )
 
 func platformKeyFiles() map[string][]string {
@@ -61,10 +62,15 @@ func (p Platform) Headless() bool {
 	return p.Linux() && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
 }
 
-// HomepageSupported is shared by RootInfo and the manager's desktop opener.
+// X11Display reports whether the Linux host has the X11 or XWayland display that the window program needs.
+func (p Platform) X11Display() bool {
+	return p.Linux() && strings.TrimSpace(os.Getenv("DISPLAY")) != ""
+}
+
+// HomepageSupported reports whether the desktop can open a folder or a web page for the manager.
 func (p Platform) HomepageSupported() bool {
 	if !p.Linux() {
-		return p.Windows()
+		return p.Windows() || p.AppleSilicon()
 	}
 	if p.Headless() {
 		return false
@@ -112,20 +118,29 @@ func CurrentPlatform() Platform {
 	case runtime.GOOS == "darwin" && runtime.GOARCH == "arm64":
 		return DarwinPlatform()
 	case runtime.GOOS == "linux" && runtime.GOARCH == "amd64":
-		return Platform{
-			Emulator: "emulator", ADB: "adb", QEMU: "qemu-system-x86_64", QEMUHeadless: "qemu-system-x86_64-headless", QemuDir: "linux-x86_64",
-			PackageSuffix: "linux-x64", MirrorOS: "linux", MirrorArch: "x64",
-			GuestABI: "x86_64", GuestArch: "x86_64", TargetAPI: "android-37.0",
-			SystemImageDir: NextSystemImageTarget(), SystemImageName: NextSystemImageName,
-		}
+		return LinuxPlatform()
 	case runtime.GOOS == "windows" && runtime.GOARCH == "amd64":
-		return Platform{
-			Emulator: "emulator.exe", ADB: "adb.exe", QEMU: "qemu-system-x86_64.exe", QEMUHeadless: "qemu-system-x86_64-headless.exe", QemuDir: "windows-x86_64",
-			PackageSuffix: "win-x64", MirrorOS: "win", MirrorArch: "x64",
-			GuestABI: "x86_64", GuestArch: "x86_64", TargetAPI: "android-34", SystemImageDir: SystemImageDir, SystemImageName: SystemImageName,
-		}
+		return WindowsPlatform()
 	default:
 		// An unlisted host must not inherit Windows names or MirrorChyan ids.
 		return Platform{}
+	}
+}
+
+// WindowsPlatform and LinuxPlatform are the x64 rows, like DarwinPlatform also for tests on another host.
+func WindowsPlatform() Platform {
+	return Platform{
+		Emulator: "emulator.exe", ADB: "adb.exe", QEMU: "qemu-system-x86_64.exe", QEMUHeadless: "qemu-system-x86_64-headless.exe", QemuDir: "windows-x86_64",
+		PackageSuffix: "win-x64", MirrorOS: "win", MirrorArch: "x64",
+		GuestABI: "x86_64", GuestArch: "x86_64", TargetAPI: "android-34", SystemImageDir: SystemImageDir, SystemImageName: SystemImageName,
+	}
+}
+
+func LinuxPlatform() Platform {
+	return Platform{
+		Emulator: "emulator", ADB: "adb", QEMU: "qemu-system-x86_64", QEMUHeadless: "qemu-system-x86_64-headless", QemuDir: "linux-x86_64",
+		PackageSuffix: "linux-x64", MirrorOS: "linux", MirrorArch: "x64",
+		GuestABI: "x86_64", GuestArch: "x86_64", TargetAPI: "android-37.0",
+		SystemImageDir: NextSystemImageTarget(), SystemImageName: NextSystemImageName,
 	}
 }

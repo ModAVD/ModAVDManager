@@ -329,3 +329,45 @@ func TestW3RetireRejectsReplacedSocket(t *testing.T) {
 		t.Fatal("removed replacement")
 	}
 }
+
+func TestWindowV1ReplyStates(t *testing.T) {
+	r := displayRequest{DisplayTarget{DisplayID(), DisplayID(), "boot"}, 1, "Status", DisplayID(), DisplayID(), DisplayID()}
+	for _, state := range []string{"Preparing", "Ready", "Active", "Paused", "Closing", "Closed", "Challenge"} {
+		got, err := readDisplayReply(replyPacket(displayReply{r, state, ""}), r, state == "Challenge")
+		if err != nil || got.State != state {
+			t.Fatalf("%s: got %q, %v", state, got.State, err)
+		}
+	}
+	for _, tc := range []struct {
+		state, issue string
+		want         error
+	}{
+		{"Rejected", "stale_session", ErrStaleSession},
+		{"Rejected", "attach_failed", ErrDisplayControl},
+		{"Rejected", "", ErrDisplayControl},
+		{"Active", "stale_session", ErrDisplayControl},
+		{"Challenge", "", ErrDisplayControl},
+		{"Unknown", "", ErrDisplayControl},
+	} {
+		if _, err := readDisplayReply(replyPacket(displayReply{r, tc.state, tc.issue}), r, false); err != tc.want {
+			t.Errorf("state %q error %q: got %v, want %v", tc.state, tc.issue, err, tc.want)
+		}
+	}
+	for _, code := range []string{"stale session", "bad;code", "bad-code", "Bad", "tab\t", "bad\ncode", "\x01", "错误"} {
+		data, _ := json.Marshal(displayReply{r, "Rejected", code})
+		if decodeReply(data, new(displayReply)) {
+			t.Errorf("accepted non-enum error %q", code)
+		}
+	}
+	valid, _ := json.Marshal(displayReply{r, "Rejected", "future_error_2"})
+	if !decodeReply(valid, new(displayReply)) {
+		t.Error("rejected well-formed future error code")
+	}
+	body, _ := json.Marshal(displayReply{r, "Active", ""})
+	for _, fields := range []string{`"st\u0061te":"Active"`, `"state":"A\u0063tive"`, `"state":"Active","error":null`, `"state":"Active","error":""`, `"state":"Rejected","error":"错误"`} {
+		data := bytes.Replace(body, []byte(`"state":"Active"`), []byte(fields), 1)
+		if decodeReply(data, new(displayReply)) {
+			t.Errorf("accepted %s", fields)
+		}
+	}
+}
