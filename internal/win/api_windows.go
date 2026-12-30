@@ -30,7 +30,9 @@ func GetConsoleWindow() uintptr {
 var procMessageBoxW = syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW")
 
 const (
-	mbOK              = 0x00000000
+	mbYesNo           = 0x00000004
+	mbDefButton2      = 0x00000100
+	idYes             = 6
 	mbIconError       = 0x00000010
 	mbIconInformation = 0x00000040
 	mbSetForeground   = 0x00010000
@@ -44,19 +46,25 @@ func MessageBox(msg string) error { return messageBox(msg, mbIconError) }
 func InfoBox(msg string) error { return messageBox(msg, mbIconInformation) }
 
 func messageBox(msg string, icon uintptr) error {
+	_, err := showMessageBox(msg, icon)
+	return err
+}
+
+func showMessageBox(msg string, flags uintptr) (uintptr, error) {
 	text, err := syscall.UTF16PtrFromString(i18n.T(msg))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	caption, err := syscall.UTF16PtrFromString(i18n.T("ModAVD 管理器"))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if err := procMessageBoxW.Find(); err != nil {
-		return err
+		return 0, err
 	}
-	if r, _, e := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(caption)), mbOK|icon|mbSetForeground|mbTopmost); r == 0 {
-		return e
+	r, _, e := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(caption)), flags|mbSetForeground|mbTopmost)
+	if r == 0 {
+		return 0, e
 	}
-	return nil
+	return r, nil
 }

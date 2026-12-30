@@ -840,6 +840,8 @@ func (u *Updater) downloadChecked(ctx context.Context, r *release, verify func(s
 			label = fmt.Sprintf("从 Mirror 酱下载增量包（%s → %s）", r.base.Display(), r.version.Display())
 		}
 	}
+	// Allow cancellation even while waiting for the first response headers.
+	u.progress("downloading", label, 0, 0, r.size)
 	var lastErr error
 	attempts := downloadAttempts
 	if len(r.githubRoutes) > 0 {

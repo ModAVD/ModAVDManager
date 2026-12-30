@@ -609,7 +609,11 @@ func (s *server) setDiagProgress(j *job, p DiagProgress) {
 		return
 	}
 	now := time.Now()
-	if !j.progressAt.IsZero() && now.Sub(j.progressAt) < 500*time.Millisecond && j.progressStage == p.Stage && j.progressName == p.Name {
+	// The first bytes may be the only ones received before a long pause.
+	prev := j.view.Progress
+	updateBytes := j.view.Kind == kindUpdate && p.Stage == "downloading" && p.Total > 0 &&
+		(prev == nil || int64(prev.Total) != p.Total || prev.Done == 0 && p.Done > 0 || p.Done == p.Total)
+	if !updateBytes && !j.progressAt.IsZero() && now.Sub(j.progressAt) < 500*time.Millisecond && j.progressStage == p.Stage && j.progressName == p.Name {
 		s.jobs.mu.Unlock()
 		return
 	}

@@ -126,7 +126,9 @@ export function onJob(job, streamed = false) {
   if (b && (streamed || job.state === 'running')) b.live = true;
   const prev = S.jobs.get(job.id) || b?.jobs.get(job.id);
   if (b && job.batch_cancel_requested && !b.cancelRequested) { b.cancelRequested = true; update(); }
-  const sameProgressScale = job.kind !== 'update' || prev?.progress?.step === job.progress?.step;
+  // A range retry discards this attempt's prefix. Only the ordered stream can move it back.
+  const sameProgressScale = job.kind !== 'update' || (prev?.progress?.step === job.progress?.step &&
+    prev?.progress?.total === job.progress?.total && !(streamed && job.progress?.step === 'downloading'));
   // A batch member moves once from the queue to active, regardless of the progress percentages on either side.
   const admitted = b && prev?.batch_stage === 'queued' && job.batch_stage === 'active';
   if (prev && job.state === 'running' && (prev.state !== 'running' ||

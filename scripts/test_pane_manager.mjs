@@ -946,6 +946,41 @@ test('a new version: at once with nothing running, else after a question about t
   assert.deepEqual(posts().at(-1), ['/api/update/apply', { confirmed: [0, 1] }]);
 });
 
+test('cancel a full package download from Settings, History or the status line, then retry', async () => {
+  await openSettings(NEWER);
+  const notice = () => collect({ cancelJob: (id) => { canceled = id; } }).find((x) => x.key === 'jobj100');
+  let canceled;
+  await task('j100', 'update', -1, 'running', { progress: { step: 'downloading', done: 65536, total: 73 * 2 ** 20 } });
+  assert.match(text('.task-line'), /64 KB \/ 73 MB/);
+  await task('j100', 'update', -1, 'running', { progress: { step: 'downloading', done: 72 * 2 ** 20, total: 73 * 2 ** 20 } });
+  assert.equal(notice().progress.percent, '98%');
+  const { onJob } = await import('../internal/ui/web/js/actions.js');
+  const retry = { ...S.jobs.get('j100'), progress: { step: 'downloading', done: 2 ** 20, total: 73 * 2 ** 20 } };
+  onJob(retry);
+  assert.equal(notice().progress.percent, '98%', 'ignore an older snapshot');
+  onJob(retry, true);
+  assert.equal(notice().progress.percent, '1%', 'follow a retry on the stream');
+  onJob({ ...retry, progress: { step: 'downloading', done: 0, total: 338 * 2 ** 20 } }, true);
+  assert.equal(notice().progress.share, null, 'full download has its own scale');
+  notice().acts[0].run();
+  assert.equal(canceled, 'j100');
+  await click(button('取消'));
+  assert.equal(posts().at(-1)[0], '/api/jobs/j100/cancel');
+  openActivity();
+  await settle();
+  await click(button('取消', recs()[0]));
+  assert.equal(posts().filter(([path]) => path === '/api/jobs/j100/cancel').length, 2);
+  for (const step of ['extracting', 'stopping', 'handoff']) {
+    await task('j100', 'update', -1, 'running', { progress: { step } });
+    assert.deepEqual([notice().acts.length, button('取消', recs()[0])], [0, undefined]);
+  }
+  await task('j100', 'update', -1, 'canceled', { error: { message: '已取消' }, warnings: ['准备重试'] });
+  assert.equal(update.updateNow().warning, '');
+  await openSettings(NEWER);
+  assert.equal(boxes()[0][0], 'ok');
+  assert.ok(button('更新'));
+});
+
 test('an engine that lost files: what the update does, and no empty version', async () => {
   await openSettings({ ...NEWER, current_version: '', engine_damaged: true, message: '引擎文件不完整，安装 0.58.0 可以补齐' });
   assert.deepEqual(boxes(), [['ok', '可更新到 0.58.0', '引擎文件不完整，安装 0.58.0 可以补齐\n更新包大小 338 MB']]);

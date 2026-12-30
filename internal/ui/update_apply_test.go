@@ -433,6 +433,13 @@ func TestUpdateApplyPreparationAllowsInstanceJobs(t *testing.T) {
 	if len(a.spawned()) != 0 || h.s.handingOff.Load() {
 		t.Fatal("a cancelled update handed off or exited")
 	}
+	h.s.newDiag = func(*logx.Logger) diagBackend { return &fakeDiag{} }
+	var collect jobView
+	expect(t, h.do("POST", "/api/diag/collect", `{}`), http.StatusAccepted, &collect)
+	h.waitJob(collect.ID, stateIs(stateDone))
+	retry := h.apply()
+	expect(t, h.do("POST", "/api/jobs/"+retry.ID+"/cancel", nil), http.StatusOK, nil)
+	h.waitJob(retry.ID, stateIs(stateCanceled))
 	close(h.f.startGate)
 	h.waitJob(sj.ID, func(v jobView) bool { return v.State != stateRunning })
 	h.waitJob(stop.ID, stateIs(stateDone))

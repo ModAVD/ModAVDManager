@@ -119,9 +119,10 @@ export function updateNow() {
   const v = S.update;
   const job = activeJob('update');
   const last = latestJob('update');
+  const canceled = last?.state === 'canceled';
   const prepared = v?.prepared_update && !v.update_available;
   const now = { cur: ver(v?.current_version), latest: ver(prepared ? v.prepared_version : v?.latest_version), ahead: ver(v?.github_newer),
-    repair: (v?.engine_damaged && v.message) || '', warning: (job || last)?.warnings?.at(-1) || '' };
+    repair: (v?.engine_damaged && v.message) || '', warning: canceled ? '' : (job || last)?.warnings?.at(-1) || '' };
   if (job) return { ...now, is: job.progress?.step === 'handoff' ? 'leave' : 'run', job };
   if (leaving()) return { ...now, is: 'leave' };
   if (pending?.kind === 'install') return { ...now, is: 'start' };
@@ -129,7 +130,7 @@ export function updateNow() {
   const handoff = handoffResult && !handoffResult.ok ? handoffResult.error || handoffResult : v.last_update_failure;
   const error = refused?.kind === 'check' ? refused.error : v.error;
   if (error && refused?.kind !== 'install') return { ...now, is: 'bad', error, can: installable(v) };
-  const failed = refused?.kind === 'install' ? refused.error : last?.error || handoff;
+  const failed = refused?.kind === 'install' ? refused.error : canceled ? null : last?.error || handoff;
   if (failed) return { ...now, is: 'fail', error: failed, can: installable(v) };
   if (v.updater_upgrade_required) return { ...now, is: 'min', min: ver(v.required_updater), advice: v.advice || '' };
   const why = !v.can_install ? T.upd.cannot : v.not_updatable_reason ? [v.not_updatable_reason, v.advice].filter(Boolean).join('\n') : '';

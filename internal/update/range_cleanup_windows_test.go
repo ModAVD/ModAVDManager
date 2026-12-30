@@ -98,7 +98,7 @@ func TestRangeLargeGroupCleanupErrorsStopFallback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = u.stageRangeGroup(context.Background(), rel, g, remote, "")
+			err = u.stageRangeGroup(context.Background(), rel, g, remote, "", nil)
 			var ru *rangeUnavailable
 			var pathErr *os.PathError
 			if !injected || err == nil || errors.As(err, &ru) || !errors.As(err, &pathErr) || len(remote.segs) != 0 {
@@ -133,7 +133,7 @@ func TestRangeLargeGroupCreateErrorIsLocal(t *testing.T) {
 	if err := os.WriteFile(u.l.pkg(), []byte("blocks creation"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := u.stageRangeGroup(context.Background(), &release{}, rangeGroup{length: rangeMaxGroup + 1}, &remoteZip{}, "")
+	err := u.stageRangeGroup(context.Background(), &release{}, rangeGroup{length: rangeMaxGroup + 1}, &remoteZip{}, "", nil)
 	var ru *rangeUnavailable
 	var pathErr *os.PathError
 	if err == nil || errors.As(err, &ru) || !errors.As(err, &pathErr) {

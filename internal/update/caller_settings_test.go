@@ -176,7 +176,7 @@ func TestSavedGitHubToken(t *testing.T) {
 	if _, err := u.fetch(t.Context(), r, part, "test"); err != nil || seen["api.github.com"] != 3 || seen["release-assets.githubusercontent.com"] != 1 {
 		t.Fatalf("GitHub authenticated download: %v, requests %v", err, seen)
 	}
-	if b, err := u.rangeRead(t.Context(), r, 0, 2, "test"); err != nil || string(b) != "zi" || seen["api.github.com"] != 4 {
+	if b, err := u.rangeRead(t.Context(), r, 0, 2, "test", nil); err != nil || string(b) != "zi" || seen["api.github.com"] != 4 {
 		t.Fatalf("GitHub authenticated range download failed: %v", err)
 	}
 	if s, err := SaveCredentials(SettingsChange{GitHubToken: new(string)}); err != nil || s.githubToken != "" || s.CDK() != cdk {
@@ -215,7 +215,7 @@ func TestGitHubTokenUnauthorized(t *testing.T) {
 	expectTokenError(err)
 	_, err = u.download(t.Context(), r)
 	expectTokenError(err)
-	_, err = u.rangeRead(t.Context(), r, 0, 2, "test")
+	_, err = u.rangeRead(t.Context(), r, 0, 2, "test", nil)
 	expectTokenError(err)
 	part := filepath.Join(t.TempDir(), "asset.part")
 	redirect = true

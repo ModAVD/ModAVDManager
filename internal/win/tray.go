@@ -42,6 +42,15 @@ type Tray struct {
 	eventWake chan struct{}
 }
 
+// Confirm and Inform run off the window thread so the tray stays responsive.
+// Default to No, including when the confirmation cannot be shown.
+func (*Tray) Confirm(msg string) (bool, error) {
+	button, err := showMessageBox(msg, mbYesNo|mbIconInformation|mbDefButton2)
+	return button == idYes, err
+}
+
+func (*Tray) Inform(msg string) error { return InfoBox(msg) }
+
 // TrayEvents run in delivery order on a worker goroutine, never on the window thread. They may call back into
 // Tray, including Close. Close drops queued events and does not wait for a callback already running.
 type TrayEvents struct {

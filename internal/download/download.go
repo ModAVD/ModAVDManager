@@ -158,6 +158,8 @@ type Client struct {
 	ConnectTimeout, StallTimeout time.Duration
 	// Proxy dial and read errors can include a private proxy address.
 	OmitNetworkDetails bool
+	// RangeProgress reports bytes written in this Range or RangeTo attempt.
+	RangeProgress func(done int64)
 }
 
 func (c *Client) networkError(message string, err error) error {
@@ -505,6 +507,9 @@ func (c *Client) RangeTo(ctx context.Context, rawURL string, offset, length, tot
 				return io.ErrShortWrite
 			}
 			done += int64(n)
+			if c.RangeProgress != nil {
+				c.RangeProgress(done)
+			}
 		}
 		if rerr == io.EOF {
 			break

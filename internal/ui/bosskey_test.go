@@ -3,10 +3,12 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,12 +21,14 @@ import (
 
 // fakeTray stands for win.Tray: registered keys by id, keys another program holds, and what was tried.
 type fakeTray struct {
-	mu     sync.Mutex
-	reg    map[int]string
-	held   map[string]bool // "another program" has these
-	tries  []string
-	closed bool
-	ev     trayEvents
+	mu      sync.Mutex
+	reg     map[int]string
+	held    map[string]bool // "another program" has these
+	tries   []string
+	closed  bool
+	ev      trayEvents
+	confirm func() bool
+	inform  func(string)
 }
 
 var errFakeTaken = errors.New("hot key already registered")
@@ -59,6 +63,12 @@ func (f *fakeTray) TryHotKey(k bosskey.Key) error {
 	if f.taken(k.String()) {
 		return errFakeTaken
 	}
+	return nil
+}
+
+func (f *fakeTray) Confirm(string) (bool, error) { return f.confirm(), nil }
+func (f *fakeTray) Inform(msg string) error {
+	f.inform(msg)
 	return nil
 }
 
@@ -103,6 +113,79 @@ func trayHarness(t *testing.T) (*harness, *fakeTray) {
 		}
 	})
 	return h, tray
+}
+
+func TestTrayExitDuringUpdateDownload(t *testing.T) {
+	h, tray := trayHarness(t)
+	s := h.s
+	v, err := s.startRootJob(kindUpdate, func(ctx context.Context, j *job, _ backend) (any, error) {
+		for _, done := range []int64{0, 65536} {
+			s.setDiagProgress(j, DiagProgress{Stage: "downloading", Done: done, Total: 73 << 20})
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waitJob(v.ID, func(v jobView) bool { return v.Progress != nil && v.Progress.Done == 65536 })
+	tray.confirm = func() bool { return false }
+	tray.ev.exit()
+	waitUntil(t, "declined exit", func() bool { return !s.trayExitPending.Load() })
+	if s.jobs.running() != 1 {
+		t.Fatal("declining exit canceled the download")
+	}
+	tray.confirm = func() bool { return true }
+	tray.ev.exit()
+	tray.ev.exit()
+	select {
+	case <-s.trayExit:
+		if s.jobs.running() != 0 || s.listJobs()[0].State != stateCanceled {
+			t.Fatal("exit requested before the download stopped")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("exit not requested")
+	}
+}
+
+func TestTrayCancelTimeoutAndLateConfirmation(t *testing.T) {
+	h, tray := trayHarness(t)
+	s := h.s
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	j := &job{view: jobView{Kind: kindUpdate, Index: rootJobIndex, State: stateRunning, Progress: &jobProgress{Step: "downloading"}},
+		cancel: cancel, done: make(chan struct{})}
+	s.jobs.mu.Lock()
+	s.jobs.list = append(s.jobs.list, j)
+	s.jobs.mu.Unlock()
+	defer close(j.done)
+	for _, p := range []*jobProgress{nil, {Step: "checking"}, {Step: "downloading"}} {
+		s.jobs.mu.Lock()
+		j.view.Progress = p
+		got := s.downloadingUpdateLocked()
+		s.jobs.mu.Unlock()
+		if got != j {
+			t.Fatalf("cannot cancel update at %+v", p)
+		}
+	}
+	tray.confirm = func() bool {
+		s.jobs.mu.Lock()
+		j.updatePhase = updateExclusive
+		s.jobs.mu.Unlock()
+		return true
+	}
+	if s.cancelDownloadForExit(j, 0) || ctx.Err() != nil {
+		t.Fatal("late confirmation interrupted installation")
+	}
+	s.jobs.mu.Lock()
+	j.updatePhase = updatePreparing
+	s.jobs.mu.Unlock()
+	tray.confirm = func() bool { return true }
+	var notice string
+	tray.inform = func(msg string) { notice = msg }
+	if s.cancelDownloadForExit(j, 0) || ctx.Err() == nil || !strings.Contains(notice, "稍后再从托盘退出") {
+		t.Fatalf("expected timeout with recovery advice, got %q", notice)
+	}
 }
 
 func (h *harness) setTargets(targets ...emu.BossKeyTarget) {

@@ -26,6 +26,8 @@ type trayHost interface {
 	UnregisterHotKey(id int)
 	// TryHotKey registers k and lets go of it at once: nil when it could be registered now.
 	TryHotKey(k bosskey.Key) error
+	Confirm(string) (bool, error)
+	Inform(string) error
 	Close()
 }
 
@@ -265,12 +267,72 @@ func (s *server) trayManagerWindow(toggle bool) {
 	}
 }
 
-// onTrayExit asks the manager to drain its jobs before exiting.
+// Include the version check. Committing to a normal exit here would leave no
+// way to cancel the download that follows. Called with jobs.mu held.
+func (s *server) downloadingUpdateLocked() *job {
+	j := s.jobs.busyWith(kindUpdate, rootJobIndex)
+	if j == nil || j.view.Kind != kindUpdate || j.updatePhase != updatePreparing || s.handingOff.Load() {
+		return nil
+	}
+	if p := j.view.Progress; p != nil && p.Step != "checking" && p.Step != "downloading" {
+		return nil
+	}
+	return j
+}
+
 func (s *server) onTrayExit() {
-	s.trayExitOnce.Do(func() {
-		s.log.Infof("在托盘菜单里点了退出")
+	if !s.trayExitPending.CompareAndSwap(false, true) {
+		return
+	}
+	s.log.Infof("在托盘菜单里点了退出")
+	s.jobs.mu.Lock()
+	j := s.downloadingUpdateLocked()
+	s.jobs.mu.Unlock()
+	if j == nil {
 		close(s.trayExit)
-	})
+		return
+	}
+	// Keep hot keys and Open manager working while the question is on screen.
+	go func() {
+		if s.cancelDownloadForExit(j, jobDrainOnCancel) {
+			close(s.trayExit)
+		} else {
+			s.trayExitPending.Store(false)
+		}
+	}()
+}
+
+func (s *server) cancelDownloadForExit(j *job, wait time.Duration) bool {
+	yes, err := s.tray.Confirm("要取消本次整包更新并退出管理器吗？")
+	if err != nil {
+		s.log.Warnf("无法显示退出确认窗口（%v）", err)
+	}
+	if !yes || err != nil {
+		return false
+	}
+	// The download may have finished or been replaced while the dialog was open.
+	s.jobs.mu.Lock()
+	if s.downloadingUpdateLocked() != j {
+		s.jobs.mu.Unlock()
+		return false
+	}
+	id := j.view.ID
+	j.cancel(nil)
+	s.jobs.mu.Unlock()
+	s.log.Infof("[%s] 请求取消", id)
+	select {
+	case <-j.done:
+		return true
+	case <-s.ctx.Done():
+		return false
+	case <-time.After(wait):
+		msg := "整包更新还没停止，管理器将保持运行。请在「问题反馈」的操作记录中查看进度，稍后再从托盘退出。"
+		s.log.Warnf("%s", msg)
+		if err := s.tray.Inform(msg); err != nil {
+			s.onTrayOpen()
+		}
+		return false
+	}
 }
 
 // stopTray restores hidden instances, releases the keys and removes the icon.

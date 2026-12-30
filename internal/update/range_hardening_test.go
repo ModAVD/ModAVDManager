@@ -20,8 +20,10 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"modavd/internal/errs"
+	"modavd/internal/logx"
 )
 
 func TestRangeManifestAlwaysRemote(t *testing.T) {
@@ -137,6 +139,31 @@ func TestRangeLargeEntryLifecycle(t *testing.T) {
 			defer cancel()
 			log := &dlLog{}
 			var requests, tempSeen atomic.Int32
+			var logs retryLogCapture
+			if mode == "retry" || mode == "cancel" {
+				u.Log = logx.New(logs.sink)
+				u.stallTimeout = 500 * time.Millisecond
+				var partial bool
+				u.Opt.Progress = func(p Progress) {
+					if p.Stage != "downloading" || p.Total == 0 {
+						return
+					}
+					if p.Done > p.Total {
+						t.Fatalf("retry double counted bytes: %+v", p)
+					}
+					if requests.Load() == 1 && p.Done > 0 && p.Done < p.Total {
+						partial = true
+						if mode == "cancel" {
+							cancel()
+						}
+					}
+				}
+				defer func() {
+					if !partial {
+						t.Error("no progress while the first large range was still open")
+					}
+				}()
+			}
 			rangeBody := archive
 			if mode == "corrupt" {
 				rangeBody = append([]byte(nil), archive...)
@@ -163,10 +190,8 @@ func TestRangeLargeEntryLifecycle(t *testing.T) {
 					w.WriteHeader(http.StatusPartialContent)
 					w.Write(bytes.Repeat([]byte{0x55}, 64<<10))
 					w.(http.Flusher).Flush()
-					if mode == "cancel" {
-						cancel()
-						<-req.Context().Done()
-					}
+					// No more data until the client times out or cancels after receiving progress.
+					<-req.Context().Done()
 					return
 				}
 				if mode == "local-open" {
@@ -205,8 +230,8 @@ func TestRangeLargeEntryLifecycle(t *testing.T) {
 				if err != nil || !bytes.Equal(got, []byte(large)) {
 					t.Fatalf("large staged output differs: %v", err)
 				}
-				if mode == "retry" && requests.Load() != 2 {
-					t.Fatalf("want two large attempts, got %d", requests.Load())
+				if mode == "retry" && (requests.Load() != 2 || !strings.Contains(logs.text(), "没有进展") || !strings.Contains(logs.text(), "准备重试")) {
+					t.Fatalf("want a stall followed by a retry, got %d attempts: %s", requests.Load(), logs.text())
 				}
 			case "cancel":
 				if errs.CodeOf(err) != errs.Canceled || log.fullGets() != 0 || requests.Load() != 1 {

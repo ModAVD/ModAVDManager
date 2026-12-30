@@ -328,7 +328,7 @@ const events = connectEvents({
     update();
   },
   job(j) {
-    if ((j.kind === 'create' && j.batch_id) || lifecycleJob(j)) for (const read of readingJobs) read.add(j.id);
+    if (j.kind === 'update' || (j.kind === 'create' && j.batch_id) || lifecycleJob(j)) for (const read of readingJobs) read.add(j.id);
     A.onJob(j, true);
   },
   update: onUpdate,

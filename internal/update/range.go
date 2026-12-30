@@ -193,9 +193,10 @@ func (l layout) sameAsLocal(e zipEntry) bool {
 }
 
 // rangeRead is bounded by rangeMaxDirectory for metadata and rangeMaxGroup for small entry groups.
-func (u *Updater) rangeRead(ctx context.Context, r *release, off, n int64, what string) ([]byte, error) {
+func (u *Updater) rangeRead(ctx context.Context, r *release, off, n int64, what string, report func(int64)) ([]byte, error) {
 	var rejected atomic.Bool
 	d, rawURL := u.assetClient(r, &rejected)
+	d.RangeProgress = report
 	var data []byte
 	err := u.rangeRetry(ctx, r, off, n, what, func() (err error) {
 		data, err = d.Range(ctx, rawURL, off, n, r.size, what)
@@ -223,16 +224,15 @@ func (u *Updater) rangeRetry(ctx context.Context, r *release, off, n int64, what
 			return err
 		}
 		last = err
-		if len(r.githubRoutes) > 0 || de.Kind == download.NoRange || de.Kind == download.Size {
+		if len(r.githubRoutes) > 0 || de.Kind == download.NoRange || de.Kind == download.Size || attempt == downloadAttempts {
+			u.Log.Infof("%s 区间 %d-%d 第 %d 次下载失败，改下整包（%v）", what, off, off+n-1, attempt, err)
 			break
 		}
-		u.Log.Warnf("%s 第 %d 次没取到: %v", what, attempt, err)
-		if attempt < downloadAttempts {
-			select {
-			case <-time.After(time.Duration(attempt) * time.Second):
-			case <-ctx.Done():
-				return errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
-			}
+		u.Log.Warnf("%s 区间 %d-%d 第 %d 次下载失败，准备重试（%v）", what, off, off+n-1, attempt, err)
+		select {
+		case <-time.After(time.Duration(attempt) * time.Second):
+		case <-ctx.Done():
+			return errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
 		}
 	}
 	return unavailable("按区间取 %d-%d 没成（%v）", off, off+n-1, last)
@@ -246,7 +246,7 @@ func (u *Updater) planRange(ctx context.Context, r *release) (*rangePlan, error)
 		if n > rangeMaxDirectory {
 			return nil, unavailable("更新包的文件清单过大（%s）", download.DisplaySize(n))
 		}
-		return u.rangeRead(ctx, r, off, n, "包的目录")
+		return u.rangeRead(ctx, r, off, n, "包的目录", nil)
 	}
 	zr, err := zip.NewReader(remote, r.size)
 	remote.fill = nil
@@ -363,11 +363,20 @@ func (u *Updater) stageByRange(ctx context.Context, r *release) (int, string, er
 	var fetched int64
 	u.progress("downloading", label, 0, 0, total)
 	for _, g := range groups {
-		if err := u.stageRangeGroup(ctx, r, g, plan.remote, cacheDir); err != nil {
+		// Each attempt reports its own position. Never add a discarded prefix twice.
+		var last time.Time
+		report := func(position int64) {
+			if position < g.length && time.Since(last) < 500*time.Millisecond {
+				return
+			}
+			last = time.Now()
+			done := fetched + position
+			u.progress("downloading", label, float64(done)*100/float64(total), done, total)
+		}
+		if err := u.stageRangeGroup(ctx, r, g, plan.remote, cacheDir, report); err != nil {
 			return 0, "", err
 		}
 		fetched += g.length
-		u.progress("downloading", label, min(float64(fetched)*100/float64(max(total, 1)), 100), min(fetched, total), total)
 	}
 	u.step("extracting", "正在拼新版（没变的文件从本地复制）")
 	for k, e := range plan.copy {
@@ -396,9 +405,9 @@ func (u *Updater) stageByRange(ctx context.Context, r *release) (int, string, er
 // stageRangeGroup keeps small groups in memory. A large entry uses a private file,
 // kept across interrupted attempts only when an official archive digest identifies
 // it and the root manifest is fetched separately. Drop the segment before closing.
-func (u *Updater) stageRangeGroup(ctx context.Context, r *release, g rangeGroup, remote *remoteZip, cacheDir string) (err error) {
+func (u *Updater) stageRangeGroup(ctx context.Context, r *release, g rangeGroup, remote *remoteZip, cacheDir string, report func(int64)) (err error) {
 	if g.length <= rangeMaxGroup {
-		data, err := u.rangeRead(ctx, r, g.start, g.length, r.assetName)
+		data, err := u.rangeRead(ctx, r, g.start, g.length, r.assetName, report)
 		if err != nil {
 			return err
 		}
@@ -429,9 +438,15 @@ func (u *Updater) stageRangeGroup(ctx context.Context, r *release, g rangeGroup,
 				err = rerr
 			}
 		}()
+		if offset > 0 && report != nil {
+			report(offset)
+		}
 		if offset < g.length {
 			var rejected atomic.Bool
 			d, rawURL := u.assetClient(r, &rejected)
+			if report != nil {
+				d.RangeProgress = func(done int64) { report(offset + done) }
+			}
 			// Preserve the prefix from the previous process; as before, a
 			// retry in this call discards bytes from the failed attempt.
 			if err := u.rangeRetry(ctx, r, g.start+offset, g.length-offset, r.assetName, func() error {

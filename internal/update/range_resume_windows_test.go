@@ -334,7 +334,11 @@ func TestRangeCacheRejectsWrongHeaders(t *testing.T) {
 	}))
 	defer server.Close()
 	r.url = server.URL
-	err = u.stageRangeGroup(t.Context(), r, g, &remoteZip{}, dir)
+	var done int64
+	err = u.stageRangeGroup(t.Context(), r, g, &remoteZip{}, dir, func(n int64) { done = n })
+	if done != int64(len(prefix)) {
+		t.Fatalf("progress %d, want only the cached prefix", done)
+	}
 	var unavailable *rangeUnavailable
 	if !errors.As(err, &unavailable) {
 		t.Fatal("bad response must be rejected", err)

@@ -386,6 +386,16 @@ async function lifecycleHarness({initial = true} = {}) {
   return {h, reads, take, finish, reconnect};
 }
 
+test('an older jobs snapshot cannot restore download cancellation after a streamed handoff', async () => {
+  const { h, finish, reconnect } = await lifecycleHarness();
+  const download = lifecycleRow('j7', 'update', 'running', -1, { progress: { step: 'downloading', done: 17, total: 73 } });
+  h.events.job(download);
+  reconnect();
+  h.events.job({ ...download, progress: { step: 'handoff' } });
+  await finish([download]);
+  assert.equal(h.state.jobs.get(download.id).progress.step, 'handoff');
+});
+
 test('reconnect clears expired start and stop rows but retains active and new rows', async () => {
   const {h, finish, reconnect} = await lifecycleHarness();
   const card = () => h.card({index: 3, status: 'offline'}).key;
