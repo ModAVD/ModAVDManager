@@ -985,9 +985,15 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string,
 			c.L("  KernelSU：找到没有构建记录的实例 ramdisk")
 		}
 	}
+	getenv := os.Getenv
 	if kind == engine.Next {
 		c.L("  只对经典引擎有意义的检查（截图共享内存残留、经典运行时文件）不适用")
-		for _, line := range c.adbKeyLines(dir) {
+		added := false
+		if i, ok := instanceIndexOf(name); ok && c.nextPlay[i] {
+			settings, _ := instsettings.Load(dir, getenv)
+			added = emu.GuestPrepares(&root.Root{Dir: c.root}, i, kind.Runtime().Process, settings)
+		}
+		for _, line := range c.adbKeyLines(dir, added) {
 			c.L(line)
 		}
 	}
@@ -1002,7 +1008,7 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string,
 	// report gets the tidied version (each known switch's value and where it came from, plus the warnings). Not in
 	// avdFiles, which also decide whether the instance is broken
 	if isFile(filepath.Join(dir, instsettings.FileName)) {
-		if err := writeLinesBOM(filepath.Join(outDir, instsettings.EffectiveFileName), instsettings.Summary(dir, kind, os.Getenv)); err != nil {
+		if err := writeLinesBOM(filepath.Join(outDir, instsettings.EffectiveFileName), instsettings.Summary(dir, kind, getenv)); err != nil {
 			c.L("  写 " + instsettings.EffectiveFileName + " 失败：" + errText(err))
 		}
 	}

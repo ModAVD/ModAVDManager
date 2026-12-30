@@ -123,8 +123,12 @@ func (c *collector) adbUserDir() string {
 // adbKeyLines are the lines of the new-engine instance's adb key check: the variables that are set, the fingerprint of
 // the key the emulator gave the guest (initrd of instanceDir), and whether adb's own and the emulator user directory's
 // adbkey.pub are that key.
-func (c *collector) adbKeyLines(instanceDir string) []string {
+// added: every cold start adds adb's own key to the guest's list (emu.GuestPrepares), so it need not be the emulator's.
+func (c *collector) adbKeyLines(instanceDir string, added bool) []string {
 	lines := []string{"  adb 密钥（新实例第一次开机时，客体记下模拟器写进 initrd 的公钥，以后认的是客体自己存下的那份，所以老实例对不上不一定有问题；这里只列指纹，不列密钥）："}
+	if added {
+		lines = []string{"  adb 密钥（每次冷启动，管理器都把 adb 用的公钥放进内存盘，由客体加进自己的授权名单，所以它和 initrd 里的不必一致；名单里原来没有、这次加上了的，模拟器日志里有 modavd: adb key added；这里只列指纹，不列密钥）："}
+	}
 	var set []string
 	for _, k := range adbKeyEnvs {
 		if v := c.getenv(k); v != "" {
@@ -150,21 +154,21 @@ func (c *collector) adbKeyLines(instanceDir string) []string {
 		guest = ""
 	}
 	adbDir, emuDir := c.adbUserDir(), c.emulatorUserDir()
-	lines = append(lines, c.pubKeyLine(true, adbDir, guest))
+	lines = append(lines, c.pubKeyLine(true, added, adbDir, guest))
 	switch {
 	case emuDir == "":
 		lines = append(lines, "    模拟器用的用户目录：USERPROFILE 没设，找不到")
 	case strings.EqualFold(filepath.Clean(emuDir), filepath.Clean(adbDir)):
 		lines = append(lines, "    模拟器用的用户目录：和 adb 用的是同一个目录")
 	default:
-		lines = append(lines, c.pubKeyLine(false, emuDir, guest))
+		lines = append(lines, c.pubKeyLine(false, added, emuDir, guest))
 	}
 	return lines
 }
 
 // pubKeyLine is one adbkey.pub in dir against the guest's fingerprint ("" when that could not be read); adbSide says
-// whether dir is the one adb signs with (else the emulator's).
-func (c *collector) pubKeyLine(adbSide bool, dir, guest string) string {
+// whether dir is the one adb signs with (else the emulator's), added is adbKeyLines's.
+func (c *collector) pubKeyLine(adbSide, added bool, dir, guest string) string {
 	var label string
 	switch {
 	case dir == "" && adbSide:
@@ -187,6 +191,8 @@ func (c *collector) pubKeyLine(adbSide bool, dir, guest string) string {
 		what = fmt.Sprintf("指纹 %s（initrd 的读不到，没法比）", fp)
 	case fp == guest:
 		what = fmt.Sprintf("指纹 %s，一致", fp)
+	case adbSide && added:
+		what = fmt.Sprintf("指纹 %s，和 initrd 的不一致，不影响连接", fp)
 	default:
 		what = fmt.Sprintf("指纹 %s，不一致", fp)
 	}

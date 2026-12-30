@@ -93,7 +93,7 @@ func (f *adbKeyFixture) writePub(t *testing.T, dir, key string) {
 	}
 }
 
-func (f *adbKeyFixture) text() string { return strings.Join(f.c.adbKeyLines(f.instance), "\n") }
+func (f *adbKeyFixture) text() string { return strings.Join(f.c.adbKeyLines(f.instance, false), "\n") }
 
 func TestAdbKeyLinesSameKey(t *testing.T) {
 	key, fp := fakeKey(3)
@@ -130,6 +130,12 @@ func TestAdbKeyLinesEmulatorHomeDiffers(t *testing.T) {
 	}
 	if strings.Contains(got, "都没设") {
 		t.Errorf("says no variable is set:\n%s", got)
+	}
+	// Where every cold start adds adb's own key, a different one is no sign of trouble.
+	added := strings.Join(f.c.adbKeyLines(f.instance, true), "\n")
+	if !strings.Contains(added, "adb key added") || !strings.Contains(added, "指纹 "+userFp+"，和 initrd 的不一致，不影响连接") ||
+		strings.Contains(added, "第一次开机") {
+		t.Errorf("an instance that gets the key at every start:\n%s", added)
 	}
 }
 
