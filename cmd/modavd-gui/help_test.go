@@ -28,7 +28,7 @@ func TestHelpShowsUsageInInformationBox(t *testing.T) {
 				t.Fatalf("error boxes %q, information boxes %q; want one information box", *errBoxes, *notices)
 			}
 			text := (*notices)[0]
-			for _, want := range []string{usage, "--root 根目录：", "--port 端口：", "--no-window：", "--dev："} {
+			for _, want := range []string{usage, "--root 根目录：", "--port 端口：", "--no-window：", "--no-tray：", "--dev："} {
 				if !strings.Contains(text, want) {
 					t.Errorf("usage box lacks %q:\n%s", want, text)
 				}

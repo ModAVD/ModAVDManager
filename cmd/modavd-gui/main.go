@@ -13,7 +13,7 @@
 // over an update result) instead of starting a second server; the window is reopened as for any second launch, unless
 // --no-window.
 //
-//	ModAVD.exe [--root <dir>] [--port N] [--no-window] [--dev] [--start <i> [--launch <package>[/<activity>]]]
+//	ModAVD.exe [--root <dir>] [--port N] [--no-window] [--no-tray] [--dev] [--start <i> [--launch <package>[/<activity>]]]
 //	ModAVD.exe __version      (hidden: version JSON on stdout, see versionArg)
 //
 // On Windows the usage (--help) and startup errors go to a redirected stdout / stderr, or else to the console of
@@ -100,12 +100,12 @@ func useDesktop(r *root.Root, own, noWindow, browser bool) bool {
 
 var usage = func() string {
 	if browserFile {
-		return "用法：modavd-gui [--root 根目录] [--port 端口] [--browser] [--no-window] [--dev] [--start 实例编号 [--launch 包名[/Activity]]]"
+		return "用法：modavd-gui [--root 根目录] [--port 端口] [--browser] [--no-window] [--no-tray] [--dev] [--start 实例编号 [--launch 包名[/Activity]]]"
 	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
-		return "用法：ModAVD [--root 根目录] [--port 端口] [--no-window] [--chrome-window] [--dev] [--start 实例编号 [--launch 包名[/Activity]]]"
+		return "用法：ModAVD [--root 根目录] [--port 端口] [--no-window] [--no-tray] [--chrome-window] [--dev] [--start 实例编号 [--launch 包名[/Activity]]]"
 	}
-	return "用法：ModAVD.exe [--root 根目录] [--port 端口] [--no-window] [--dev] [--start 实例编号 [--launch 包名[/Activity]]]"
+	return "用法：ModAVD.exe [--root 根目录] [--port 端口] [--no-window] [--no-tray] [--dev] [--start 实例编号 [--launch 包名[/Activity]]]"
 }()
 
 // flagValueNames are the placeholders the usage line gives the options that take a value.
@@ -227,8 +227,8 @@ func run(args []string) (code int) {
 		ChromeWindow: a.chromeWindow,
 		Dev:          a.dev,
 		HandoffID:    a.handoffID,
-		// the tray icon and the boss keys (Windows): closing the window leaves the manager in the tray
-		Tray: runtime.GOOS == "windows",
+		// the tray icon and the boss keys (Windows): closing the window leaves the manager in the tray unless --no-tray
+		Tray: runtime.GOOS == "windows" && !a.noTray,
 		Ready: func(baseURL, token string) {
 			if err := inst.writeState(baseURL, token); err != nil {
 				log.Warnf("写不了管理器状态文件（再次打开时找不到这个管理器）: %v", err)
@@ -300,6 +300,7 @@ type guiArgs struct {
 	root         string
 	port         int
 	noWindow     bool
+	noTray       bool
 	browser      bool // Linux: explicitly request the default browser
 	chromeWindow bool // only an option on macOS arm64
 	dev          bool
@@ -316,6 +317,7 @@ func parseArgs(args []string, report func(msg string, isErr bool)) (a guiArgs, e
 	rootFlag := fs.String("root", "", "ModAVD 根目录")
 	port := fs.Int("port", 0, "监听端口（0 = 随机）")
 	noWindow := fs.Bool("no-window", false, "不打开窗口")
+	noTray := fs.Bool("no-tray", false, "不在托盘放图标，没有界面连着时自动退出")
 	var chromeWindow, browser bool
 	if browserFile {
 		fs.BoolVar(&browser, "browser", false, "用系统浏览器打开管理器")
@@ -359,7 +361,7 @@ func parseArgs(args []string, report func(msg string, isErr bool)) (a guiArgs, e
 		report(err.Error()+"\n\n"+usage, true)
 		return guiArgs{}, 2, false
 	}
-	return guiArgs{root: *rootFlag, port: *port, noWindow: *noWindow, chromeWindow: chromeWindow, browser: browser, dev: *dev,
+	return guiArgs{root: *rootFlag, port: *port, noWindow: *noWindow, noTray: *noTray, chromeWindow: chromeWindow, browser: browser, dev: *dev,
 		handoffID: handoffID, start: start}, 0, true
 }
 
@@ -408,6 +410,9 @@ func reopenArgs(r *root.Root, a guiArgs, log *logx.Logger) *ui.Reopen {
 	}
 	if a.noWindow {
 		args = append(args, "--no-window")
+	}
+	if a.noTray {
+		args = append(args, "--no-tray")
 	}
 	if a.dev {
 		args = append(args, "--dev")

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 
+	"modavd/internal/logx"
+	"modavd/internal/root"
 	"modavd/internal/update"
 )
 
@@ -58,7 +61,7 @@ func TestParseArgsStops(t *testing.T) {
 
 func TestParseArgsStarts(t *testing.T) {
 	id := strings.Repeat("0a", 16)
-	args := []string{"--root", `E:\r`, "--port", "65535", "--no-window", "--dev", update.HandoffArg, id}
+	args := []string{"--root", `E:\r`, "--port", "65535", "--no-window", "--no-tray", "--dev", update.HandoffArg, id}
 	wantChrome := runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"
 	if wantChrome {
 		args = append(args, "--chrome-window")
@@ -68,10 +71,28 @@ func TestParseArgsStarts(t *testing.T) {
 	if !ok || code != 0 || len(r.msgs) != 0 {
 		t.Fatalf("ok %v, exit code %d, reported %q; want a start", ok, code, r.msgs)
 	}
-	want := guiArgs{root: `E:\r`, port: 65535, noWindow: true, chromeWindow: wantChrome, dev: true,
+	want := guiArgs{root: `E:\r`, port: 65535, noWindow: true, noTray: true, chromeWindow: wantChrome, dev: true,
 		handoffID: update.HandoffID(id)}
 	if a != want {
 		t.Fatalf("parsed %+v, want %+v", a, want)
+	}
+}
+
+func TestReopenArgsPreservesNoTray(t *testing.T) {
+	r := &root.Root{Dir: `E:\r`}
+	log := logx.New(nil)
+	got := reopenArgs(r, guiArgs{noWindow: true, noTray: true}, log)
+	if got == nil {
+		t.Fatal("reopenArgs returned nil")
+	}
+	want := []string{"--root", `E:\r`, "--no-window", "--no-tray"}
+	if !reflect.DeepEqual(got.Args, want) {
+		t.Fatalf("reopenArgs = %q, want %q", got.Args, want)
+	}
+	without := reopenArgs(r, guiArgs{noWindow: true}, log)
+	wantWithout := []string{"--root", `E:\r`, "--no-window"}
+	if !reflect.DeepEqual(without.Args, wantWithout) {
+		t.Fatalf("reopenArgs without noTray = %q, want %q", without.Args, wantWithout)
 	}
 }
 

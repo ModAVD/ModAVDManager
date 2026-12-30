@@ -114,7 +114,7 @@ For the official manager only; third-party front ends must not call them.
 
 A front end does not have to bring its own copy of the manager's back end: it starts the manager in the ModAVD root folder and connects to its API. The start options and the place and fields of the state file described here are covered by `api_version`, like the core endpoints.
 
-1. **Start the manager.** Run the manager in the root folder with `--root` and `--no-window`, for example `D:\ModAVD\ModAVD.exe --root D:\ModAVD --no-window`.
+1. **Start the manager.** Run the manager in the root folder with `--root` and `--no-window`, for example `D:\ModAVD\ModAVD.exe --root D:\ModAVD --no-window`. If a third-party front end provides its own tray icon on Windows, pass `--no-tray` as well so the manager does not add a notification-area icon and exits automatically 60 seconds after the event stream disconnects and running jobs finish (instance boss keys are not registered without the tray).
    - There is no need to check whether it is running: when a manager already runs for this root, or an update is under way, the new one opens no window and exits with code 0.
    - A manager that started keeps running, so do not wait for it to exit. Only an exit code other than 0 means that it failed to start. On Windows a failed start first shows a message box with the reason and exits only after the user closes it; with stderr redirected to a pipe or a file there is no box, and the reason is written there.
 2. **Read the state file.** Once the manager can be reached, it writes `ui-<16 hex digits>.json`:
@@ -133,7 +133,7 @@ A front end does not have to bring its own copy of the manager's back end: it st
    - Right after the start the file may not be there yet; try again after a moment until it is. It is written in full before it is put in place, so it is never read half-written.
    - The manager deletes it when it exits normally. One that was killed leaves its file behind until the next start, so a file does not mean that the manager is still there; being able to connect does.
 3. **Connect.** Send `Cookie: modavd_ui_<port>=<token>` with every request, and `Origin: http://127.0.0.1:<port>` with every request that is not a GET. First ask `GET /api/info` and check that you support its `api_version` and that `root.root` is the root folder you want, then connect to `GET /api/events` and stay connected while the front end is open.
-4. **Reconnect after a drop.** When the event stream ends, the connection fails or the answer is 401, go back to step 2: read the state file again and use the new address and token. The same goes for an update: the manager exits, the package is swapped, and the manager opens again with its original options (`--no-window` included). There is no state file in between, so look every second or two. If there is still none after a few minutes, ask the user before starting again from step 1: they may have exited the manager themselves.
+4. **Reconnect after a drop.** When the event stream ends, the connection fails or the answer is 401, go back to step 2: read the state file again and use the new address and token. The same goes for an update: the manager exits, the package is swapped, and the manager opens again with its original options (`--no-window` and `--no-tray` included). There is no state file in between, so look every second or two. If there is still none after a few minutes, ask the user before starting again from step 1: they may have exited the manager themselves.
 
 Also note:
 
