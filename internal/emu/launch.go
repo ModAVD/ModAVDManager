@@ -209,7 +209,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			m.Log.Warnf("实例 %d 已跳过 linker64 符号别名，需要 API 37 x86_64 Play 镜像并明确设置 next_kernelsu = \"on\"", i)
 		}
 	} else if modules && settings.NextKernelSU != "off" {
-		ramdisk, err = m.nextRamdisk(m.guestADBKey(i, spec.Process, settings))
+		ramdisk, err = launchRamdisk(m, m.guestADBKey(ctx, i, spec.Process, settings))
 	}
 	if err != nil {
 		return nil, err
@@ -225,7 +225,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 
 	// The emulator registers with the private server once, at the end of its boot: it has to be up first.
-	if ok, err := m.ADB.EnsureServer(ctx, adbServerStartTimeout); err != nil {
+	if ok, err := ensurePrivateAdb(ctx, m); err != nil {
 		return nil, err
 	} else if !ok {
 		m.Log.Warnf("私有 adb server（端口 %d）%.0f 秒内没起来，照常开机", m.Root.AdbServerPort(),
@@ -315,19 +315,43 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 }
 
 // guestADBKey is the key Android is to trust from the start (ModAVD/ModAVD#1079), "" to leave that to the engine, which
-// only hands over its own key, on the first boot, and to the dialog. An encrypted /data stays as it is.
-func (m *Manager) guestADBKey(i int, process engine.ProcessModel, settings instsettings.Settings) string {
-	if process != engine.WindowsNextProcess || settings.NextControl != "on" {
+// only hands over its own key, on the first boot, and to the dialog.
+func (m *Manager) guestADBKey(ctx context.Context, i int, process engine.ProcessModel, settings instsettings.Settings) string {
+	if !GuestPrepares(m.Root, i, process, settings) {
 		return ""
 	}
-	if mode, err := hostlaunch.DataEncryptionMode(m.Root.InstanceMeta(i)); err != nil || mode != avd.DataEncryptionNone {
-		return ""
+	key := signingKey()
+	if key == "" {
+		// A new computer, or somebody deleted the key pair: adb makes one when its server first starts, right after the
+		// port opens. The launch needs the server anyway, and says there why it does not start.
+		if up, err := ensurePrivateAdb(ctx, m); err == nil && up {
+			pollUntil(ctx, signingKeyWait, 50*time.Millisecond, func() bool { key = signingKey(); return key != "" })
+		}
 	}
-	return signingKey()
+	return key
 }
 
-// signingKey is replaced in tests.
-var signingKey = adb.SigningKey
+// GuestPrepares: the guest program does part of the setup of instance i, a Google Play one, by itself: it has Android
+// trust this computer's adb. An encrypted /data stays as it is.
+func GuestPrepares(r *root.Root, i int, process engine.ProcessModel, settings instsettings.Settings) bool {
+	if process != engine.WindowsNextProcess || settings.NextKernelSU == "off" || settings.NextControl != "on" {
+		return false
+	}
+	mode, err := hostlaunch.DataEncryptionMode(r.InstanceMeta(i))
+	return err == nil && mode == avd.DataEncryptionNone
+}
+
+// signingKeyWait: making a key pair takes a fraction of a second.
+const signingKeyWait = 2 * time.Second
+
+// Replaced in tests.
+var (
+	signingKey       = adb.SigningKey
+	launchRamdisk    = (*Manager).nextRamdisk
+	ensurePrivateAdb = func(ctx context.Context, m *Manager) (bool, error) {
+		return m.ADB.EnsureServer(ctx, adbServerStartTimeout)
+	}
+)
 
 // The macOS engine takes only its default devices. The setting may come with a modavd.toml from another computer, and
 // must not keep the instance from starting there.

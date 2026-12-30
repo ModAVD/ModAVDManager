@@ -2737,13 +2737,15 @@ func TestGuestADBKeyScope(t *testing.T) {
 		meta    map[string]*jsonord.Value
 		process engine.ProcessModel
 		control string
+		ksu     string
 		want    string
 	}{
-		{"unencrypted", plain, engine.WindowsNextProcess, "on", "key"},
-		{"encrypted", encrypted, engine.WindowsNextProcess, "on", ""},
-		{"next_control off", plain, engine.WindowsNextProcess, "off", ""},
-		{"Linux", plain, engine.LinuxNextProcess, "on", ""},
-		{"macOS", plain, engine.DarwinNextProcess, "on", ""},
+		{"unencrypted", plain, engine.WindowsNextProcess, "on", "on", "key"},
+		{"encrypted", encrypted, engine.WindowsNextProcess, "on", "on", ""},
+		{"next_control off", plain, engine.WindowsNextProcess, "off", "on", ""},
+		{"next_kernelsu off", plain, engine.WindowsNextProcess, "on", "off", ""},
+		{"Linux", plain, engine.LinuxNextProcess, "on", "on", ""},
+		{"macOS", plain, engine.DarwinNextProcess, "on", "on", ""},
 	} {
 		if err := r.RemoveInstanceMeta(3); err != nil {
 			t.Fatal(err)
@@ -2753,8 +2755,47 @@ func TestGuestADBKeyScope(t *testing.T) {
 		}
 		settings := instsettings.Defaults()
 		settings.NextControl = c.control
-		if got := m.guestADBKey(3, c.process, settings); got != c.want {
+		settings.NextKernelSU = c.ksu
+		if got := m.guestADBKey(t.Context(), 3, c.process, settings); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// The launch puts the key into the ramdisk that the engine gets, also when adb has yet to make its key pair.
+func TestLaunchRamdiskHasADBKey(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	in := nextBootInstance(t, m, CreateRequest{})
+	if err := r.UpdateInstanceMeta(in.Index, map[string]*jsonord.Value{avd.DataEncryptionKey: jsonord.NewString(avd.DataEncryptionNone)}); err != nil {
+		t.Fatal(err)
+	}
+	var onDisk string
+	withVar(t, &signingKey, func() string { return onDisk })
+	withVar(t, &ensurePrivateAdb, func(context.Context, *Manager) (bool, error) {
+		if onDisk == "" {
+			onDisk = "made by adb"
+		}
+		return true, nil
+	})
+	image := filepath.Join(r.Dir, "ksu.img")
+	withVar(t, &launchRamdisk, func(_ *Manager, key string) (string, error) {
+		return image, os.WriteFile(image, []byte(key), 0o600)
+	})
+	for _, c := range []struct{ before, want string }{{"", "made by adb"}, {"an old key", "an old key"}} {
+		onDisk = c.before
+		plan, err := m.launchPlanFor(t.Context(), in, instsettings.Defaults(), 3072, false)
+		if errs.CodeOf(err) == errs.Busy {
+			t.Skipf("test ports in use: %v", err)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at := slices.Index(plan.args, "-ramdisk"); at < 0 || plan.args[at+1] != image {
+			t.Fatalf("the engine gets another ramdisk: %v", plan.args)
+		}
+		if got, _ := os.ReadFile(image); string(got) != c.want {
+			t.Errorf("key on disk %q: the ramdisk has %q, want %q", c.before, got, c.want)
 		}
 	}
 }
