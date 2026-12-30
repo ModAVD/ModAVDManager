@@ -21,9 +21,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// HelperName is the first argument that makes modavd-preinit this program.
-const HelperName = "modavd-control"
-
 const (
 	serveArg   = "serve"
 	shellUID   = 2000
@@ -101,22 +98,26 @@ func enterInit() error {
 
 type server struct {
 	port         int
+	work         *bootWork
 	shuttingDown atomic.Bool
 }
 
 func serve() {
 	_ = os.WriteFile("/proc/self/oom_score_adj", []byte("-1000"), 0)
-	// Works without the port too.
-	var work sync.WaitGroup
-	defer work.Wait()
-	work.Go(func() { keepADBKey(os.Getenv(adbKeyEnv)) })
+	// Neither needs the port.
+	var tasks sync.WaitGroup
+	defer tasks.Wait()
+	tasks.Go(func() { keepADBKey(os.Getenv(adbKeyEnv)) })
+	cmdline, _ := os.ReadFile("/proc/cmdline")
+	work := newBootWork(string(cmdline))
+	tasks.Go(work.run)
 	for end := time.Now().Add(portWait); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		fd, err := openPort("/sys/class/virtio-ports", "/dev")
 		if err != nil {
 			continue
 		}
 		kmsg("control port ready")
-		(&server{port: fd}).run()
+		(&server{port: fd, work: work}).run()
 		return
 	}
 }
@@ -214,6 +215,9 @@ func (s *server) handle(line string) {
 			return
 		}
 		s.send("OK " + id + " home=" + out)
+	case AfterBoot:
+		boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
+		s.send("OK " + id + " boot=" + strings.TrimSpace(string(boot)) + s.work.answer())
 	case Shutdown:
 		s.shutdown(id)
 	}

@@ -19,6 +19,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/guest"
+	"modavd/internal/guestctl"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
 	"modavd/internal/logx"
@@ -112,7 +113,7 @@ func (s *Service) SetupLaunchPrefetch(ctx context.Context, inst *avd.Instance, s
 	}
 	if !settings.LaunchPrefetch {
 		s.Shell(ctx, i, "su 0 sh "+remote+" off", launchPrefetchTimeout)
-		s.log().Infof("实例 %d 启动预读: 已按 %s 关闭", i, settings.Origin(instsettings.KeyLaunchPrefetch))
+		s.ReportLaunchPrefetch(i, settings, "", "")
 		return
 	}
 	local := s.prefetchToolPath()
@@ -133,11 +134,37 @@ func (s *Service) SetupLaunchPrefetch(ctx context.Context, inst *avd.Instance, s
 	}
 	started := s.Shell(ctx, i, prefetchDaemonCommand(remote, pkg), launchPrefetchTimeout).Out
 	status := s.Shell(ctx, i, "su 0 sh "+remote+" status", 0).Out
+	s.ReportLaunchPrefetch(i, settings, started, status)
+}
+
+// ReportLaunchPrefetch logs what the script said to "daemon" and "status", whichever way it was started.
+func (s *Service) ReportLaunchPrefetch(i int, settings instsettings.Settings, started, status string) {
+	if !settings.LaunchPrefetch {
+		s.log().Infof("实例 %d 启动预读: 已按 %s 关闭", i, settings.Origin(instsettings.KeyLaunchPrefetch))
+		return
+	}
 	if warn, msg := launchPrefetchReport(i, started, status); warn {
 		s.log().Warnf("%s", msg)
 	} else {
 		s.log().Infof("%s", msg)
 	}
+}
+
+// GuestPlan is what the guest program is asked to do for inst after the boot (guestctl.WorkPlan.Prefetch): start the
+// prefetch with the package's tool, if the guest still has it from an earlier boot, or "off". "": it cannot, and
+// SetupLaunchPrefetch says why or brings the tool.
+func (s *Service) GuestPlan(inst *avd.Instance, settings instsettings.Settings) string {
+	if spec, ok := engine.For(inst.Engine); !ok || !spec.Disk.Prefetch || !bridgeGuestSupported(inst.Config) {
+		return ""
+	}
+	if !settings.LaunchPrefetch {
+		return "off"
+	}
+	b, err := os.ReadFile(s.prefetchToolPath())
+	if err != nil || prefetchToolCheck(b) != nil {
+		return ""
+	}
+	return guestctl.ToolID(b)
 }
 
 // prefetchToolCheck: the package's tool is an x86_64 Linux executable (a damaged or wrong file is not pushed).

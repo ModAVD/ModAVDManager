@@ -153,6 +153,9 @@ func (c *Conn) Call(ctx context.Context, verb string, timeout time.Duration) (Re
 		case ok && kind == "OK":
 			return r, nil
 		case ok && kind == "ERR":
+			if reason == ErrUnknown.Error() {
+				return nil, fmt.Errorf("%s: %w", verb, ErrUnknown)
+			}
 			return nil, fmt.Errorf("%s: %s", verb, reason)
 		}
 	}

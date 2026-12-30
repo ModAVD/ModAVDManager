@@ -56,25 +56,35 @@ func (s *Service) SetupDownloadDisk(ctx context.Context, i int, settings instset
 	}
 	if !settings.DownloadDisk {
 		res := s.Shell(ctx, i, "su 0 sh "+remote+" off", downloadDiskTimeout)
-		notes := DownloadDiskNotes(res.Out)
-		if res.Code != 0 {
+		s.ReportDownloadDisk(i, settings, res.Code, res.Out, "")
+		return contract.CtxErr(ctx)
+	}
+	started, status := cutStatus(s.Shell(ctx, i, withStatus("su 0 sh "+remote+" daemon", remote), downloadDiskTimeout).Out)
+	s.ReportDownloadDisk(i, settings, 0, started, status)
+	return contract.CtxErr(ctx)
+}
+
+// ReportDownloadDisk logs what the script said, whichever way it was started: code and out of "off", or out of
+// "daemon" and of "status".
+func (s *Service) ReportDownloadDisk(i int, settings instsettings.Settings, code int, out, status string) {
+	if !settings.DownloadDisk {
+		notes := DownloadDiskNotes(out)
+		if code != 0 {
 			// No word from the script: adb's own says why, a timeout for one (the script goes on in the guest).
-			if why := strings.TrimSpace(res.Out); notes == "" && why != "" {
+			if why := strings.TrimSpace(out); notes == "" && why != "" {
 				notes = "（" + contract.Tail(why, 200) + "）"
 			}
 			s.log().Warnf("实例 %d 下载盘: 按 %s 关闭没做完%s", i, settings.Origin(instsettings.KeyDownloadDisk), notes)
 		} else {
 			s.log().Infof("实例 %d 下载盘: 已按 %s 关闭%s", i, settings.Origin(instsettings.KeyDownloadDisk), notes)
 		}
-		return contract.CtxErr(ctx)
+		return
 	}
-	started, status := cutStatus(s.Shell(ctx, i, withStatus("su 0 sh "+remote+" daemon", remote), downloadDiskTimeout).Out)
-	if warn, msg := DownloadDiskReport(i, started, status); warn {
+	if warn, msg := DownloadDiskReport(i, out, status); warn {
 		s.log().Warnf("%s", msg)
 	} else {
 		s.log().Infof("%s", msg)
 	}
-	return contract.CtxErr(ctx)
 }
 
 // DownloadDiskReport formats the watcher startup + status output into one log line.

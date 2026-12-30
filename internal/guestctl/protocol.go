@@ -12,6 +12,9 @@ import (
 	"strings"
 )
 
+// HelperName is the first argument that makes modavd-preinit the guest's side of this, and its name in the guest.
+const HelperName = "modavd-control"
+
 // PortName names the virtio-serial port, in QEMU's arguments and in the guest's sysfs.
 const PortName = "org.modavd.control"
 
@@ -29,7 +32,13 @@ const (
 	// already. It is answered once the shutdown has begun. If the framework of a booted Android is gone or ends before it
 	// has handed over to init, "EV <id> crashed" follows.
 	Shutdown = "SHUTDOWN"
+	// AfterBoot tells how the work of WorkArg went: boot (the kernel's boot id), and for every part the guest program has
+	// taken on "pending" or "<exit code>.<output>.<status output>", both texts in unpadded base64url.
+	AfterBoot = "WORK"
 )
+
+// ErrUnknown answers a verb the guest program does not have: it is older than the client.
+var ErrUnknown = errors.New("unknown request")
 
 const (
 	idLen   = 16
@@ -51,10 +60,10 @@ func parseRequest(line string) (verb, id string, err error) {
 		return "", "", fmt.Errorf("malformed request")
 	}
 	switch verb {
-	case Status, Sync, Home, Shutdown:
+	case Status, Sync, Home, Shutdown, AfterBoot:
 		return verb, id, nil
 	}
-	return "", id, fmt.Errorf("unknown request")
+	return "", id, ErrUnknown
 }
 
 func validID(id string) bool {

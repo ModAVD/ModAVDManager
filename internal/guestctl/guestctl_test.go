@@ -13,7 +13,7 @@ import (
 
 func TestParseRequest(t *testing.T) {
 	const id = "0123456789abcdef"
-	for _, verb := range []string{Status, Sync, Home, Shutdown} {
+	for _, verb := range []string{Status, Sync, Home, Shutdown, AfterBoot} {
 		if v, got, err := parseRequest(verb + " " + id); v != verb || got != id || err != nil {
 			t.Errorf("%s: %q %q %v", verb, v, got, err)
 		}

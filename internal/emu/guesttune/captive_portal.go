@@ -7,14 +7,14 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/guest"
+	"modavd/internal/guest/scripts"
 	"modavd/internal/instsettings"
 )
 
 const (
 	captivePortalHTTPSKey = "captive_portal_https_url"
-	// NextPlayFallbackHTTPSURL is what a Windows new-engine Play guest switches to when the stock probe fails in it
-	// (ModAVD/ModAVD#717): reachable from mainland China, plain HTTP 204 over a valid certificate.
-	NextPlayFallbackHTTPSURL = "https://connect.rom.miui.com/generate_204"
+	// NextPlayFallbackHTTPSURL is what a Windows new-engine Play guest switches to when the stock probe fails in it.
+	NextPlayFallbackHTTPSURL = scripts.FallbackProbeURL
 	ReadCaptivePortalHTTPS   = "settings get global " + captivePortalHTTPSKey
 	writeCaptivePortalHTTPS  = "settings put global " + captivePortalHTTPSKey + " "
 	captivePortalHTTPSBudget = 5 * time.Second
@@ -75,8 +75,16 @@ func (s *Service) StartCaptivePortalFallback(ctx context.Context, i int) {
 	if !ok {
 		return
 	}
-	if result := s.Shell(ctx, i, "sh "+script+" daemon "+NextPlayFallbackHTTPSURL, 10*time.Second); result.Code != 0 && ctx.Err() == nil {
-		s.Log.Warnf("实例 %d 联网检测的兜底检查未启动（退出码 %d）", i, result.Code)
+	result := s.Shell(ctx, i, "sh "+script+" daemon "+NextPlayFallbackHTTPSURL, 10*time.Second)
+	if ctx.Err() == nil {
+		s.ReportCaptivePortalFallback(i, result.Code)
+	}
+}
+
+// ReportCaptivePortalFallback logs how the start of the check went, by whichever way.
+func (s Service) ReportCaptivePortalFallback(i, code int) {
+	if code != 0 {
+		s.Log.Warnf("实例 %d 联网检测的兜底检查未启动（退出码 %d）", i, code)
 	}
 }
 

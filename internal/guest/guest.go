@@ -18,10 +18,9 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
-)
 
-//go:embed scripts/*.sh
-var scripts embed.FS
+	"modavd/internal/guest/scripts"
+)
 
 //go:embed proxyd
 var proxyd embed.FS
@@ -125,42 +124,35 @@ const (
 	InstallerX = "installerx.sh"
 	// DownloadDisk keeps the download folder of games that fsync after every few KB on a disk of its own, where
 	// fsync does not wait and the folder is committed as a whole every 3 s (modavd only, ModAVD/ModAVD#35).
-	DownloadDisk = "modavd-dldisk.sh"
+	DownloadDisk = scripts.DownloadDisk
 	// VulkanMode writes the Vulkan display mode for listed games that have not chosen one, before their first start
 	// (modavd only, ModAVD/ModAVD#222).
 	VulkanMode   = "modavd-vkmode.sh"
 	AppKeepalive = "modavd-app-keepalive.sh"
 	// ResWatch logs every change of Arknights' resource index and manifests, and what they hold when the game reports
 	// that it cannot load them (read-only, modavd only, ModAVD/ModAVD#89).
-	ResWatch = "modavd-reswatch.sh"
+	ResWatch = scripts.ResWatch
 	// QuietNotifs turns off the system's data warning and limit; apps' notifications stay (modavd only,
 	// ModAVD/ModAVD#359).
 	QuietNotifs = "modavd-quietnotifs.sh"
 	// LaunchPrefetch uses PrefetchTool to warm the page cache for the requested app or the last game played,
 	// and to record missing manifests (read-only for the game's files, modavd only, ModAVD/ModAVD#509).
-	LaunchPrefetch = "modavd-prefetch.sh"
+	LaunchPrefetch = scripts.LaunchPrefetch
 	// NetProbe switches Android's HTTPS connectivity probe to a fallback only when the stock one fails in the guest,
 	// and reconnects once so that boot validates (modavd only, ModAVD/ModAVD#717).
-	NetProbe = "modavd-netprobe.sh"
+	NetProbe = scripts.NetProbe
 )
 
 // PrefetchTool is the guest program LaunchPrefetch runs: built from ModAVD's prefetch/ with the NDK and carried by
 // the package next to the execution bridge (sdk\emulator\resources\modavd), not by modavd itself. It goes to
 // Remote(PrefetchTool).
-const PrefetchTool = "modavd-prefetch"
+const PrefetchTool = scripts.PrefetchTool
 
 // RemoteDir is where the scripts go in the guest.
-const RemoteDir = "/data/local/tmp"
+const RemoteDir = scripts.Dir
 
-// Script returns the script with any CR removed (Android's sh chokes on CRLF; .gitattributes keeps them LF, this is
-// a second guard against a checkout that converted them).
-func Script(name string) ([]byte, error) {
-	b, err := scripts.ReadFile("scripts/" + name)
-	if err != nil {
-		return nil, err
-	}
-	return bytes.ReplaceAll(b, []byte{'\r'}, nil), nil
-}
+// Script returns the script as it goes into the guest.
+func Script(name string) ([]byte, error) { return scripts.Read(name) }
 
 // tmpSeq tells apart the temp files of goroutines of one process (an MCP server or the GUI starting two instances).
 var tmpSeq atomic.Uint64

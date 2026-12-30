@@ -26,10 +26,19 @@ func (s *Service) SetupResWatch(ctx context.Context, i int, settings instsetting
 	}
 	if !settings.ResourceWatch {
 		s.Shell(ctx, i, "su 0 sh "+remote+" off", ResWatchTimeout)
-		s.log().Infof("实例 %d 资源文件监视: 已按 %s 关闭", i, settings.Origin(instsettings.KeyResourceWatch))
+		s.ReportResWatch(i, settings, "", "")
 		return
 	}
 	started, status := cutStatus(s.Shell(ctx, i, withStatus("su 0 sh "+remote+" daemon", remote), ResWatchTimeout).Out)
+	s.ReportResWatch(i, settings, started, status)
+}
+
+// ReportResWatch logs what the script said to "daemon" and "status", whichever way it was started.
+func (s *Service) ReportResWatch(i int, settings instsettings.Settings, started, status string) {
+	if !settings.ResourceWatch {
+		s.log().Infof("实例 %d 资源文件监视: 已按 %s 关闭", i, settings.Origin(instsettings.KeyResourceWatch))
+		return
+	}
 	if warn, msg := ResWatchReport(i, started, status); warn {
 		s.log().Warnf("%s", msg)
 	} else {
