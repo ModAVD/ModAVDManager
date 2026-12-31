@@ -81,7 +81,8 @@ type sharedFrame struct {
 	width, height, stride int
 	number                uint32
 	timestamp             uint64
-	layout                string // stable across ordinary frames, empty while the rotation is unknown
+	layout                string // stable across ordinary frames, empty while nothing can be put on the picture
+	held                  bool   // the rotation is unknown: the layout is for fingers only (holdShotRotation)
 	turning               bool   // a launching app is transformed inside the old display
 }
 
@@ -105,6 +106,12 @@ func (f sharedFrame) id(angle displayRotation) string {
 
 func (f *sharedFrame) setLayout(rotation shotRotationSample) {
 	f.layout = fmt.Sprintf("%x-%x-%x", rotation.revision, f.width, f.height)
+}
+
+// holdLayout is the layout of a frame that was turned by angle without the guest having said so.
+func (f *sharedFrame) holdLayout(revision uint64, angle displayRotation) {
+	f.held = true
+	f.layout = fmt.Sprintf("h%x-%x-%x-%x", revision, angle, f.width, f.height)
 }
 
 // Only cache images within the thumbnail size budget. upright overwrites

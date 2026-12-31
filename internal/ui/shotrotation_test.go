@@ -48,7 +48,7 @@ func TestShotRotationSharesAndExpiresStream(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		s := &server{root: r, ctx: ctx, mgr: managerBackend{emu.New(r, nil)}}
+		s := &server{root: r, ctx: ctx, mgr: managerBackend{emu.New(r, nil)}, hub: &hub{}}
 		e := s.shots.entry(3)
 		updates := make(chan displayRotation)
 		disconnect := make(chan struct{})
@@ -133,7 +133,7 @@ func TestShotRotationNeverWaitsAndBacksOff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		s := &server{root: r, ctx: ctx, mgr: managerBackend{emu.New(r, nil)}}
+		s := &server{root: r, ctx: ctx, mgr: managerBackend{emu.New(r, nil)}, hub: &hub{}}
 		e := s.shots.entry(3)
 		var calls int
 		s.readDisplayRotation = func(ctx context.Context, _ int, _ string, _ func(displayRotation)) {

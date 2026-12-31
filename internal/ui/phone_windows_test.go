@@ -20,8 +20,10 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/emu"
 	"modavd/internal/emu/contract"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
 	"modavd/internal/phone"
@@ -1029,5 +1031,145 @@ func TestTouch(t *testing.T) {
 	expectError(t, touch(4, layout, `[{"id":7,"x":0,"y":0}]`), 409, errs.Busy)
 	if want := []string{"3 desk [{7 0 0.25}]", "3 desk []", "3 desk []"}; !slices.Equal(h.f.touched, want) {
 		t.Fatalf("%q", h.f.touched)
+	}
+}
+
+// ModAVD/ModAVD#1081: with adb gone nobody says how the guest has turned its display. The picture stays as it was last
+// known to stand, and a finger goes to the pixel under it all the same.
+func TestTouchWithoutTheRotation(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, i := range []int{3, 4} {
+		if _, err := avd.Create(h.s.root, i, avd.CreateOptions{MemoryMB: 3072, CPU: 4, DataPartitionGB: 64, FPS: 60, Orientation: avd.OrientationPortrait}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// what a create of the new engine would check for is not here
+	marker := filepath.Join(h.s.root.Dir, "mas-avd.json")
+	var config map[string]any
+	if text, err := os.ReadFile(marker); err != nil || json.Unmarshal(text, &config) != nil {
+		t.Fatalf("%v: %s", err, text)
+	}
+	config["instances"] = map[string]any{"3": map[string]any{"engine": "next"}}
+	text, _ := json.Marshal(config)
+	if err := os.WriteFile(marker, text, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if in, err := avd.Get(h.s.root, 3); err != nil || in.Engine != engine.Next {
+		t.Fatalf("%+v %v", in, err)
+	}
+	screenOf(h, rotation0)
+	h.f.put(4, emu.StatusOnline)
+	boot := func(at string) {
+		h.f.mu.Lock()
+		in := h.f.instances[3]
+		in.StartedAt = at
+		h.f.instances[3] = in
+		h.f.mu.Unlock()
+		h.s.hub.dropCached()
+		expect(t, h.do("GET", "/api/instances", nil), 200, nil) // the list is kept
+	}
+	boot("2026-12-31T10:00:00+08:00")
+	var up atomic.Bool // adb
+	var set func(displayRotation)
+	said := make(chan struct{}, 1)
+	var hangUp context.CancelFunc
+	h.s.readDisplayRotation = func(ctx context.Context, _ int, _ string, publish func(displayRotation)) {
+		if !up.Load() {
+			return
+		}
+		ctx, hangUp = context.WithCancel(ctx)
+		set = publish
+		publish(rotation90)
+		said <- struct{}{}
+		<-ctx.Done()
+	}
+	snap := func(i int) (layout, turned string) {
+		t.Helper()
+		resp := h.do("GET", fmt.Sprintf("/api/instances/%d/screenshot?format=rgba", i), nil)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("capture: %d", resp.StatusCode)
+		}
+		return resp.Header.Get("X-Shot-Layout"), resp.Header.Get("X-Shot-Rotation")
+	}
+	// until waits for the watcher that has just ended or begun to be seen
+	until := func(what string, ok func(layout, turned string) bool) string {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			layout, turned := snap(3)
+			if ok(layout, turned) {
+				return layout
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: layout %q, turned by %s", what, layout, turned)
+			}
+		}
+	}
+	input := func(i int, format string, a ...any) *http.Response {
+		return h.do("POST", fmt.Sprintf("/api/instances/%d/input", i), fmt.Sprintf(format, a...))
+	}
+	const finger = `{"type":"touch","layout":%q,"fingers":[{"id":7,"x":0.25,"y":1}]}`
+	retry := func() {
+		h.s.shots.mu.Lock()
+		h.s.shots.entry(3).rotationRetry = time.Time{}
+		h.s.shots.mu.Unlock()
+	}
+
+	// never known: as the instance is set
+	set270 := until("before the first rotation", func(layout, turned string) bool { return layout != "" && turned == "270" })
+	if again, _ := snap(3); again != set270 {
+		t.Fatalf("the layout does not last: %q, then %q", set270, again)
+	}
+	expect(t, input(3, finger, set270), 200, nil)
+	// `input tap` wants the display as Android turns it
+	expectError(t, input(3, `{"type":"tap","x":1,"y":1,"layout":%q}`, set270), 409, errs.Busy)
+	expectError(t, input(3, `{"type":"swipe","x":1,"y":1,"to_x":2,"to_y":2,"ms":100,"layout":%q}`, set270), 409, errs.Busy)
+	if layout, _ := snap(4); layout != "" {
+		t.Fatalf("the classic engine takes no fingers, but there is a layout: %q", layout)
+	}
+
+	// known, and then adb goes: the picture stays, under another layout
+	up.Store(true)
+	retry()
+	snap(3)
+	<-said
+	known := until("the watcher", func(layout, turned string) bool { return turned == "90" && !strings.HasPrefix(layout, "h") })
+	expectError(t, input(3, finger, set270), 409, errs.Busy)
+	expect(t, input(3, `{"type":"tap","x":1,"y":1,"layout":%q}`, known), 200, nil)
+	up.Store(false)
+	hangUp()
+	held := until("adb is gone", func(layout, turned string) bool { return strings.HasPrefix(layout, "h") })
+	if _, turned := snap(3); turned != "90" {
+		t.Fatalf("the picture turned to %s when adb went", turned)
+	}
+	expect(t, input(3, finger, held), 200, nil)
+	expectError(t, input(3, `{"type":"tap","x":1,"y":1,"layout":%q}`, held), 409, errs.Busy)
+
+	// it comes back while an app is starting turned: nothing is put on the picture until that is over
+	up.Store(true)
+	retry()
+	snap(3)
+	<-said
+	set(rotationPending)
+	if layout, _ := snap(3); layout != "" {
+		t.Fatalf("a layout in the middle of a turn: %q", layout)
+	}
+	set(rotation180)
+	until("after the turn", func(layout, turned string) bool { return turned == "180" && layout != "" })
+	up.Store(false)
+	hangUp()
+	until("adb is gone again", func(layout, turned string) bool { return turned == "180" && strings.HasPrefix(layout, "h") })
+
+	// the next boot begins with the instance's own rotation
+	boot("2026-12-31T11:00:00+08:00")
+	until("another boot", func(layout, turned string) bool { return turned == "270" && strings.HasPrefix(layout, "h") })
+
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if want := []string{"3 desk [{7 1 0.75}]", "3 desk []", "3 desk [{7 0 0.25}]"}; !slices.Equal(h.f.touched, want) {
+		t.Fatalf("%q", h.f.touched)
+	}
+	if want := []string{"input tap 1 1"}; !slices.Equal(h.f.shells, want) {
+		t.Fatalf("%q", h.f.shells)
 	}
 }

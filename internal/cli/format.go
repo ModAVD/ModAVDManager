@@ -442,7 +442,7 @@ func bossKeyText(key string) string {
 	return key
 }
 
-const adbUnavailableText = "无法连接，安卓仍在运行，画面照常显示，但不能触摸"
+const adbUnavailableText = "无法连接，安卓仍在运行，可以在管理器的放大预览里触摸"
 
 func formatStatus(w io.Writer, s *StatusResult) {
 	fmt.Fprintf(w, "实例 %d：%s\n", s.Index, statusDetail(s.Status, s.CreationProgress, s.PID, "", s.Busy))

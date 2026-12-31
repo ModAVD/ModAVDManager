@@ -11,6 +11,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/emu"
 )
 
 type displayRotation uint8
@@ -24,9 +25,11 @@ const (
 )
 
 // A shared frame is the emulator's canvas as is; the guest's current display rotation says how to turn it upright.
-// A watcher (one adb shell per instance: a dumpsys snapshot, then logcat events) follows the rotation. Until it knows
-// one, a thumbnail is turned by the instance's setting (fallbackShotRotation), as before ModAVD/ModAVD#391, and is never
-// held back or sent to adb for it: once the watcher knows the rotation, the frames turned by the setting are dropped.
+// A watcher (one adb shell per instance: a dumpsys snapshot, then logcat events) follows the rotation. While it knows
+// none (it has just started, or adb is gone), a frame is turned the way it was last known in this run, else by the
+// instance's setting (holdShotRotation), and is never held back or sent to adb for it: once the watcher knows the
+// rotation, the frames turned without it are dropped. Such a frame may lie on its side, but a finger on it still finds
+// its place: it goes to the pixel of the canvas under it, turned back by the angle that the frame was turned by.
 const (
 	// shotRotationStart: how long a new watcher may take for its first rotation (adb connection plus dumpsys,
 	// slow while a game keeps the guest busy) before it is given up; nothing waits for it meanwhile.
@@ -44,6 +47,14 @@ type shotRotation struct {
 	lastUsed time.Time
 	angle    displayRotation
 	known    bool
+}
+
+// settledRotation is the last one a watcher knew, and the run of the instance it was in (InstanceInfo.StartedAt, empty
+// while that is not known): the next boot starts with its own.
+type settledRotation struct {
+	angle displayRotation
+	known bool
+	run   string
 }
 
 type shotRotationSample struct {
@@ -69,7 +80,7 @@ func (e *shotEntry) sampleRotation(now time.Time) (shotRotationSample, bool) {
 }
 
 // shotRotationFor is the guest's display rotation when the watcher knows it. Otherwise it starts the watcher (outside
-// the hold-back after a failed one) and returns at once: the caller turns the frame by the instance's setting.
+// the hold-back after a failed one) and returns at once: the caller turns the frame without it (holdShotRotation).
 func (s *server) shotRotationFor(i int, e *shotEntry) (shotRotationSample, bool) {
 	if s.readDisplayRotation == nil {
 		return shotRotationSample{}, false
@@ -94,26 +105,49 @@ func (s *server) shotRotationFor(i int, e *shotEntry) (shotRotationSample, bool)
 	return e.sampleRotation(now)
 }
 
-// fallbackShotRotation turns a frame by the instance's setting while the guest's rotation is unknown: the rotation the
-// manager sets at boot (emu's userRotationFor): a portrait instance on the wide canvas is ROTATION_270, a landscape one
-// on an old tall canvas ROTATION_90, anything else as is.
-func (s *server) fallbackShotRotation(i int, frame sharedFrame, orientation *string) displayRotation {
-	if *orientation == "" {
+// holdShotRotation turns a frame while the guest's rotation is unknown, and gives it a layout when fingers can be put on
+// it (emu.CanTouch). inst keeps the instance's configuration for the attempts of one read.
+func (s *server) holdShotRotation(i int, e *shotEntry, frame *sharedFrame, inst **avd.Instance) displayRotation {
+	if *inst == nil {
 		in, err := avd.Get(s.root, i)
 		if err != nil {
 			return rotation0
 		}
-		*orientation = in.Orientation()
+		*inst = in
 	}
-	switch o := *orientation; {
-	case o == avd.OrientationPortrait && frame.width > frame.height:
+	now, _ := s.hub.cachedInstance(i, time.Hour)
+	s.shots.mu.Lock()
+	defer s.shots.mu.Unlock()
+	if last := &e.settled; now.StartedAt != "" {
+		if last.run == "" {
+			last.run = now.StartedAt
+		} else if last.run != now.StartedAt {
+			*last = settledRotation{}
+		}
+	}
+	angle := e.settled.angle
+	if !e.settled.known {
+		angle = userShotRotation((*inst).Orientation(), *frame)
+	}
+	// While an app that is starting is turned inside the old display, the picture is held, and so are the fingers.
+	turning := e.rotation != nil && e.rotation.ctx.Err() == nil && e.rotation.angle == rotationPending
+	if emu.CanTouch(string((*inst).Engine)) && !turning {
+		frame.holdLayout(e.rotationRevision, angle)
+	}
+	return angle
+}
+
+// userShotRotation is the rotation the manager sets at boot (emu's userRotationFor): a portrait instance on the wide
+// canvas is ROTATION_270, a landscape one on an old tall canvas ROTATION_90, anything else as is.
+func userShotRotation(orientation string, frame sharedFrame) displayRotation {
+	switch {
+	case orientation == avd.OrientationPortrait && frame.width > frame.height:
 		return rotation270
-	case o == avd.OrientationLandscape && frame.height > frame.width:
+	case orientation == avd.OrientationLandscape && frame.height > frame.width:
 		return rotation90
 	}
 	return rotation0
 }
-
 func (s *server) expireShotRotation(i int, e *shotEntry, r *shotRotation) {
 	s.shots.mu.Lock()
 	defer s.shots.mu.Unlock()
@@ -148,17 +182,21 @@ func (s *server) runShotRotation(i int, e *shotEntry, r *shotRotation) {
 	}()
 
 	s.readDisplayRotation(r.ctx, s.root.AdbServerPort(), s.mgr.Serial(i), func(angle displayRotation) {
+		now, _ := s.hub.cachedInstance(i, time.Hour)
 		s.shots.mu.Lock()
 		defer s.shots.mu.Unlock()
 		if s.shots.by[i] != e || e.rotation != r || r.ctx.Err() != nil {
 			return
 		}
-		// the first rotation too: frames until now were turned by the instance's setting
+		// the first rotation too: frames until now were turned without it
 		known := angle != rotationPending
 		if r.angle != angle || r.known != known {
 			e.invalidateShotRotation()
 		}
 		r.angle, r.known = angle, known
+		if known {
+			e.settled = settledRotation{angle: angle, known: true, run: now.StartedAt}
+		}
 	})
 }
 

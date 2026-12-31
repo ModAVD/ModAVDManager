@@ -340,7 +340,7 @@ func init() {
 				"online 是安卓开完、并且这次开机后的设置也做完了；中间这段 status 仍是 starting，setup_step 是在做哪一步，setup_progress 是做完的百分比（0–100，按做完的步骤算）。" +
 				"最多等到开机设置开始后 60 秒，到点就报 online（setup_unfinished 是还在做的那一步）；没有 modavd 在做设置的实例（别的工具拉起的，或做设置的那次启动被取消、被结束了），安卓开完就是 online。" +
 				"脚本和工具等 status 是 online 再操作，或者直接用 start（它返回就是准备好了）。" +
-				"adb_unavailable 是 true 表示安卓在运行、但 adb 连不上：画面照常显示，但不能触摸，要靠 adb 的操作会失败。",
+				"adb_unavailable 是 true 表示安卓在运行、但 adb 连不上：画面照常显示，管理器的放大预览里仍可触摸，要靠 adb 的操作会失败。",
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			run: runStatus, human: humanOf(formatStatus),
 		},

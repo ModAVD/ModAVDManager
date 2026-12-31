@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/typing"
@@ -41,6 +42,7 @@ type shotEntry struct {
 	rotation         *shotRotation
 	rotationRetry    time.Time
 	rotationRevision uint64
+	settled          settledRotation
 }
 
 type shotImage struct {
@@ -310,8 +312,8 @@ func (s *server) captureSharedFrame(i int, e *shotEntry, shot *shotImage) ([]byt
 func (s *server) readSharedFrame(i int, e *shotEntry, format uint32, reusable func(string) bool) (sharedFrame, displayRotation, string, error) {
 	for attempt := 0; ; attempt++ {
 		// The metadata probe and pixel copy may have different dimensions.
-		// Reuse only the configured orientation for this attempt.
-		var orientation string
+		// Reuse only the instance's configuration for this attempt.
+		var inst *avd.Instance
 		before, knownBefore := s.currentShotRotation(e)
 		var skipPixels func(sharedFrame) bool
 		if attempt == 0 {
@@ -320,7 +322,7 @@ func (s *server) readSharedFrame(i int, e *shotEntry, format uint32, reusable fu
 				if knownBefore {
 					frame.setLayout(before)
 				} else {
-					angle = s.fallbackShotRotation(i, frame, &orientation)
+					angle = s.holdShotRotation(i, e, &frame, &inst)
 				}
 				id := frame.id(angle)
 				return id != "" && reusable(id)
@@ -331,6 +333,7 @@ func (s *server) readSharedFrame(i int, e *shotEntry, format uint32, reusable fu
 			return frame, rotation0, "", err
 		}
 		rotation, known := s.shotRotationFor(i, e)
+		overtaken := false
 		if knownBefore != known || before != rotation {
 			if attempt == 0 {
 				frame.releasePixels()
@@ -338,14 +341,17 @@ func (s *server) readSharedFrame(i int, e *shotEntry, format uint32, reusable fu
 			}
 			// A second turn overtook even the retry. A placeholder is fine,
 			// but never authorize coordinates on pixels we cannot place.
-			known = false
+			known, overtaken = false, true
 		}
 		angle := rotation.angle
 		frame.turning = angle == rotationPending
 		if known {
 			frame.setLayout(rotation)
 		} else {
-			angle = s.fallbackShotRotation(i, frame, &orientation)
+			angle = s.holdShotRotation(i, e, &frame, &inst)
+			if overtaken {
+				frame.layout = ""
+			}
 		}
 		id := frame.id(angle)
 		if reuse := reusable(id); !reuse && frame.pixels == nil && attempt == 0 {
@@ -395,22 +401,28 @@ func (s *server) instanceNow(ctx context.Context, i int) (emu.InstanceInfo, erro
 
 // Re-read the live layout inside sendInput, after acquiring the instance.
 // The shared memory header suffices, no PNG or JPEG needs to be encoded.
+//
+// It is for `input tap` and `input swipe`, which take the pixels of the display as Android turns it: there is no layout
+// for them while that rotation is unknown.
 func (s *server) inputLayout(i int) (width, height int, layout string, err error) {
-	width, height, layout, _, err = s.inputScreen(i)
-	return width, height, layout, err
+	f, angle, err := s.inputScreen(i)
+	if f.held {
+		f.layout = ""
+	}
+	if angle == rotation90 || angle == rotation270 {
+		return f.height, f.width, f.layout, err
+	}
+	return f.width, f.height, f.layout, err
 }
 
-// inputScreen: angle is how the picture was turned to stand upright.
-func (s *server) inputScreen(i int) (width, height int, layout string, angle displayRotation, err error) {
+// inputScreen is the picture as it is now, without its pixels; angle is how it was turned to stand upright.
+func (s *server) inputScreen(i int) (f sharedFrame, angle displayRotation, err error) {
 	s.shots.mu.Lock()
 	e := s.shots.entry(i)
 	s.shots.mu.Unlock()
-	f, angle, _, err := s.readSharedFrame(i, e, mxFmtBGRA, func(string) bool { return true })
-	defer f.releasePixels()
-	if angle == rotation90 || angle == rotation270 {
-		return f.height, f.width, f.layout, angle, err
-	}
-	return f.width, f.height, f.layout, angle, err
+	f, angle, _, err = s.readSharedFrame(i, e, mxFmtBGRA, func(string) bool { return true })
+	f.releasePixels()
+	return f, angle, err
 }
 
 // handleInput is POST /api/instances/{i}/input: a tap or swipe in display pixels, or back / home / recents.
@@ -541,11 +553,11 @@ func (s *server) touch(ctx context.Context, i int, source string, fingers []emu.
 		}
 	}
 	return s.whileBooted(ctx, i, func(emu.InstanceInfo) error {
-		_, _, layout, angle, err := s.inputScreen(i)
+		f, angle, err := s.inputScreen(i)
 		if err != nil {
 			return err
 		}
-		if layout == "" || !matches(layout) {
+		if f.layout == "" || !matches(f.layout) {
 			s.mgr.Touch(ctx, i, source, nil)
 			return errStaleScreen
 		}

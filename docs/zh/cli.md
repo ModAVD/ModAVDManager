@@ -376,7 +376,7 @@ modavd update [status|check|prepare|install|recover]
 - 仅当 Android 启动完成**且**本次开机后设置（补丁、调优、输入法、首次初始化、`/sdcard` 可写检查）全部完成后，`status` 才变为 `online`；中间过程保持 `starting`，通过 `setup_step`（`boot`、`vulkan_fix`、`tune`、`ime`、`first_boot`、`sdcard`、`bridge`、`bridge-restart`）和 `setup_progress`（`0–100`）报告进度。
 - 等待开机后设置最长 `60` 秒：到期后状态转为 `online` 并继续后台完成，同时在 `setup_unfinished` 中标注未完成步骤。
 - 非 `modavd` 启动或启动命令被中途结束的模拟器，Android 开完即视为 `online`。
-- `adb_unavailable` 为 `true` 表示 Android 在运行，但 adb 连不上，`status` 仍是 `online`。画面照常显示，但窗口和网页都不能触摸（画面方向要经 adb 读取），`shell`、`install`、`launch` 等走 adb 的命令会失败。仅 Windows 新引擎、数据不加密并开着 [`next_control`](advanced.md) 的 Google Play 实例会报告；adb 正常时没有这个字段。这类实例开机时，如果 Android 已开好而 adb 一直连不上，`start` 约 `30` 秒后以 `timeout` 结束（`error.details.reason` 是 `adb_unavailable`），实例继续运行。设了按应用代理而还没来得及确认的，`setup_unfinished` 是 `tune`。
+- `adb_unavailable` 为 `true` 表示 Android 在运行，但 adb 连不上，`status` 仍是 `online`。画面照常显示，管理器的放大预览和手机访问仍可触摸，但 `shell`、`install`、`launch` 等走 adb 的命令会失败。画面方向要经 adb 读取，这时保持断开前的方向：应用转屏后画面可能是横着的，点击位置仍然准确。较早版本的实例窗口此时点不动。仅 Windows 新引擎、数据不加密并开着 [`next_control`](advanced.md) 的 Google Play 实例会报告；adb 正常时没有这个字段。这类实例开机时，如果 Android 已开好而 adb 一直连不上，`start` 约 `30` 秒后以 `timeout` 结束（`error.details.reason` 是 `adb_unavailable`），实例继续运行。设了按应用代理而还没来得及确认的，`setup_unfinished` 是 `tune`。
 - 执行桥重启阶段（`bridge-restart`）内，来自其他调用方的 `stop`（含 `--force`）返回 `busy`（`reason: starting`）。
 - Windows 带窗口开机时会通过内部子进程（`__bootoverlay`）在模拟器窗口上覆盖开机进度画面，直到达到 `online` 或超过 60 秒上限后自动恢复窗口交互。
 
