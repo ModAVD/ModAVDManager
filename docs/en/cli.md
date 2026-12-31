@@ -188,7 +188,7 @@ modavd start 0 --headless --launch com.hypergryph.arknights
 
 On Linux x64 with X11 or XWayland, and on Apple Silicon macOS with a bound NextDisplay, using both `--window` and `--launch` also checks the window and reports its game session. Windows and headless app launching keep their existing behavior.
 
-The old spelling `modavd play <i> <PKG[/ACTIVITY]> [--timeout seconds] [--wait]` remains a compatible alias for `start <i> --window --launch <PKG[/ACTIVITY]>`.
+The `modavd play` command has been removed. Update scripts to use `modavd start <i> --window --launch <PKG[/ACTIVITY]> [--timeout seconds] [--wait]`.
 
 - **Window**: Boots the instance if it is off, or opens or reuses the window of a running one. If the emulator window cannot be confirmed, the app is not opened; the command reports `launch_failed` (exit `7`), and an instance that was just booted keeps running.
   - Linux x64 needs Fishtank and X11 or XWayland. See the [Linux x64 guide](linux.md#instance-windows-and-graphics).

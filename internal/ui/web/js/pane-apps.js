@@ -88,8 +88,8 @@ export const apps = {
         input.focus();
         return;
       }
-      // where games run in a session of their own (Linux), the back end waits for the game's window as well
-      if (S.info?.game_sessions) void A.play(i, typed());
+      // where games run in a session of their own, the back end waits for the game's window as well
+      if (S.info?.game_sessions) void A.start(i, { launch: typed(), game: true });
       else void A.openApp(i, typed());
     }
     input.addEventListener('input', () => { wrong.set(''); attr(input, 'aria-invalid', null); update(); });

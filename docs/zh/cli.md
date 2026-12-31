@@ -188,7 +188,7 @@ modavd start 0 --headless --launch com.hypergryph.arknights
 
 在 Linux x64 的 X11/XWayland、已绑定 NextDisplay 的 Apple Silicon macOS 中，同时指定 `--window` 和 `--launch` 会先核对窗口并报告游戏会话。Windows 和无头启动应用的行为不变。
 
-旧写法 `modavd play <i> <包名[/Activity]> [--timeout 秒] [--wait]` 仍是 `start <i> --window --launch <包名[/Activity]>` 的兼容别名。
+旧的 `modavd play` 命令已移除。脚本请改用 `modavd start <i> --window --launch <包名[/Activity]> [--timeout 秒] [--wait]`。
 
 - **窗口**：实例未开机时先开机，已在运行时打开或复用它的窗口。确认不了模拟器窗口时不启动应用，返回 `launch_failed`（退出码 `7`），刚开机的实例会继续运行。
   - Linux x64 需要 Fishtank，以及 X11 或 XWayland，见 [Linux x64 指南](linux.md#实例窗口和图形设置)。

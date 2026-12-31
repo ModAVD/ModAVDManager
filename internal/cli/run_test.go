@@ -1069,7 +1069,7 @@ func TestHelp(t *testing.T) {
 	}
 	listed := 0
 	for _, c := range commands {
-		if !c.listed(thisHost()) {
+		if !c.offered(thisHost()) {
 			continue
 		}
 		listed++

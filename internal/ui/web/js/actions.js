@@ -220,10 +220,8 @@ async function run(i, kind, body, onErr = toastError, opt = undefined, endpoint 
 let onStartQueued;
 export function setOnStartQueued(fn) { onStartQueued = fn; }
 
-// 开机 shows the emulator's window, 后台开机 (bare) does not. While it runs switchWindow changes that; there is no restart here
-export const start = (i, bare = false) => queueStart(i, bare ? { headless: true } : {});
-export const play = (i, launch) => queueStart(i, { launch, game: true });
-async function queueStart(i, body) {
+// 开机 shows the emulator's window, 后台开机 (headless) does not. While it runs switchWindow changes that; there is no restart here
+export async function start(i, body = {}) {
   const inst = instance(i);
   const job = await run(i, 'start', body);
   if (job) onStartQueued?.(inst); // the boot job is already running; never wait for the hint
@@ -240,9 +238,9 @@ export async function openApp(i, pkg) {
   const app = appName(i, pkg);
   if (inst.status !== 'online') {
     toast({ tone: 'info', title: T.card.appBoot(app) });
-    // where a game has a session of its own (Linux) the window comes first; what belongs to Android needs none
+    // where a game has a session of its own the window comes first; what belongs to Android needs none
     const game = S.info?.game_sessions && !appsOf(i).find((x) => x.package === pkg)?.system;
-    await queueStart(i, { launch: pkg, ...(game && { game: true }) });
+    await start(i, { launch: pkg, ...(game && { game: true }) });
     return;
   }
   opening.get(i)?.abort(); // only the last one that was clicked is waited for

@@ -63,10 +63,10 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 				tc.hidden = slices.DeleteFunc(tc.hidden, func(s string) bool { return s == "report-config" || s == "collect-info" })
 			}
 			for _, c := range commands {
-				if got, want := c.listed(h), !slices.Contains(tc.hidden, c.name) && c.name != "play"; got != want {
+				if got, want := c.offered(h), !slices.Contains(tc.hidden, c.name); got != want {
 					t.Errorf("%s: listed %v, want %v", c.name, got, want)
 				}
-				if !c.listed(h) {
+				if !c.offered(h) {
 					continue
 				}
 				e, hidden := commandHelp(c, h), strings.Fields(tc.options[c.name])
@@ -165,7 +165,7 @@ func TestHiddenCommandsStillAnswer(t *testing.T) {
 		{"ksu", "1", "status"}, {"gles32", "1", "status"}, {"bridge", "1", "verify"}, {"forget-storage", "1", "--yes"},
 		{"game-sources"}, {"report-config"}, {"collect-info"}, {"components", "fetch"}, {"components", "fetch", "--accept-license"},
 	} {
-		if args[0] == "components" && hasFetch(h) || args[0] != "components" && findCommand(args[0]).listed(h) {
+		if args[0] == "components" && hasFetch(h) || args[0] != "components" && findCommand(args[0]).offered(h) {
 			continue // works here
 		}
 		var out, log bytes.Buffer

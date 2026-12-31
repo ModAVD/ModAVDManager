@@ -92,7 +92,7 @@ func (b *gameStartBackend) Start(_ context.Context, i int, opt emu.StartOptions)
 }
 
 func TestGameStartHTTP(t *testing.T) {
-	const play = `{"launch":"com.example.app/.Main","game":true}`
+	const gameRequest = `{"launch":"com.example.app/.Main","game":true}`
 	desktop := http.StatusAccepted
 	t.Setenv("DISPLAY", ":1")
 	if !emu.GameSessionsSupported() {
@@ -105,9 +105,9 @@ func TestGameStartHTTP(t *testing.T) {
 		{"missing target", `{"game":true}`, http.StatusBadRequest},
 		{"invalid target", `{"launch":"bad;exit","game":true}`, http.StatusBadRequest},
 		{"ordinary", `{"launch":"com.example.app/.Main"}`, http.StatusAccepted},
-		{"desktop", play, desktop},
-		{"no display", play, desktop},
-		{"Wayland only", play, http.StatusUnprocessableEntity},
+		{"desktop", gameRequest, desktop},
+		{"no display", gameRequest, desktop},
+		{"Wayland only", gameRequest, http.StatusUnprocessableEntity},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("WAYLAND_DISPLAY", "")
@@ -131,7 +131,7 @@ func TestGameStartHTTP(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := &server{root: base, mgr: b, hub: newHub(), log: logx.Nop(), jobCtx: t.Context(), newBackend: func(*logx.Logger) backend { return b }}
-			if tc.body == play {
+			if tc.body == gameRequest {
 				info := httptest.NewRecorder()
 				s.handleInfo(info, httptest.NewRequest(http.MethodGet, "/api/info", nil))
 				var data struct {
@@ -158,7 +158,7 @@ func TestGameStartHTTP(t *testing.T) {
 			<-s.jobs.list[0].done
 			// without a verified window program an ordinary start on macOS runs in the background
 			windowed := !root.CurrentPlatform().AppleSilicon() || emu.GameSessionsSupported()
-			if b.index != 3 || b.opt.Game != (tc.body == play) || b.opt.Window != windowed || b.opt.Headless == windowed ||
+			if b.index != 3 || b.opt.Game != (tc.body == gameRequest) || b.opt.Window != windowed || b.opt.Headless == windowed ||
 				b.opt.Launch == nil || b.opt.Launch.String() != "com.example.app/.Main" {
 				t.Fatal(b.index, b.opt)
 			}

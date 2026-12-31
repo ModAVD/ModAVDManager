@@ -147,5 +147,5 @@ async function restart(i) {
   const bare = inst.window === false;
   const job = await A.stopForRestart(i);
   if (job === null) toast({ tone: 'warn', title: T.batch.restartUnknown(label(inst)), text: T.batch.restartByHand });
-  else if (job?.state === 'done') await A.start(i, bare);
+  else if (job?.state === 'done') await A.start(i, bare ? { headless: true } : {});
 }

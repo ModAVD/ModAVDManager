@@ -61,7 +61,6 @@ type command struct {
 	// name. Only help reads them: the rest is still parsed, so that a caller gets the specific reason of the refusal.
 	available func(hostCaps) bool
 	options   map[string]func(hostCaps) bool
-	alias     bool // another command does the same; kept for the callers it has, and out of the command list
 }
 
 func (c *command) usage() string {
@@ -462,14 +461,6 @@ func init() {
 				"wait": func(h hostCaps) bool { return h.games() }},
 		},
 		{
-			name: "play", args: "<i> <包名[/Activity]> [--timeout 300] [--wait]", summary: "start --window --launch 的别名",
-			details:  "和 modavd start <i> --window --launch <包名[/Activity]> 是同一个操作，参数、JSON 结果和退出码都一样，已有脚本不用改。支持 Linux x64 和 Apple Silicon macOS，说明见 modavd help start。",
-			flags:    []flagSpec{optTimeout, {"wait", kindBool, "", "等到游戏退出、实例关机或重启，按 Ctrl+C 可停止观察"}},
-			posNames: []string{"实例编号", "包名[/Activity]"}, minPos: 2, maxPos: 2,
-			final: true, run: runStart, human: humanOf(formatStart), exit: exitStart,
-			alias: true,
-		},
-		{
 			name: "launch", args: "<i> <包名[/Activity]>", summary: "在已开机的实例上打开一个应用，绝不开机",
 			details:  "和 start --launch 打开应用的那一步一样（查装没装、找桌面启动入口、等它到前台，最多 30 秒），但只在已经运行的实例上做，绝不开机、不做开机后的设置：实例没有在运行报 unsupported（退出码 4），正在开机、做开机后的设置或正在关机报 busy（退出码 5）。只给包名就打开它的桌面启动入口，给了 包名/Activity（.Main 或完整类名）就直接打开那个；只给包名而它本来就是前台时不再发 am start。包名和 Activity 先检查，格式不对（只许字母、数字、下划线和点）报 invalid_argument，不碰实例。没装这个应用是 app_not_installed，退出码 3；打不开（没有启动入口、am start 报错）是 app_launch_failed，退出码 7；30 秒没到前台是 timeout，退出码 6；这些时信封里的 ok 仍是 true。--json 的 data 是 {instance, app}，app 是 {package, component, ok, state, seconds, code, message, advice}，state 同 start --launch：launched（进程原本不在，冷启动）、resumed（进程在后台，切回前台）、already-running（只给了包名而它本来就是前台，没有发 am start）；读不出进程在不在按 launched 算。",
 			posNames: []string{"实例编号", "包名[/Activity]"}, minPos: 2, maxPos: 2,
@@ -716,6 +707,7 @@ func helpCommand() *command { return helpCmd }
 
 // removedCommands are commands that went away, with what to run instead: an old caller is told that, not 未知命令.
 var removedCommands = map[string]string{
+	"play":    "请改用 modavd start <i> --window --launch <包名[/Activity]> [--timeout 秒] [--wait]",
 	"restart": "0.3.0 起没有重启：先 modavd stop <i>，再 modavd start <i>（要窗口加 --window）",
 }
 
@@ -1109,29 +1101,21 @@ func buildStartOptions(inv *invocation) (emu.StartOptions, error) {
 		}
 		opt.Timeout = time.Duration(s) * time.Second
 	}
-	launch := inv.strOpt("launch")
-	play := inv.cmd != nil && inv.cmd.name == "play"
 	opt.WaitGame = inv.boolOpt("wait")
-	if play {
-		opt.Window, opt.Game = true, true
-		launch = inv.pos[1]
-	}
-	if play || inv.isSet("launch") {
-		t, err := emu.ParseAppTarget(launch)
+	if inv.isSet("launch") {
+		t, err := emu.ParseAppTarget(inv.strOpt("launch"))
 		if err != nil {
 			return opt, err
 		}
 		opt.Launch = &t
 	}
-	if !play {
-		if opt.WaitGame && (!opt.Window || opt.Launch == nil) {
-			return opt, errs.New(errs.Usage, "--wait 需要同时指定 --window 和 --launch").WithAdvice(findCommand("start").usageAdvice())
-		}
-		if opt.Window && opt.Launch != nil {
-			opt.Game = gameSessionsSupported()
-			if opt.WaitGame && !opt.Game {
-				return opt, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
-			}
+	if opt.WaitGame && (!opt.Window || opt.Launch == nil) {
+		return opt, errs.New(errs.Usage, "--wait 需要同时指定 --window 和 --launch").WithAdvice(findCommand("start").usageAdvice())
+	}
+	if opt.Window && opt.Launch != nil {
+		opt.Game = gameSessionsSupported()
+		if opt.WaitGame && !opt.Game {
+			return opt, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
 		}
 	}
 	return opt, nil
@@ -2802,7 +2786,7 @@ func helpAll() *HelpResult {
 	r := &HelpResult{Usage: globalUsage, Commands: []HelpEntry{}, all: true}
 	h := thisHost()
 	for _, c := range commands {
-		if c.listed(h) {
+		if c.offered(h) {
 			r.Commands = append(r.Commands, commandHelp(c, h))
 		}
 	}

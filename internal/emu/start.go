@@ -1058,7 +1058,7 @@ func launchedResult(res *StartResult) *StartResult {
 func GameSessionsSupported() bool { return game.Supported(configuredNextDisplay() != nil) }
 
 // Keep the ordinary start and install locks scoped to their own operations.
-// Two play requests must not race to foreground different apps on one guest.
+// Two game starts must not race to foreground different apps on one guest.
 // After presentation the optional watcher is read-only.
 func (m *Manager) startGame(ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
 	lock, ok, err := m.tryOperationLock(i, "game")

@@ -131,7 +131,7 @@ func TestStartWithLaunch(t *testing.T) {
 	}
 }
 
-func TestPlayRefusesInvalidOrUnavailableSessionBeforeQueue(t *testing.T) {
+func TestStartRefusesInvalidOrUnavailableGameSessionBeforeQueue(t *testing.T) {
 	h := newHarness(t, nil)
 	const path = "/api/instances/3/start"
 	expectError(t, h.do("POST", path, `{"game":true}`), http.StatusBadRequest, errs.InvalidArgument)
