@@ -516,8 +516,8 @@ func volumeOf(err error) string {
 }
 
 func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
-	if err != nil && ctx.Err() != nil && errs.CodeOf(err) != errs.Canceled {
-		// whatever broke after a cancel broke because of it (an adb killed half way ...)
+	if err != nil && ctx.Err() != nil && errs.CodeOf(err) != errs.Canceled &&
+		errs.DetailsOf(err)[errs.Reason] != "compact_image_changed" {
 		canceled := errs.Wrap(errs.Canceled, err, "已取消")
 		// Canceling verification still leaves an explicit recovery step.
 		if errs.DetailsOf(err)[errs.BridgeRecovery] == "true" {

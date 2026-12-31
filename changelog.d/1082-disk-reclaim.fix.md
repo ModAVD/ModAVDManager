@@ -1,2 +1,2 @@
-释放空间不再因开机日志过多多等五分钟。整理时若数据盘发生变化，会保留副本并暂停开机
-Freeing space no longer stalls on busy boot logs. If the disk changes, ModAVD keeps the copy and pauses startup.
+释放空间不再多等五分钟。检测到磁盘变化时保留副本，取消后仍提示核对
+Freeing space avoids a five-minute delay. If a disk change is detected, the copy and warning survive cancellation.
