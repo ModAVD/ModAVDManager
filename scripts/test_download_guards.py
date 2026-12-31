@@ -30,8 +30,14 @@ CASES = [
      [('ce != "" && !strings.EqualFold(ce, "identity")', 'false')]),
     ("416 keeps part", "internal/download/download.go", "components", "TestFetch416KeepsPart",
      [('fe.Status == http.StatusRequestedRangeNotSatisfiable {', 'fe.Status == http.StatusRequestedRangeNotSatisfiable { os.Remove(part)')]),
+    # Append the response at the old end. Opening with O_APPEND makes Truncate fail on Windows
+    # before the test gets to check what was written.
     ("200 truncates", "internal/download/download.go", "components", "TestFetchResumeAnswered200",
-     [('flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC', 'flags := os.O_WRONLY | os.O_CREATE | os.O_APPEND')]),
+     [('if err := fh.Truncate(0); err != nil {', 'if _, err := fh.Seek(0, io.SeekEnd); err != nil {')]),
+    ("200 keeps prefix before body", "internal/download/download.go", "download", "TestFileInterruptedRestart",
+     [('flags &^= os.O_TRUNC', 'flags |= os.O_TRUNC')]),
+    ("200 discards old tail", "internal/download/download.go", "download", "TestFileInterruptedRestart",
+     [('if restarted && done == 0 {', 'if false {')]),
     ("200 progress resets", "internal/download/download.go", "download", "TestFileProtocol",
      [('case existing > 0:\n\t\texisting = 0', 'case existing > 0:\n\t\texisting = 3')]),
     ("manifest overall deadline", "internal/download/download.go", "components", "TestFetchManifestLimits",
@@ -133,6 +139,11 @@ def check_baseline(go: str) -> None:
 # TestCollectMatchesScript also compares dynamic port order (#946). A summary.txt
 # mismatch alone says nothing about the live files or the archived dumps.
 FAILURE_PATTERNS = {
+    # Appending the whole body makes the file too long and forces a second request from zero.
+    "200 truncates": (r": requests \[\{path:/repo/pt\.zip rng:bytes=10- [^}\n]*\} "
+                      r"\{path:/repo/pt\.zip rng: [^}\n]*\}\], warnings [^\n]*下载不完整"),
+    "200 keeps prefix before body": r': part = "", <nil>, want "abc"\n',
+    "200 discards old tail": r': part = "abc", <nil>, want "a"\n',
     # Both local-part cases lose the warning. Only the first still fetches a replacement.
     "local part SHA-1 warning": r": <nil> \[\{path:/repo/pt\.zip [^}\n]*\}\] \[\]\n",
     "local part SHA-1 check": r": <nil> \[\] \[\]\n",
