@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 
 	"modavd/internal/appicons"
 	"modavd/internal/emu"
@@ -32,8 +33,9 @@ type shortcut struct {
 }
 
 const (
-	// shortcutPartRunes is the longest the app's and the instance's name are in a file name, to stay within MAX_PATH.
-	shortcutPartRunes = 60
+	// shortcutPartUnits is the longest the app's and the instance's name are in a file name, in UTF-16 code units as
+	// Windows counts, to stay within MAX_PATH.
+	shortcutPartUnits = 60
 	// shortcutNumbers is how many shortcuts of one name there can be.
 	shortcutNumbers = 99
 )
@@ -51,14 +53,14 @@ func (s *server) handleShortcut(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.shortcuts {
+		writeError(w, errNoShortcuts())
+		return
+	}
 	var body struct {
 		App string `json:"app"`
 	}
 	if !decode(w, r, &body) {
-		return
-	}
-	if !s.shortcuts {
-		writeError(w, errNoShortcuts())
 		return
 	}
 	if _, err := emu.ParseAppTarget(body.App); err != nil {
@@ -118,22 +120,44 @@ func (s *server) createShortcut(in emu.InstanceInfo, app appicons.Entry) (string
 			want.Icon = ico
 		}
 	}
-	// two requests must not both take the same free name
 	s.shortcutMu.Lock()
 	defer s.shortcutMu.Unlock()
-	file, err := shortcutFile(dir, shortcutName(app, in), want)
+	file, err := saveShortcut(dir, shortcutName(app, in), want)
 	if err != nil {
 		return "", err
-	}
-	if err := writeShortcut(file, want); err != nil {
-		return "", shortcutFailed(err)
 	}
 	return strings.TrimSuffix(filepath.Base(file), ".lnk"), nil
 }
 
-// shortcutFile is where the shortcut goes: over the one of that name, numbered or not, that already opens the same app
-// of the same instance, else the first name that is free. A file that is anything else is left alone.
-func shortcutFile(dir, name string, want shortcut) (string, error) {
+// saveShortcut writes the shortcut aside and then gives it its name. Managers of other roots share the desktop, so a
+// free name is taken by a rename that replaces nothing, and chosen again when one of them was first.
+func saveShortcut(dir, name string, want shortcut) (string, error) {
+	temp, err := newShortcutTemp(dir)
+	if err != nil {
+		return "", shortcutFailed(err)
+	}
+	defer os.Remove(temp) // not there any more once it has its name
+	if err := writeShortcut(temp, want); err != nil {
+		return "", shortcutFailed(err)
+	}
+	for try := 1; ; try++ {
+		file, own, err := shortcutFile(dir, name, want)
+		if err != nil {
+			return "", err
+		}
+		err = publishShortcut(temp, file, own)
+		if err == nil {
+			return file, nil
+		}
+		if own || !errors.Is(err, fs.ErrExist) || try == shortcutNumbers {
+			return "", shortcutFailed(err)
+		}
+	}
+}
+
+// shortcutFile is where the shortcut goes: over the one of that name, numbered or not, that is already the same (own),
+// else the first name that is free. A file that is anything else is left alone.
+func shortcutFile(dir, name string, want shortcut) (file string, own bool, err error) {
 	free := ""
 	for n := 1; n <= shortcutNumbers; n++ {
 		file := filepath.Join(dir, name+".lnk")
@@ -144,32 +168,23 @@ func shortcutFile(dir, name string, want shortcut) (string, error) {
 		case errors.Is(err, fs.ErrNotExist):
 			free = cmp.Or(free, file)
 		case err != nil:
-			return "", shortcutFailed(err)
+			return "", false, shortcutFailed(err)
 		case st.Mode().IsRegular():
 			if old, err := readShortcut(file); err == nil && sameShortcut(old, want) {
-				return file, nil
+				return file, true, nil
 			}
 		}
 	}
 	if free == "" {
-		return "", errs.New(errs.AlreadyExists, "桌面上同名的快捷方式太多").WithAdvice("请删除或重命名其中一部分，然后重试")
+		return "", false, errs.New(errs.AlreadyExists, "桌面上同名的快捷方式太多").WithAdvice("请删除或重命名其中一部分，然后重试")
 	}
-	return free, nil
+	return free, false, nil
 }
 
-// sameShortcut: old is a shortcut of the manager for the same root, instance and app as want.
+// sameShortcut: old runs the very program of want with exactly its arguments. One with anything more or else, also an
+// argument given twice (the last one counts for the manager), is the user's.
 func sameShortcut(old, want shortcut) bool {
-	value := func(args []string, name string) string {
-		if k := slices.Index(args, name); k >= 0 && k+1 < len(args) {
-			return args[k+1]
-		}
-		return ""
-	}
-	dir := value(old.Args, "--root")
-	return strings.EqualFold(filepath.Base(old.Target), filepath.Base(want.Target)) &&
-		dir != "" && strings.EqualFold(filepath.Clean(dir), filepath.Clean(value(want.Args, "--root"))) &&
-		value(old.Args, "--start") == value(want.Args, "--start") &&
-		value(old.Args, "--launch") == value(want.Args, "--launch")
+	return strings.EqualFold(old.Target, want.Target) && slices.Equal(old.Args, want.Args)
 }
 
 // shortcutName is what the file is called, without .lnk: "<app> - <instance>", as Windows allows a file to be called.
@@ -187,14 +202,20 @@ func shortcutName(app appicons.Entry, in emu.InstanceInfo) string {
 
 // fileNamePart leaves out what a file name cannot have, and the dots and spaces it cannot end with.
 func fileNamePart(s string) string {
-	part := []rune(strings.Map(func(r rune) rune {
+	s = strings.Map(func(r rune) rune {
 		if !unicode.IsGraphic(r) || strings.ContainsRune(`<>:"/\|?*`, r) {
 			return -1
 		}
 		return r
-	}, s))
-	part = part[:min(len(part), shortcutPartRunes)]
-	return strings.TrimRight(strings.TrimLeft(string(part), " "), " .")
+	}, s)
+	units := 0
+	for at, r := range s {
+		if units += utf16.RuneLen(r); units > shortcutPartUnits {
+			s = s[:at]
+			break
+		}
+	}
+	return strings.TrimRight(strings.TrimLeft(s, " "), " .")
 }
 
 func reservedFileName(s string) bool {

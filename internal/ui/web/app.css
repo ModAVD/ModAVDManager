@@ -1283,7 +1283,7 @@ a.line { color: inherit; text-decoration: none; }
 .app-pin { flex: none; margin-right: -6px; }
 .app-send { flex: none; margin-right: -11px; } /* beside the pin, without the gap of the line */
 .app-pin.is-on { color: var(--coral-ink); }
-.is-app .btn[aria-busy="true"] { cursor: progress; }
+.is-app :is(.btn, .app-send)[aria-busy="true"] { cursor: progress; }
 
 /* a row that is ticked */
 .line.is-pick { width: 100%; min-height: 46px; padding: 4px 0; border: 0; background: none; text-align: left; cursor: pointer; }

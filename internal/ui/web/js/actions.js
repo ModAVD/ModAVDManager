@@ -264,10 +264,12 @@ export async function openApp(i, pkg) {
 
 // sendToDesktop: a shortcut to an app on the desktop of this computer (S.info.desktop_shortcut); the instance need not run
 const shortcutting = new Set(); // one request at a time for each app
+export const isSending = (i, pkg) => shortcutting.has(i + ' ' + pkg);
 export async function sendToDesktop(i, pkg) {
   const key = i + ' ' + pkg;
   if (shortcutting.has(key)) return;
   shortcutting.add(key);
+  update();
   try {
     const res = await api.post(`/api/instances/${i}/shortcut`, { app: pkg });
     toast({ title: T.done.shortcut(res.name) });
@@ -275,6 +277,7 @@ export async function sendToDesktop(i, pkg) {
     toastError(e);
   } finally {
     shortcutting.delete(key);
+    update();
   }
 }
 

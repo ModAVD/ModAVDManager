@@ -25,6 +25,8 @@ func TestShortcutName(t *testing.T) {
 		{"COM².x", "a.b", "1", "_COM².x - 1"},
 		{"COM10.x", "a.b", "1", "COM10.x - 1"},
 		{long, "a.b", long, strings.Repeat("长", 60) + " - " + strings.Repeat("长", 60)},
+		// two UTF-16 code units each, and a pair is never cut apart
+		{strings.Repeat("😀", 40), "a.b", "a" + strings.Repeat("😀", 40), strings.Repeat("😀", 30) + " - a" + strings.Repeat("😀", 29)},
 	} {
 		in := emu.InstanceInfo{Index: 3, Name: "mas_3", Title: tc.title}
 		got := shortcutName(appicons.Entry{Package: tc.pkg, Name: tc.app}, in)

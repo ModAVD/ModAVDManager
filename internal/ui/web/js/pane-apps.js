@@ -56,7 +56,10 @@ export const apps = {
           attr(x.pin, 'title', say);
           attr(x.pin, 'aria-label', app.name + i18n.comma() + say);
           x.send.hidden = !S.info?.desktop_shortcut;
-          attr(x.send, 'aria-label', app.name + i18n.comma() + T.app.send);
+          const send = app.name + i18n.comma() + T.app.send;
+          attr(x.send, 'title', send);
+          attr(x.send, 'aria-label', send);
+          attr(x.send, 'aria-busy', A.isSending(i, app.package) ? 'true' : null);
           attr(x.open, 'aria-label', T.act.open + i18n.quote(app.name));
           attr(x.open, 'aria-disabled', can.act ? null : 'true');
           attr(x.open, 'title', can.why || null);

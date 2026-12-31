@@ -8,10 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"modavd/internal/appicons"
+	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
@@ -167,13 +171,21 @@ func TestShortcutSameName(t *testing.T) {
 	}
 
 	// what is not the manager's shortcut of this root, instance and app is left as it is
-	args := func(dir, i, app string) []string { return []string{"--root", dir, "--start", i, "--launch", app} }
+	args := func(dir, i, app string, more ...string) []string {
+		return append([]string{"--root", dir, "--start", i, "--launch", app}, more...)
+	}
+	own := args(h.s.root.Dir, "3", "com.example.a")
 	for name, other := range map[string]shortcut{
-		"another program":  {Target: filepath.Join(desk, "other.exe"), Args: args(h.s.root.Dir, "3", "com.example.a")},
-		"another root":     {Target: exe, Args: args(`D:\别的根`, "3", "com.example.a")},
-		"another instance": {Target: exe, Args: args(h.s.root.Dir, "4", "com.example.a")},
-		"no arguments":     {Target: exe},
-		"not a shortcut":   {},
+		"another program":         {Target: filepath.Join(desk, "other.exe"), Args: own},
+		"the same name elsewhere": {Target: filepath.Join(desk, "ModAVD.exe"), Args: own},
+		"one argument more":       {Target: exe, Args: args(h.s.root.Dir, "3", "com.example.a", "--no-window")},
+		"instance given twice":    {Target: exe, Args: args(h.s.root.Dir, "3", "com.example.a", "--start", "4")},
+		"app given twice":         {Target: exe, Args: args(h.s.root.Dir, "3", "com.example.a", "--launch", "com.example.b")},
+		"another order":           {Target: exe, Args: []string{"--start", "3", "--root", h.s.root.Dir, "--launch", "com.example.a"}},
+		"another root":            {Target: exe, Args: args(`D:\别的根`, "3", "com.example.a")},
+		"another instance":        {Target: exe, Args: args(h.s.root.Dir, "4", "com.example.a")},
+		"no arguments":            {Target: exe},
+		"not a shortcut":          {},
 	} {
 		if name == "not a shortcut" {
 			if err := os.WriteFile(first, []byte("mine"), 0o644); err != nil {
@@ -194,6 +206,77 @@ func TestShortcutSameName(t *testing.T) {
 		}
 	}
 	wantFiles(t, desk, "游戏 - emu-3.lnk", "游戏 - emu-3 (2).lnk", "游戏 - emu-3 (3).lnk")
+
+	// Windows tells no case apart in the program's path
+	if err := writeShortcut(first, shortcut{Target: strings.ToUpper(exe), Args: own}); err != nil {
+		t.Fatal(err)
+	}
+	if a := send(t, h, "com.example.a"); a != "游戏 - emu-3" {
+		t.Fatal(a)
+	}
+	for _, file := range []string{first, filepath.Join(desk, "游戏 - emu-3 (2).lnk")} {
+		wantShown(t, file)
+	}
+
+	// one that cannot be replaced: said, and nothing is left aside
+	if err := os.Chmod(first, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(first, 0o644) })
+	expectError(t, h.do("POST", "/api/instances/3/shortcut", `{"app":"com.example.a"}`), http.StatusInternalServerError, errs.Internal)
+	wantFiles(t, desk, "游戏 - emu-3.lnk", "游戏 - emu-3 (2).lnk", "游戏 - emu-3 (3).lnk")
+}
+
+// wantShown: the file is not hidden, as it was while it was written.
+func wantShown(t *testing.T, file string) {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attr, err := windows.GetFileAttributes(name); err != nil || attr&windows.FILE_ATTRIBUTE_HIDDEN != 0 {
+		t.Fatal(file, attr, err)
+	}
+}
+
+// Two managers, each of its own root, send to one desktop at the same moment: each gets a file of its own.
+func TestShortcutTwoManagers(t *testing.T) {
+	app := appicons.App{Package: "com.example.a", Name: "游戏"}
+	a, desk, _ := shortcutHarness(t, nil, app)
+	b, _, _ := shortcutHarness(t, nil, app)
+	b.s.desktopDir = a.s.desktopDir
+	files := []string{"游戏 - emu-3.lnk", "游戏 - emu-3 (2).lnk"}
+	for round := range 50 {
+		start, done := make(chan struct{}), make(chan struct{})
+		var names [2]string
+		var errs [2]error
+		for k, h := range []*harness{a, b} {
+			go func() {
+				defer func() { done <- struct{}{} }()
+				<-start
+				names[k], errs[k] = h.s.createShortcut(emu.InstanceInfo{Index: 3}, appicons.Entry{Package: app.Package, Name: app.Name})
+			}()
+		}
+		close(start)
+		<-done
+		<-done
+		if errs[0] != nil || errs[1] != nil || names[0] == names[1] {
+			t.Fatal(round, names, errs)
+		}
+		for k, h := range []*harness{a, b} {
+			file := filepath.Join(desk, names[k]+".lnk")
+			if got := readBack(t, file); got.Dir != h.s.root.Dir {
+				t.Fatal(round, "written over by the other", got)
+			}
+			wantShown(t, file)
+		}
+		wantFiles(t, desk, files...)
+		for _, f := range files {
+			if err := os.Remove(filepath.Join(desk, f)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 }
 
 func TestShortcutRefused(t *testing.T) {
@@ -249,6 +332,7 @@ func TestShortcutUnsupported(t *testing.T) {
 	h.s.shortcuts = false
 	desk := testutil.TempDir(t)
 	h.s.desktopDir = func() (string, string) { return desk, "" }
+	expectError(t, h.do("POST", "/api/instances/3/shortcut", `{not JSON`), http.StatusUnprocessableEntity, errs.Unsupported)
 	body := expectError(t, h.do("POST", "/api/instances/3/shortcut", `{"app":"com.example.app"}`), http.StatusUnprocessableEntity, errs.Unsupported)
 	if body.Message == "" {
 		t.Fatal("no reason")

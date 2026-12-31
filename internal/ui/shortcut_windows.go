@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"crypto/rand"
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -71,6 +73,42 @@ func withShellLink(use func(link *shellLink, file *persistFile) error) error {
 	return use(link, file)
 }
 
+// newShortcutTemp makes an empty hidden file in dir for writeShortcut, which leaves it hidden: nothing shows on the
+// desktop before the shortcut has its name.
+func newShortcutTemp(dir string) (string, error) {
+	path := filepath.Join(dir, ".modavd-"+rand.Text()+".tmp")
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return "", err
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_WRITE, 0, nil, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_HIDDEN, 0)
+	if err != nil {
+		return "", err
+	}
+	return path, windows.CloseHandle(h)
+}
+
+// publishShortcut renames temp to file and shows it. A file that is there is replaced only with replace, otherwise the
+// error is fs.ErrExist.
+func publishShortcut(temp, file string, replace bool) error {
+	from, err := windows.UTF16PtrFromString(temp)
+	if err != nil {
+		return err
+	}
+	to, err := windows.UTF16PtrFromString(file)
+	if err != nil {
+		return err
+	}
+	var flags uint32
+	if replace {
+		flags = windows.MOVEFILE_REPLACE_EXISTING
+	}
+	if err := windows.MoveFileEx(from, to, flags); err != nil {
+		return err
+	}
+	return windows.SetFileAttributes(to, windows.FILE_ATTRIBUTE_NORMAL)
+}
+
 // writeShortcut writes path, over a file that is there.
 func writeShortcut(path string, sc shortcut) error {
 	args := make([]string, len(sc.Args))
@@ -127,28 +165,28 @@ func readShortcut(path string) (sc shortcut, err error) {
 		}
 		p := uintptr(unsafe.Pointer(link))
 		buf := make([]uint16, 32768)
-		at, size := uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))
+		size := uintptr(len(buf))
 		text := func(what string, hr uintptr) (string, error) {
 			s := windows.UTF16ToString(buf)
 			clear(buf)
 			return s, comError(what, hr)
 		}
 		var err error
-		hr, _, _ = syscall.SyscallN(link.vt.getPath, p, at, size, 0, 4) // SLGP_RAWPATH
+		hr, _, _ = syscall.SyscallN(link.vt.getPath, p, uintptr(unsafe.Pointer(&buf[0])), size, 0, 4) // SLGP_RAWPATH
 		if sc.Target, err = text("GetPath", hr); err != nil {
 			return err
 		}
-		hr, _, _ = syscall.SyscallN(link.vt.getWorkingDirectory, p, at, size)
+		hr, _, _ = syscall.SyscallN(link.vt.getWorkingDirectory, p, uintptr(unsafe.Pointer(&buf[0])), size)
 		if sc.Dir, err = text("GetWorkingDirectory", hr); err != nil {
 			return err
 		}
 		var index int32
-		hr, _, _ = syscall.SyscallN(link.vt.getIconLocation, p, at, size, uintptr(unsafe.Pointer(&index)))
+		hr, _, _ = syscall.SyscallN(link.vt.getIconLocation, p, uintptr(unsafe.Pointer(&buf[0])), size, uintptr(unsafe.Pointer(&index)))
 		if sc.Icon, err = text("GetIconLocation", hr); err != nil {
 			return err
 		}
 		sc.IconIndex = int(index)
-		hr, _, _ = syscall.SyscallN(link.vt.getArguments, p, at, size)
+		hr, _, _ = syscall.SyscallN(link.vt.getArguments, p, uintptr(unsafe.Pointer(&buf[0])), size)
 		line, err := text("GetArguments", hr)
 		if err != nil {
 			return err

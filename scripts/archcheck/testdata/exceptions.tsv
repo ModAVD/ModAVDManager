@@ -63,6 +63,7 @@ internal/ui/phone.go	server.handleRemoteImport	os.RemoveAll	1	1	1
 internal/ui/playstore.go	receiveImport	os.RemoveAll	1	1	1
 internal/ui/playstore.go	saveImportPart	os.OpenFile	1	1	1
 internal/ui/playstore.go	server.handleImportPlayStore	os.RemoveAll	2	2	2
+internal/ui/shortcut.go	saveShortcut	os.Remove	1	1	1
 
 [N2] Legacy acceleration probes, component advice and per-host preflight checks.
 internal/emu/precheck/check.go	Checker.MissingAdviceFor	root.CurrentPlatform	1	1	1

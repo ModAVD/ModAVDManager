@@ -194,9 +194,17 @@ test('发送到桌面: offered where the computer has it, asked for also while t
     assert.equal(sends().length > 0, shown, host);
   }
   assert.deepEqual(sends(), ['示例一，发送到桌面', '示例二，发送到桌面']);
-  server.answer['POST /api/instances/1/shortcut'] = { name: '示例二 - 实例 1' };
+  assert.deepEqual(all('.app-send').map((x) => x.title), sends());
+  let answer;
+  server.answer['POST /api/instances/1/shortcut'] = () => new Promise((yes) => { answer = yes; });
   server.sent.length = 0;
+  const busy = () => all('.app-send').map((x) => x.getAttribute('aria-busy'));
   await click(button('示例二，发送到桌面'));
+  await click(button('示例二，发送到桌面'));
+  assert.deepEqual(busy(), [null, 'true']);
+  answer({ name: '示例二 - 实例 1' });
+  await settle();
+  assert.deepEqual(busy(), [null, null]);
   assert.deepEqual([posts(), said()], [[['/api/instances/1/shortcut', { app: 'com.example.two' }]], '已将「示例二 - 实例 1」发送到桌面']);
   for (const x of p.receipts()) dropReceipt(Number(x.key.slice(4)));
   server.refuse['POST /api/instances/1/shortcut'] = { status: 500, code: 'internal', message: '无法发送到桌面', advice: '请检查磁盘剩余空间' };
