@@ -63,7 +63,7 @@ const (
 func (m *Manager) guestWork(ctx context.Context, i int, mode bootSetup) func(name string) (part guestctl.WorkPart, mine bool) {
 	none := func(string) (guestctl.WorkPart, bool) { return guestctl.WorkPart{}, false }
 	plan, _ := ctx.Value(guestWorkKey{}).(guestctl.WorkPlan)
-	path := guestctl.Find(m.Root.Dir, i)
+	path := guestSocket(m.Root.Dir, i)
 	if mode != setupLaunched {
 		if path == "" {
 			return none
@@ -101,5 +101,8 @@ func (m *Manager) guestWork(ctx context.Context, i int, mode bootSetup) func(nam
 	}
 }
 
-// readGuestWork is replaced in tests.
-var readGuestWork = guestctl.ReadWork
+// Replaced in tests.
+var (
+	guestSocket   = guestctl.Find
+	readGuestWork = guestctl.ReadWork
+)

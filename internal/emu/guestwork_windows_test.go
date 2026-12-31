@@ -36,7 +36,6 @@ func TestAfterBootGuestWorkOneWay(t *testing.T) {
 	noPrefetch := guestctl.WorkResult{guestctl.DownloadDisk: all[guestctl.DownloadDisk],
 		guestctl.ResourceWatch: all[guestctl.ResourceWatch], guestctl.NetProbe: {}}
 	scripts := []string{"modavd-dldisk.sh", "modavd-reswatch.sh", "modavd-prefetch.sh", "modavd-netprobe.sh"}
-	// Short names: they are part of the folder, and a socket has no long path.
 	for _, c := range []struct {
 		name  string
 		plan  guestctl.WorkPlan
@@ -65,7 +64,7 @@ func TestAfterBootGuestWorkOneWay(t *testing.T) {
 			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			writeTestFile(t, filepath.Join(r.RuntimeSDK(), "emulator", "resources", "modavd", "modavd-prefetch"),
 				string(elfHeader(elf.ELFCLASS64, elf.EM_X86_64, elf.ET_DYN)))
-			writeTestFile(t, filepath.Join(r.Dir, "runtime", "next", "ctl", fmt.Sprintf("%d.sock", inst.Index)), "")
+			withVar(t, &guestSocket, func(string, int) string { return "guest.sock" })
 			fastDebloatWait(t)
 			fakeNextQemu(t)
 			f := &nextBootFake{}
