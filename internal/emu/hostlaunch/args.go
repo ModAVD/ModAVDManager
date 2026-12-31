@@ -123,6 +123,7 @@ type ArgsOptions struct {
 	NextLinkerAlias     bool
 	NextDigitalis       string
 	PreviousDigitalis   string
+	NextDigitalisTry    string   // lets the guest try Digitalis again after an unfinished boot (guestctl.DigitalisTry), "" to leave that to its marker
 	NextInstaller       []string // IDs of the package installer modules this Next boot may use
 	NextHostComposerOff bool     // opt out of gfxstream composition on this Next boot
 	NextBalloon         bool     // enable free page reporting on this Next boot
@@ -218,6 +219,9 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 				boot = append(boot, contract.NextDigitalisBootArg+o.NextDigitalis)
 				if process == engine.WindowsNextProcess && o.PreviousDigitalis != o.NextDigitalis && emubridge.IsDigest(o.PreviousDigitalis) {
 					boot = append(boot, contract.NextDigitalisBootArg+o.PreviousDigitalis)
+				}
+				if process == engine.WindowsNextProcess && o.NextDigitalisTry != "" {
+					boot = append(boot, o.NextDigitalisTry)
 				}
 			}
 			if process == engine.WindowsNextProcess {

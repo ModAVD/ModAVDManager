@@ -11,6 +11,7 @@ import (
 
 	"modavd/internal/emu/contract"
 	"modavd/internal/errs"
+	"modavd/internal/guestctl"
 	"modavd/internal/guestpatch"
 	"modavd/internal/root"
 )
@@ -19,9 +20,9 @@ import (
 var ErrNoDigitalis = errors.New("Digitalis is not part of this package")
 
 const (
-	playDigitalisStarting = ".digitalis-starting"
+	playDigitalisStarting = guestctl.DigitalisStarting
 	playDigitalisResult   = ".digitalis-result"
-	playDigitalisLive     = NextModuleDir + digitalisSuffix
+	playDigitalisLive     = guestctl.DigitalisModule
 	playDigitalisPending  = NextUpdateDir + digitalisSuffix
 	playDigitalisEntry    = "libberberis_arm64.so"
 	// 1 is the Linux module, whose hook refuses to run beside modavd.
@@ -139,6 +140,7 @@ echo end'`
 
 // PlayDigitalisState is what one probe saw on the running guest.
 type PlayDigitalisState struct {
+	Boot      string // the guest's boot ID
 	Root      bool   // KernelSU answers
 	Disabled  bool   // the user turned the live module off or removed it
 	Current   bool   // the live module is this component
@@ -214,7 +216,7 @@ func (d *PlayDigitalis) Probe(g GuestIO, previous *verifiedDigitalis) (PlayDigit
 		}
 		return true
 	}
-	s.Current, s.Staged = same(playDigitalisLive), same(playDigitalisPending)
+	s.Boot, s.Current, s.Staged = boot, same(playDigitalisLive), same(playDigitalisPending)
 	if id, words, ok := strings.Cut(result, " "); ok && id == boot {
 		s.Result = words
 	}

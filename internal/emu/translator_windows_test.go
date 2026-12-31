@@ -17,7 +17,9 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/ksu"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/guestctl"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
@@ -56,7 +58,11 @@ type translatorGuest struct {
 	live, pending map[string]string
 	installs      int
 	disabled      bool
+	damaged       bool // the installed files, until they are installed again
 	starting      bool
+	tried         string // the last launch that cleared the marker
+	late          bool   // the guest program is missing or too late to clear it
+	boots         int
 	dead          bool // the probe gets no complete answer
 	entry, result string
 	requested     string
@@ -64,9 +70,13 @@ type translatorGuest struct {
 
 const stockEntry = "libndk_translation.so"
 
-func (g *translatorGuest) boot(digest, previous string) {
+func (g *translatorGuest) boot(digest, previous, try string) {
+	g.boots++
+	if try != "" && try != g.tried && !g.late {
+		g.tried, g.starting = try, false
+	}
 	if g.pending != nil {
-		g.live, g.pending, g.starting = g.pending, nil, false
+		g.live, g.pending, g.starting, g.damaged = g.pending, nil, false, false
 	}
 	g.entry, g.result, g.requested = stockEntry, "", digest
 	live := g.live["payload/SHA256SUMS"]
@@ -76,6 +86,8 @@ func (g *translatorGuest) boot(digest, previous string) {
 	switch {
 	case g.starting:
 		g.result = "interrupted"
+	case g.damaged:
+		g.result = "failed payload"
 	case g.outcome == "ok" || g.outcome == "verify":
 		g.entry, g.result = "libberberis_arm64.so", "selected"
 	case g.outcome == "hang":
@@ -139,12 +151,12 @@ func (g *translatorGuest) exec(ctx context.Context, args []string, out, errOut i
 		if g.requested != "" && strings.Contains(cmd, "modavd.digitalis="+g.requested) {
 			fmt.Fprintln(out, "requested")
 		}
-		fmt.Fprintln(out, "boot=this\nentry="+g.entry)
+		fmt.Fprintf(out, "boot=%d\nentry=%s\n", g.boots, g.entry)
 		if g.starting {
 			fmt.Fprintln(out, "starting")
 		}
 		if g.result != "" {
-			fmt.Fprintln(out, "result=this "+g.result)
+			fmt.Fprintf(out, "result=%d %s\n", g.boots, g.result)
 		}
 		if g.entry == stockEntry || g.outcome == "verify" {
 			fmt.Fprintln(out, "mapped=google")
@@ -198,6 +210,12 @@ func (f *translatorFixture) set(line string) {
 	writeTestFile(f.t, instsettings.Path(f.in.Dir), "[guest]\n"+line+"\n")
 }
 
+// launch is what a cold boot does before Android is up.
+func (f *translatorFixture) launch(plan *ksu.TranslatorPlan) {
+	f.guest.boot(plan.Digest(), plan.PreviousDigest(), f.m.ksuService().TranslatorTry(f.in, plan))
+	f.m.ksuService().TranslatorLaunched(f.in, plan)
+}
+
 // boot is one cold boot: the plan, the hook, the after-boot setup and the record.
 func (f *translatorFixture) boot(google bool) (*ksu.TranslatorPlan, afterBootResult, error) {
 	f.t.Helper()
@@ -205,8 +223,7 @@ func (f *translatorFixture) boot(google bool) (*ksu.TranslatorPlan, afterBootRes
 	settings := f.m.bootSettings(f.in)
 	plan := f.m.ksuService().PlanTranslator(f.in, &settings, f.in.NextBridge != "", google)
 	plan.Restarted = f.restarted
-	f.guest.boot(plan.Digest(), plan.PreviousDigest())
-	f.m.ksuService().TranslatorLaunched(f.in, plan)
+	f.launch(plan)
 	ctx := context.WithValue(f.t.Context(), translatorPlanKey{}, plan)
 	ab, err := f.m.afterBoot(ctx, f.in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
 	if err == nil && !ab.nextRestart {
@@ -325,8 +342,13 @@ func TestTranslatorUpgrade(t *testing.T) {
 			}
 			if scenario == "previously failed" {
 				f.guest.outcome = "failed mount-lib64"
-				if _, _, err := f.boot(false); err != nil || f.record().Failed == nil {
-					t.Fatal(err)
+				for range 3 {
+					if _, _, err := f.boot(false); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if f.record().Failed == nil {
+					t.Fatal("not given up")
 				}
 				f.guest.outcome = "ok"
 			}
@@ -599,17 +621,18 @@ func TestTranslatorQuietWithoutComponent(t *testing.T) {
 	}
 }
 
-// Every kind of failure: this start succeeds on Google with one warning, the
-// next ones do not try the same files again, other files get one more try.
+// Every kind of failure: this start succeeds on Google with one warning. What can pass is tried again at the next cold
+// boot, until it has failed three times in a row; an image that does not fit is not. Other files get another try.
 func TestTranslatorAutomaticFallback(t *testing.T) {
 	for _, tc := range []struct {
 		name, outcome, reason, detail string
-		sticky, restart               bool
+		tries                         int // before the component is given up, 0 for never
+		restart                       bool
 	}{
-		{"mount", "failed mount-lib64", "mount_failed", "mount-lib64", true, false},
-		{"image", "unsupported stock-files", "image_unsupported", "stock-files", true, false},
-		{"check after boot", "verify", "verify_failed", "", true, true},
-		{"conflict", "conflict ndk-table-patch", "conflict", "ndk-table-patch", false, false},
+		{"mount", "failed mount-lib64", "mount_failed", "mount-lib64", 3, false},
+		{"image", "unsupported stock-files", "image_unsupported", "stock-files", 1, false},
+		{"check after boot", "verify", "verify_failed", "", 3, true},
+		{"conflict", "conflict ndk-table-patch", "conflict", "ndk-table-patch", 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTranslatorFixture(t)
@@ -618,29 +641,36 @@ func TestTranslatorAutomaticFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.guest.outcome = tc.outcome
-			_, ab, err := f.boot(false)
-			if err != nil || ab.nextRestart != tc.restart || ab.translatorFallback != tc.restart || len(f.warns) != 1 {
-				t.Fatal(err, ab.nextRestart, f.warns)
-			}
-			if tc.restart {
-				if p, ab, err := f.boot(true); err != nil || ab.nextRestart || p.Digest() != "" {
-					t.Fatal(err, ab)
+			for n := 1; n <= max(tc.tries, 4); n++ {
+				p, ab, err := f.boot(false)
+				if tc.tries != 0 && n > tc.tries {
+					if err != nil || ab.nextRestart || p.Digest() != "" {
+						t.Fatal("tried once too often:", n, err)
+					}
+					f.expect("same component", "google", tc.reason, true, 0)
+					continue
 				}
-				f.expect("restart", "google", tc.reason, true, 0)
-			} else if s := LastTranslatorStatus(f.in.Dir); s.Actual != "google" || !s.Fallback || s.Reason != tc.reason || s.Detail != tc.detail {
-				t.Fatalf("%+v", s)
+				if err != nil || p.Digest() == "" || ab.nextRestart != tc.restart || ab.translatorFallback != tc.restart || len(f.warns) != 1 {
+					t.Fatal(n, err, p.Digest(), ab.nextRestart, f.warns)
+				}
+				if gaveUp := f.record().Failed != nil; gaveUp != (n == tc.tries) || gaveUp != strings.Contains(f.warns[0], "不再自动重试") {
+					t.Fatal(n, gaveUp, f.warns)
+				}
+				if f.guest.starting {
+					t.Fatal("left the marker behind after recording the failure")
+				}
+				if tc.restart {
+					if p, ab, err := f.boot(true); err != nil || ab.nextRestart || p.Digest() != "" {
+						t.Fatal(err, ab)
+					}
+					f.expect("restart", "google", tc.reason, true, 0)
+				} else if s := LastTranslatorStatus(f.in.Dir); s.Actual != "google" || !s.Fallback || s.Reason != tc.reason || s.Detail != tc.detail {
+					t.Fatalf("%+v", s)
+				}
 			}
-			if f.guest.starting {
-				t.Fatal("left the marker behind after recording the failure")
-			}
-			p, ab, err := f.boot(false)
-			if err != nil || ab.nextRestart || (p.Digest() == "") != tc.sticky {
-				t.Fatal("retry:", err, p)
-			}
-			if !tc.sticky {
+			if tc.tries == 0 {
 				return
 			}
-			f.expect("same component", "google", tc.reason, true, 0)
 			f.guest.outcome = "ok"
 			packDigitalis(t, f.m, "2.1.0")
 			for range 2 {
@@ -656,6 +686,87 @@ func TestTranslatorAutomaticFallback(t *testing.T) {
 	}
 }
 
+// Three failures count only without a verified boot between them, whatever kind they are.
+func TestTranslatorFailuresInARow(t *testing.T) {
+	f := newTranslatorFixture(t)
+	packDigitalis(t, f.m, "2.0.0")
+	_, _, _ = f.boot(false)
+	for _, outcome := range []string{"failed stage", "failed binfmt", "ok", "failed stage", "failed stage", "ok"} {
+		f.guest.outcome = outcome
+		if _, _, err := f.boot(false); err != nil || f.record().Failed != nil {
+			t.Fatal(outcome, err, "given up")
+		}
+	}
+	f.expect("verified", "digitalis", "", false, 0)
+	f.guest.outcome = "failed stage"
+	_, _, _ = f.boot(false)
+	f.hang()
+	f.hang()
+	if _, _, err := f.boot(false); err != nil || f.record().Actual != "google" || f.record().Failed == nil {
+		t.Fatalf("%v %+v", err, f.record())
+	}
+}
+
+// A start that takes over a boot looks at the same failure again.
+func TestTranslatorFailureTakenOver(t *testing.T) {
+	f := newTranslatorFixture(t)
+	packDigitalis(t, f.m, "2.0.0")
+	_, _, _ = f.boot(false)
+	f.guest.outcome = "failed mount-lib64"
+	p, _, _ := f.boot(false)
+	for n := 1; n <= 4; n++ {
+		if _, err := f.m.setupTranslator(context.WithValue(t.Context(), translatorPlanKey{}, p), f.in, setupOwed, false, &progressor{}); err != nil || f.record().Failed != nil {
+			t.Fatal(n, err, "counted one boot more than once")
+		}
+	}
+}
+
+// Damaged files in the guest: they are installed again, and the next cold boot has Digitalis back.
+func TestTranslatorRepairsGuestFiles(t *testing.T) {
+	for _, set := range []string{"auto", "digitalis"} {
+		t.Run(set, func(t *testing.T) {
+			f := newTranslatorFixture(t)
+			packDigitalis(t, f.m, "2.0.0")
+			f.set(fmt.Sprintf("next_translator = %q", set))
+			_, _, _ = f.boot(false)
+			_, _, _ = f.boot(false)
+			pinned := set == "digitalis"
+			f.guest.damaged = true
+			_, ab, err := f.boot(false)
+			if err != nil || f.guest.installs != 2 || ab.nextRestart != pinned || ab.translatorFallback || len(f.warns) == 1 == pinned {
+				t.Fatal(err, f.guest.installs, ab, f.warns)
+			}
+			if s := f.record(); s.Actual != "google" || s.Reason != "files_damaged" || !s.Fallback || s.Failed != nil {
+				t.Fatalf("%+v", s)
+			}
+			if _, ab, err := f.boot(false); err != nil || ab.nextRestart || f.guest.installs != 2 {
+				t.Fatal(err, ab, f.guest.installs)
+			}
+			f.expect("repaired", "digitalis", "", false, 0)
+		})
+	}
+	// A boot that another start has launched is not changed, only counted.
+	f := newTranslatorFixture(t)
+	packDigitalis(t, f.m, "2.0.0")
+	_, _, _ = f.boot(false)
+	_, _, _ = f.boot(false)
+	f.guest.damaged = true
+	settings := f.m.bootSettings(f.in)
+	plan := f.m.ksuService().PlanTranslator(f.in, &settings, false, false)
+	f.launch(plan)
+	if _, err := f.m.setupTranslator(context.WithValue(t.Context(), translatorPlanKey{}, plan), f.in, setupOwed, false, &progressor{}); err != nil || f.guest.installs != 1 || f.record().Reason != "files_damaged" {
+		t.Fatal(err, f.guest.installs, f.record())
+	}
+	// A disk that damages them again each time ends it.
+	for n := 2; n <= 3; n++ {
+		f.guest.damaged = true
+		if _, _, err := f.boot(false); err != nil || (f.record().Failed != nil) != (n == 3) || f.guest.installs != 2 {
+			t.Fatal(n, err, f.guest.installs, f.record())
+		}
+		f.guest.pending = nil
+	}
+}
+
 // hang is a boot with Digitalis that never finishes, whoever ended it.
 func (f *translatorFixture) hang() {
 	f.t.Helper()
@@ -666,38 +777,33 @@ func (f *translatorFixture) hang() {
 	}
 	outcome := f.guest.outcome
 	f.guest.outcome = "hang"
-	f.guest.boot(plan.Digest(), plan.PreviousDigest())
-	f.m.ksuService().TranslatorLaunched(f.in, plan)
+	f.launch(plan)
 	f.guest.outcome = outcome
 }
 
-// Stopping an instance while it starts looks like a boot Digitalis hung. One of those costs one boot on Google;
-// three in a row, without a verified boot between them, rule the component out.
+// Stopping an instance while it starts looks in the guest like a boot Digitalis hung. The next boot has Digitalis all
+// the same; only three in a row, without a verified boot between them, rule the component out.
 func TestTranslatorCutShort(t *testing.T) {
 	f := newTranslatorFixture(t)
 	packDigitalis(t, f.m, "2.0.0")
 	_, _, _ = f.boot(false)
-	google := func(step string, ruledOut bool) {
-		t.Helper()
-		_, ab, err := f.boot(false)
-		if err != nil || ab.nextRestart || f.guest.starting || len(f.warns) != 1 {
-			t.Fatal(step, err, ab.nextRestart, f.guest.starting, f.warns)
+	for _, hangs := range []int{1, 2, 2, 1} {
+		for range hangs {
+			f.hang()
 		}
-		if s := f.record(); s.Actual != "google" || s.Reason != "boot_unfinished" || !s.Fallback || (s.Failed != nil) != ruledOut {
-			t.Fatalf("%s: %+v", step, s)
+		if _, ab, err := f.boot(false); err != nil || ab.nextRestart {
+			t.Fatal(hangs, err, ab)
 		}
+		f.expect(fmt.Sprint("after ", hangs), "digitalis", "", false, 0)
 	}
-	for _, step := range []string{"first", "after a verified boot", "again"} {
+	for range 3 {
 		f.hang()
-		google(step, false)
-		if _, _, err := f.boot(false); err != nil {
-			t.Fatal(err)
-		}
-		f.expect(step, "digitalis", "", false, 0)
 	}
-	for n := 1; n <= 3; n++ {
-		f.hang()
-		google(fmt.Sprint("in a row ", n), n == 3)
+	if _, ab, err := f.boot(false); err != nil || ab.nextRestart || f.guest.starting || len(f.warns) != 1 {
+		t.Fatal(err, ab, f.guest.starting, f.warns)
+	}
+	if s := f.record(); s.Actual != "google" || s.Reason != "boot_unfinished" || !s.Fallback || s.Failed == nil {
+		t.Fatalf("%+v", s)
 	}
 	if p, _, err := f.boot(false); err != nil || p.Digest() != "" {
 		t.Fatal("tried a component that hangs every boot:", err)
@@ -707,7 +813,125 @@ func TestTranslatorCutShort(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.hang()
-	google("chosen again", false)
+	if _, _, err := f.boot(false); err != nil {
+		t.Fatal(err)
+	}
+	f.expect("chosen again", "digitalis", "", false, 0)
+}
+
+// Android that does not come up in time speaks against Digitalis: each such boot is followed by one on Google. So is
+// any unfinished boot when the guest program does not clear the marker.
+func TestTranslatorCutShortKeepsGoogle(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		f := newTranslatorFixture(t)
+		packDigitalis(t, f.m, "2.0.0")
+		f.guest.late = late
+		_, _, _ = f.boot(false)
+		for n := 1; n <= 3; n++ {
+			f.hang()
+			if !late {
+				f.m.ksuService().TranslatorTimedOut(f.in)
+			}
+			_, ab, err := f.boot(false)
+			if err != nil || ab.nextRestart || f.guest.starting || len(f.warns) != 1 {
+				t.Fatal(late, n, err, ab.nextRestart, f.guest.starting, f.warns)
+			}
+			if s := f.record(); s.Actual != "google" || s.Reason != "boot_unfinished" || !s.Fallback || (s.Failed != nil) != (n == 3) {
+				t.Fatalf("%t %d: %+v", late, n, s)
+			}
+		}
+		if p, _, err := f.boot(false); err != nil || p.Digest() != "" {
+			t.Fatal(late, "tried a component that hangs every boot:", err)
+		}
+		v := "auto"
+		if _, err := f.m.Update(t.Context(), f.in.Index, UpdateRequest{NextTranslator: &v}); err != nil {
+			t.Fatal(err)
+		}
+		f.hang()
+		if !late {
+			f.m.ksuService().TranslatorTimedOut(f.in)
+		}
+		for _, actual := range []string{"google", "digitalis"} {
+			if _, _, err := f.boot(false); err != nil || f.record().Actual != actual {
+				t.Fatal(late, err, f.record())
+			}
+		}
+	}
+}
+
+// The try reaches the engine's command line, unless the guest program is switched off.
+func TestLaunchTriesDigitalisAgain(t *testing.T) {
+	f := newTranslatorFixture(t)
+	packDigitalis(t, f.m, "2.0.0")
+	withVar(t, &launchRamdisk, func(*Manager, string) (string, error) { return "ksu.img", nil })
+	for _, control := range []string{"on", "off"} {
+		settings := f.m.bootSettings(f.in)
+		settings.NextControl = control
+		p := f.m.ksuService().PlanTranslator(f.in, &settings, false, false)
+		plan, err := f.m.launchPlanFor(context.WithValue(t.Context(), translatorPlanKey{}, p), f.in, settings, 3072, false)
+		if errs.CodeOf(err) == errs.Busy {
+			t.Skipf("test ports in use: %v", err)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		line := strings.Join(plan.args, " ")
+		if !strings.Contains(line, p.Digest()) || strings.Contains(line, guestctl.DigitalisTryArg) != (control == "on") {
+			t.Errorf("next_control %s: %s", control, line)
+		}
+	}
+}
+
+// A start that waits in vain for Android records it, so the next one runs Google.
+func TestStartRecordsTranslatorTimeout(t *testing.T) {
+	f := newTranslatorFixture(t)
+	packDigitalis(t, f.m, "2.0.0")
+	t.Setenv(fakeAdbEnv, "") // else the processes below are adb clients and end at once
+	launcher, _ := startSleeper(t)
+	q, _ := startSleeper(t)
+	launched := false
+	withVar(t, &startFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, launched, nil })
+	withVar(t, &waitBootFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, true, nil })
+	withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) { return false, true })
+	withVar(t, &spawnBootProcess, func(exe string, _ []string, _ host.StartOptions) (host.Process, error) {
+		if exe == launcherExe(f.m.Root, engine.Next) {
+			launched = true
+			return launcher, nil
+		}
+		return host.Process{}, nil
+	})
+	try := ""
+	withVar(t, &startPrepareLaunch, func(m *Manager, ctx context.Context, in *avd.Instance, _ instsettings.Settings, _ bool, _ ...string) (*launchPlan, error) {
+		try = m.ksuService().TranslatorTry(in, translatorPlanOf(ctx))
+		return &launchPlan{engine: engine.Next, args: []string{"-no-window"}, logPath: filepath.Join(m.Root.LogsDir(), "launch.log")}, nil
+	})
+	if _, err := f.m.Start(t.Context(), f.in.Index, StartOptions{NoBridge: true, Timeout: time.Second}); errs.CodeOf(err) != errs.Timeout {
+		t.Fatal(err)
+	}
+	settings := f.m.bootSettings(f.in)
+	plan := f.m.ksuService().PlanTranslator(f.in, &settings, false, false)
+	if try == "" || plan.Digest() == "" || f.m.ksuService().TranslatorTry(f.in, plan) != "" {
+		t.Fatalf("first %q, then %q", try, f.m.ksuService().TranslatorTry(f.in, plan))
+	}
+}
+
+// Without the record nothing counts the tries: the guest's marker stays in force.
+func TestTranslatorTryNeedsRecord(t *testing.T) {
+	f := newTranslatorFixture(t)
+	packDigitalis(t, f.m, "2.0.0")
+	settings := f.m.bootSettings(f.in)
+	plan := f.m.ksuService().PlanTranslator(f.in, &settings, false, false)
+	if f.m.ksuService().TranslatorTry(f.in, plan) == "" {
+		t.Fatal("no try")
+	}
+	path := filepath.Join(f.in.Dir, "modavd-translator.json")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(path, "in the way"), "")
+	if try := f.m.ksuService().TranslatorTry(f.in, plan); try != "" {
+		t.Fatal(try)
+	}
 }
 
 // One unfinished boot counts once, however many starts take over the boot after it.
@@ -718,11 +942,11 @@ func TestTranslatorCutShortTakenOver(t *testing.T) {
 		f.set(fmt.Sprintf("next_translator = %q", set))
 		_, _, _ = f.boot(false)
 		_, _, _ = f.boot(false)
+		f.guest.late = true
 		f.hang()
 		settings := f.m.bootSettings(f.in)
 		plan := f.m.ksuService().PlanTranslator(f.in, &settings, false, false)
-		f.guest.boot(plan.Digest(), plan.PreviousDigest())
-		f.m.ksuService().TranslatorLaunched(f.in, plan)
+		f.launch(plan)
 		for n := 1; n <= 4; n++ {
 			got, err := f.m.setupTranslator(context.WithValue(t.Context(), translatorPlanKey{}, plan), f.in, setupOwed, false, &progressor{})
 			if err != nil || got.Restart || f.guest.starting || f.record().Failed != nil {
@@ -762,9 +986,8 @@ func TestTranslatorCutShortTwiceInOneStart(t *testing.T) {
 		settings := f.m.bootSettings(f.in)
 		plan := f.m.ksuService().PlanTranslator(f.in, &settings, false, opt.translatorGoogle)
 		plan.Restarted = opt.nextRestarted
-		f.guest.boot(plan.Digest(), plan.PreviousDigest())
-		f.m.ksuService().TranslatorLaunched(f.in, plan)
-		f.guest.boot(plan.Digest(), plan.PreviousDigest())
+		f.launch(plan)
+		f.guest.boot(plan.Digest(), plan.PreviousDigest(), f.guest.tried)
 		ab, err := f.m.afterBoot(context.WithValue(ctx, translatorPlanKey{}, plan), f.in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
 		return &StartResult{Launched: true, qemu: current, nextRestart: ab.nextRestart, translatorFallback: ab.translatorFallback}, err
 	})
@@ -774,27 +997,52 @@ func TestTranslatorCutShortTwiceInOneStart(t *testing.T) {
 	}
 }
 
-// Managers up to 1.11.0 left instances on Google for good after one canceled start.
-func TestTranslatorCutShortOldRecord(t *testing.T) {
+// Older managers left instances on Google for good after a single miss.
+func TestTranslatorOldRecord(t *testing.T) {
 	f := newTranslatorFixture(t)
 	digest := packDigitalis(t, f.m, "2.0.0")
 	_, _, _ = f.boot(false)
-	for _, reason := range []string{"mount_failed", "boot_unfinished"} {
+	for _, reason := range []string{"image_unsupported", "mount_failed", "verify_failed", "boot_unfinished"} {
 		writeTestFile(t, filepath.Join(f.in.Dir, "modavd-translator.json"),
 			fmt.Sprintf(`{"actual":"google","fallback":true,"reason":%q,"failed":{"component":%q,"reason":%q}}`, reason, digest, reason))
-		if p, _, err := f.boot(false); err != nil || (p.Digest() != "") != (reason == "boot_unfinished") {
+		if p, _, err := f.boot(false); err != nil || (p.Digest() == "") != (reason == "image_unsupported") {
 			t.Fatal(reason, err, p.Digest())
 		}
 	}
 	f.expect("old record", "digitalis", "", false, 0)
 }
 
-// Pinned, Digitalis is back in the same start; only a component that keeps hanging fails it.
+// Pinned, Digitalis runs in every boot; only a component that keeps hanging fails a start.
 func TestTranslatorCutShortExplicit(t *testing.T) {
 	f := newTranslatorFixture(t)
 	packDigitalis(t, f.m, "2.0.0")
 	f.set(`next_translator = "digitalis"`)
 	_, _, _ = f.boot(false)
+	for _, hangs := range []int{1, 2} {
+		for range hangs {
+			f.hang()
+			f.m.ksuService().TranslatorTimedOut(f.in)
+		}
+		if _, ab, err := f.boot(false); err != nil || ab.nextRestart {
+			t.Fatal(hangs, err, ab)
+		}
+		f.expect(fmt.Sprint("after ", hangs), "digitalis", "", false, 0)
+	}
+	for n := 1; n <= 4; n++ {
+		f.hang()
+		if n < 3 {
+			continue
+		}
+		if _, ab, err := f.boot(false); errs.CodeOf(err) != errs.LaunchFailed || ab.nextRestart || f.guest.starting || f.record().Failed != nil {
+			t.Fatal(n, err, ab.nextRestart, f.guest.starting)
+		}
+	}
+	if _, _, err := f.boot(false); err != nil {
+		t.Fatal(err)
+	}
+	f.expect("tried again", "digitalis", "", false, 0)
+	// The guest program did not clear the marker: Digitalis is back in the same start.
+	f.guest.late = true
 	f.hang()
 	if _, ab, err := f.boot(false); err != nil || !ab.nextRestart || ab.translatorFallback || f.guest.starting || len(f.warns) != 0 {
 		t.Fatal(err, ab, f.warns)
@@ -803,17 +1051,6 @@ func TestTranslatorCutShortExplicit(t *testing.T) {
 		t.Fatal(err, ab)
 	}
 	f.expect("restarted", "digitalis", "", false, 0)
-	for n := 1; n <= 4; n++ {
-		f.hang()
-		_, ab, err := f.boot(false)
-		if gaveUp := errs.CodeOf(err) == errs.LaunchFailed; gaveUp != (n >= 3) || ab.nextRestart == gaveUp || f.guest.starting || f.record().Failed != nil {
-			t.Fatal(n, err, ab.nextRestart, f.guest.starting)
-		}
-	}
-	if _, _, err := f.boot(false); err != nil {
-		t.Fatal(err)
-	}
-	f.expect("tried again", "digitalis", "", false, 0)
 }
 
 // Choosing again is the way to retry the same files.
@@ -822,7 +1059,9 @@ func TestTranslatorSetAgainRetries(t *testing.T) {
 	packDigitalis(t, f.m, "2.0.0")
 	_, _, _ = f.boot(false)
 	f.guest.outcome = "failed mount-lib64"
-	_, _, _ = f.boot(false)
+	for range 3 {
+		_, _, _ = f.boot(false)
+	}
 	if p, _, _ := f.boot(false); p.Digest() != "" {
 		t.Fatal("tried again by itself")
 	}
@@ -930,12 +1169,12 @@ func TestTranslatorTakeOver(t *testing.T) {
 	}
 	_, _, _ = f.boot(false)
 	f.guest.outcome = "verify"
-	f.guest.boot(digest, "")
+	f.guest.boot(digest, "", "")
 	before := f.guest.count("")
 	if got := run(setupAdopted); got.Restart || f.guest.count("") != before || f.record().Failed != nil {
 		t.Fatal("an ordinary take-over asked the guest")
 	}
-	if got := run(setupOwed); got.Restart || f.record().Failed == nil {
+	if got := run(setupOwed); got.Restart || f.record().Reason != "verify_failed" {
 		t.Fatal("restarted, or did not record the failure for the next cold boot")
 	}
 }

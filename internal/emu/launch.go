@@ -273,6 +273,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	var dir, socket string
 	var work guestctl.WorkPlan
 	if modules && ramdisk != "" && spec.Process == engine.WindowsNextProcess && settings.NextControl == "on" {
+		o.NextDigitalisTry = m.ksuService().TranslatorTry(inst, translator)
 		var err error
 		if socket, err = guestctl.Prepare(m.Root.Dir, i); err != nil {
 			m.Log.Infof("实例 %d 这次开机没有不经 adb 的关机通道: %v", i, err)

@@ -127,6 +127,12 @@ func Dial(ctx context.Context, path string) (*Conn, error) {
 	return &Conn{conn: conn, r: bufio.NewReaderSize(conn, 4*maxLine)}, nil
 }
 
+func newID() string {
+	var raw [idLen / 2]byte
+	rand.Read(raw[:])
+	return hex.EncodeToString(raw[:])
+}
+
 // Call sends verb and waits for the answer, all within timeout. An answer that comes later does no harm.
 func (c *Conn) Call(ctx context.Context, verb string, timeout time.Duration) (Reply, error) {
 	if c.done != nil {
@@ -135,9 +141,7 @@ func (c *Conn) Call(ctx context.Context, verb string, timeout time.Duration) (Re
 	c.conn.SetDeadline(time.Now().Add(timeout))
 	stop := context.AfterFunc(ctx, func() { c.conn.SetDeadline(time.Now()) })
 	defer stop()
-	var raw [idLen / 2]byte
-	rand.Read(raw[:])
-	c.id = hex.EncodeToString(raw[:])
+	c.id = newID()
 	if _, err := fmt.Fprintf(c.conn, "%s %s\n", verb, c.id); err != nil {
 		return nil, err
 	}

@@ -239,6 +239,9 @@ func TestPlayDigitalisProbe(t *testing.T) {
 				}
 				return adb.Result{Code: tc.code, Out: playTestProbe(d, tc.edit)}
 			}}
+			if tc.want.Root {
+				tc.want.Boot = playTestBoot
+			}
 			got, err := d.Probe(g, nil)
 			if (err == nil) != tc.ok || tc.ok && got != tc.want {
 				t.Fatalf("got %+v, %v; want %+v", got, err, tc.want)

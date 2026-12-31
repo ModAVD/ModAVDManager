@@ -705,6 +705,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			m.removeSetupMarker(i)
 			return launchedResult(res), errBootClosing
 		default:
+			if errs.CodeOf(err) == errs.Timeout {
+				modules.TranslatorTimedOut(inst)
+			}
 			return launchedResult(res), m.startFailure(ctx, i, owed(err), string(StatusStarting))
 		}
 	}

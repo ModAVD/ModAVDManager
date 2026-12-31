@@ -24,6 +24,7 @@ import (
 	"modavd/internal/emu/contract"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/guestctl"
 	"modavd/internal/instsettings"
 )
 
@@ -45,6 +46,7 @@ const (
 	whyInstall     = "install_failed"
 	whyInterrupted = "boot_unfinished"
 	whyMount       = "mount_failed"
+	whyDamaged     = "files_damaged"
 	whyImage       = "image_unsupported"
 	whyVerify      = "verify_failed"
 	whyConflict    = "conflict"
@@ -72,6 +74,8 @@ func translatorReasonText(reason string) string {
 		return "上次用 Digitalis 没有开完机"
 	case whyMount:
 		return "Digitalis 转译组件未能加载"
+	case whyDamaged:
+		return "实例里的 Digitalis 文件损坏"
 	case whyImage:
 		return "Digitalis 不支持当前系统镜像"
 	case whyVerify:
@@ -166,24 +170,42 @@ type translatorState struct {
 	TranslatorStatus
 	Verified *verifiedDigitalis `json:"verified,omitempty"`
 	Failed   *translatorFailure `json:"failed,omitempty"`
-	// CutShort counts the boots with one component that never finished, since the last one that checked out.
-	CutShort *translatorCutShort `json:"cut_short,omitempty"`
+	// Misses counts the boots in a row with one component that never finished or did not get it to work. The key is from
+	// manager 1.12.0, which counted only the first kind.
+	Misses *translatorMisses `json:"cut_short,omitempty"`
+	// Launched is the last launch that asked for Digitalis, until its boot is known to have finished.
+	Launched *translatorLaunch `json:"launched,omitempty"`
 	// Module and Stages count the cold boots that staged the same module without it ever becoming active.
 	Module string `json:"module,omitempty"`
 	Stages int    `json:"stages,omitempty"`
 }
 
-type translatorCutShort struct {
+type translatorMisses struct {
 	Component string `json:"component"`
 	Boots     int    `json:"boots"`
+	LastBoot  string `json:"last_boot,omitempty"` // the guest's ID of the last one that finished, to count it once
+}
+
+// of returns the count for component, zero when it is another one's.
+func (n *translatorMisses) of(component string) translatorMisses {
+	if n == nil || n.Component != component {
+		return translatorMisses{Component: component}
+	}
+	return *n
+}
+
+type translatorLaunch struct {
+	Component string `json:"component"`
+	Counted   bool   `json:"counted,omitempty"`   // it has counted the unfinished boot before it
+	TimedOut  bool   `json:"timed_out,omitempty"` // Android was not up within the start's limit
 }
 
 const (
 	translatorStateName = "modavd-translator.json"
 	translatorMaxStages = 3
-	// The guest's marker of an unfinished boot looks the same whether Digitalis hung it, the user stopped the
-	// instance or the power went. So one is no failure yet; this many in a row are.
-	translatorMaxCutShort = 3
+	// An unfinished boot looks the same in the guest whether Digitalis hung it, the user stopped the instance or the
+	// power went, and a mount can fail once. So one is no failure yet; this many in a row are.
+	translatorMaxMisses = 3
 )
 
 var errTranslatorStages = errors.New("the Digitalis module was staged repeatedly without becoming active")
@@ -224,9 +246,12 @@ func readTranslatorState(dir string) translatorState {
 	} else if s.Actual == translatorDigitalis && s.Reason == "" && !s.Fallback {
 		s.Verified = legacyDigitalis(s.Version)
 	}
-	// Up to manager 1.11.0 a single unfinished boot, a canceled one included, ruled the component out for good.
-	if s.Failed != nil && s.Failed.Reason == whyInterrupted && s.CutShort == nil {
-		s.CutShort, s.Failed = &translatorCutShort{Component: s.Failed.Component, Boots: 1}, nil
+	// A single miss ruled the component out for good: an unfinished boot up to manager 1.11.0, the others up to 1.12.0.
+	if s.Failed != nil && s.Misses == nil {
+		switch s.Failed.Reason {
+		case whyInterrupted, whyMount, whyVerify:
+			s.Misses, s.Failed = &translatorMisses{Component: s.Failed.Component, Boots: 1}, nil
+		}
 	}
 	// These go into problem reports: nothing but our own short words.
 	s.Version, s.Reason, s.Detail = translatorWord(s.Version), translatorWord(s.Reason), translatorWord(s.Detail)
@@ -293,8 +318,10 @@ func (m Service) SetNextTranslator(in *avd.Instance, value string) error {
 	if !WindowsTranslator(in) {
 		return nil
 	}
-	if s := readTranslatorState(in.Dir); s.Failed != nil || s.CutShort != nil || s.Stages != 0 {
-		return m.editTranslatorState(in, func(s *translatorState) { s.Failed, s.CutShort, s.Module, s.Stages = nil, nil, "", 0 })
+	if s := readTranslatorState(in.Dir); s.Failed != nil || s.Misses != nil || s.Launched != nil || s.Stages != 0 {
+		return m.editTranslatorState(in, func(s *translatorState) {
+			s.Failed, s.Misses, s.Launched, s.Module, s.Stages = nil, nil, nil, "", 0
+		})
 	}
 	return nil
 }
@@ -399,14 +426,57 @@ func (m Service) planPlayTranslator(in *avd.Instance, s *instsettings.Settings, 
 	return t
 }
 
-// TranslatorLaunched drops the previous boot's answer: until this one is
-// checked nobody knows what it runs.
-func (m Service) TranslatorLaunched(in *avd.Instance, t *TranslatorPlan) {
-	if t != nil {
-		if t.component != nil {
-			m.warnCustomDigitalis(in.Index, &t.component.digitalisBundle)
+// TranslatorTry is the boot argument with which this launch runs Digitalis although the boot before it never finished.
+// "" leaves that to the marker in the guest, which keeps one boot on Google: after a boot that Android did not get
+// through in time, and after translatorMaxMisses in a row.
+func (m Service) TranslatorTry(in *avd.Instance, t *TranslatorPlan) string {
+	if t == nil || t.component == nil {
+		return ""
+	}
+	s := readTranslatorState(in.Dir)
+	boots := s.Misses.of(t.component.Digest).Boots
+	if last := s.Launched; last != nil && last.Component == t.component.Digest {
+		if boots++; last.TimedOut && !t.explicit {
+			return ""
 		}
-		m.saveTranslatorStatus(in, TranslatorStatus{Actual: translatorUnknown})
+	}
+	// Without the record nothing would count the tries, and they could go on forever.
+	if boots >= translatorMaxMisses || m.editTranslatorState(in, func(*translatorState) {}) != nil {
+		return ""
+	}
+	return guestctl.DigitalisTry()
+}
+
+// TranslatorLaunched drops the previous boot's answer: until this one is
+// checked nobody knows what it runs. It counts the boot before when that one
+// never finished.
+func (m Service) TranslatorLaunched(in *avd.Instance, t *TranslatorPlan) {
+	if t == nil {
+		return
+	}
+	if t.component != nil {
+		m.warnCustomDigitalis(in.Index, &t.component.digitalisBundle)
+	}
+	_ = m.editTranslatorState(in, func(s *translatorState) {
+		s.TranslatorStatus = TranslatorStatus{Actual: translatorUnknown}
+		if t.component == nil {
+			return
+		}
+		launch := translatorLaunch{Component: t.component.Digest}
+		if last := s.Launched; last != nil && last.Component == launch.Component {
+			misses := s.Misses.of(launch.Component)
+			misses.Boots++
+			s.Misses, launch.Counted = &misses, true
+		}
+		s.Launched = &launch
+	})
+}
+
+// TranslatorTimedOut records that Android was not up in time. Unlike a boot that somebody ended, this one speaks
+// against Digitalis: the next boot runs Google.
+func (m Service) TranslatorTimedOut(in *avd.Instance) {
+	if s := readTranslatorState(in.Dir); s.Launched != nil {
+		_ = m.editTranslatorState(in, func(s *translatorState) { s.Launched.TimedOut = true })
 	}
 }
 
@@ -446,8 +516,17 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 	if cerr := contract.CtxErr(ctx); cerr != nil {
 		return boot, cerr
 	}
+	// Android is up, so this boot has finished. settle records what it ran.
+	settle := func(status TranslatorStatus, edit func(*translatorState)) (recorded bool) {
+		return m.editTranslatorState(in, func(s *translatorState) {
+			s.TranslatorStatus, s.Launched = status, nil
+			if edit != nil {
+				edit(s)
+			}
+		}) == nil
+	}
 	if err != nil {
-		m.saveTranslatorStatus(in, TranslatorStatus{Actual: translatorUnknown, Reason: whyUnconfirmed})
+		settle(TranslatorStatus{Actual: translatorUnknown, Reason: whyUnconfirmed}, nil)
 		m.Log.Warnf("实例 %d 没能核对转译层，下次开机再核对：%v", i, err)
 		if errs.OutputOf(err) != "" {
 			m.Log.Infof("%s", errs.LogText(err))
@@ -464,21 +543,31 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 		status.Actual, status.Version = translatorDigitalis, running.Version
 	}
 
-	var counted *translatorCutShort // set once this boot is known to follow an unfinished one
-	// fail ends this boot's attempt. sticky: this component is not tried again by itself.
-	fail := func(reason, detail string, sticky bool) (TranslatorBoot, error) {
+	before := readTranslatorState(in.Dir)
+	// miss counts this boot, but only once however many starts look at it.
+	miss := func() *translatorMisses {
+		misses := before.Misses.of(running.Digest)
+		if misses.LastBoot != state.Boot {
+			misses.Boots++
+			misses.LastBoot = state.Boot
+		}
+		return &misses
+	}
+	// fail ends this boot's attempt. misses: counts against the component, which is not tried again by itself once there
+	// are too many. giveUp: not tried again at all.
+	fail := func(reason, detail string, misses *translatorMisses, giveUp bool) (TranslatorBoot, error) {
 		status.Reason, status.Detail, status.Fallback = reason, translatorWord(detail), status.Actual == translatorGoogle
+		giveUp = giveUp || misses != nil && misses.Boots >= translatorMaxMisses
 		// Going back needs a cold boot only when Digitalis is what runs.
 		leave := state.Selected() && launched && !t.explicit
-		recorded := m.editTranslatorState(in, func(s *translatorState) {
-			s.TranslatorStatus = status
-			if counted != nil {
-				s.CutShort = counted
+		recorded := settle(status, func(s *translatorState) {
+			if misses != nil {
+				s.Misses = misses
 			}
-			if sticky && (!t.explicit || state.Previous) {
+			if giveUp && (!t.explicit || state.Previous) {
 				s.Failed = &translatorFailure{Component: running.Digest, Reason: reason, Detail: status.Detail, At: time.Now().Format(time.RFC3339)}
 			}
-		}) == nil
+		})
 		// The guest's own marker is the only guard left when the record could not be written.
 		if state.Starting && (recorded || t.explicit) {
 			ClearStarting(g)
@@ -490,41 +579,35 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 			}
 			return boot, errs.Newf(errs.LaunchFailed, "实例 %d 未能使用 Digitalis：%s", i, status.why()).WithAdvice(advice)
 		}
-		switch {
-		case leave:
+		if leave {
 			boot = TranslatorBoot{Restart: true, Fallback: true, TraceReason: "translator-fallback"}
+		}
+		switch {
+		case leave && giveUp:
 			m.Log.Warnf("实例 %d：%s，重启后改用 Google 转译；这份组件不再自动重试", i, status.why())
-		case state.Selected():
+		case leave:
+			m.Log.Warnf("实例 %d：%s，重启后这次改用 Google 转译，下次冷启动再试 Digitalis", i, status.why())
+		case state.Selected() && giveUp:
 			m.Log.Warnf("实例 %d：%s，下次冷启动改用 Google 转译；这份组件不再自动重试", i, status.why())
-		case sticky:
+		case state.Selected():
+			m.Log.Warnf("实例 %d：%s，下次冷启动再试", i, status.why())
+		case giveUp:
 			m.Log.Warnf("实例 %d 改用 Google 转译：%s；这份组件不再自动重试", i, status.why())
+		case misses != nil:
+			m.Log.Warnf("实例 %d 本次使用 Google 转译：%s，下次冷启动再试 Digitalis", i, status.why())
 		default:
 			m.Log.Warnf("实例 %d 本次使用 Google 转译：%s", i, status.why())
 		}
 		return boot, nil
 	}
 
-	// cutShort handles a boot on Google because the one before never finished. Digitalis is back at the next cold
-	// boot, which a pinned choice gets at once.
-	cutShort := func() (TranslatorBoot, error) {
-		counted = &translatorCutShort{Component: running.Digest, Boots: 1}
-		if before := readTranslatorState(in.Dir).CutShort; before != nil && before.Component == running.Digest {
-			counted.Boots = before.Boots
-			// Without the marker this boot has been counted already: another start took the same boot over.
-			if state.Starting {
-				counted.Boots++
-			}
-		}
-		status.Reason, status.Fallback = whyInterrupted, true
-		recorded := m.editTranslatorState(in, func(s *translatorState) { s.TranslatorStatus, s.CutShort = status, counted }) == nil
-		// Uncounted, or with the marker still there, another try could go on forever.
-		if counted.Boots >= translatorMaxCutShort || !recorded || !ClearStarting(g) {
-			return fail(whyInterrupted, "", counted.Boots >= translatorMaxCutShort)
-		}
+	// comeBack ends a boot on Google after which Digitalis works again as far as anyone knows. It is back at the next
+	// cold boot, which a pinned choice gets at once.
+	comeBack := func() (TranslatorBoot, error) {
 		if launched && (t.explicit || setup.Restarting) {
 			if !setup.Restarting {
 				if t.Restarted {
-					return fail(whyInterrupted, "", false)
+					return fail(status.Reason, "", nil, false)
 				}
 				boot = TranslatorBoot{Restart: true, TraceReason: "translator-switch"}
 			}
@@ -535,20 +618,36 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 		return boot, nil
 	}
 
+	// cutShort handles a boot on Google because the one before never finished.
+	cutShort := func() (TranslatorBoot, error) {
+		misses := before.Misses.of(running.Digest)
+		// The launch has counted the boot before it. If there was none to count, Digitalis brought Android down in this
+		// very launch and the guest started again by itself.
+		if before.Launched == nil || !before.Launched.Counted || misses.Boots == 0 {
+			misses = *miss()
+		}
+		misses.LastBoot = state.Boot
+		status.Reason, status.Fallback = whyInterrupted, true
+		recorded := settle(status, func(s *translatorState) { s.Misses = &misses })
+		// Uncounted, or with the marker still there, another try could go on forever.
+		if misses.Boots >= translatorMaxMisses || !recorded || !ClearStarting(g) {
+			return fail(whyInterrupted, "", &misses, false)
+		}
+		return comeBack()
+	}
 	// stage puts the module in place for the next cold boot, a few times at most when it never gets there.
 	stage := func() error {
 		if state.Staged || !launched {
 			return nil
 		}
-		id := d.ID()
-		before := readTranslatorState(in.Dir)
+		id, stages := d.ID(), before.Stages
 		if before.Module != id {
-			before.Stages = 0
+			stages = 0
 		}
-		if before.Stages >= translatorMaxStages {
+		if stages >= translatorMaxStages {
 			return errTranslatorStages
 		}
-		_ = m.editTranslatorState(in, func(s *translatorState) { s.Module, s.Stages = id, before.Stages+1 })
+		_ = m.editTranslatorState(in, func(s *translatorState) { s.Module, s.Stages = id, stages+1 })
 		prog.NeedReady()
 		prog.Emit("ksu-install", fmt.Sprintf("实例 %d：安装 Digitalis 转译层", i), 620)
 		daemon, err := m.bootstrapDaemon(state.Root)
@@ -565,8 +664,25 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 		}
 		return err
 	}
+	// damaged handles files in the guest that are not the component's any more: they are installed again.
+	damaged := func() (TranslatorBoot, error) {
+		misses := miss()
+		if misses.Boots >= translatorMaxMisses {
+			return fail(whyDamaged, "", misses, false)
+		}
+		err := stage()
+		if cerr := contract.CtxErr(ctx); cerr != nil {
+			return boot, cerr
+		}
+		if err != nil || !launched && !state.Staged {
+			return fail(whyDamaged, "", misses, err == errTranslatorStages)
+		}
+		status.Reason, status.Fallback = whyDamaged, true
+		settle(status, func(s *translatorState) { s.Misses = misses })
+		return comeBack()
+	}
 	if state.Disabled {
-		return fail(whyDisabled, "", false)
+		return fail(whyDisabled, "", nil, false)
 	}
 	// Stage a replacement even if the old component failed. A working
 	// translator can keep running for this boot if staging fails.
@@ -590,8 +706,8 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 				status.Reason = whyPending
 			}
 		}
-		_ = m.editTranslatorState(in, func(s *translatorState) {
-			s.TranslatorStatus, s.Verified, s.Failed, s.CutShort = status, running, nil, nil
+		settle(status, func(s *translatorState) {
+			s.Verified, s.Failed, s.Misses = running, nil, nil
 			if state.Current {
 				s.Module, s.Stages = "", 0
 			}
@@ -599,13 +715,14 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 		m.Log.Infof("实例 %d 的转译层：%s", i, status.Text())
 		return boot, nil
 	case state.Selected():
-		return fail(whyVerify, "", true)
+		// The component that replaces the previous one is in place or on its way, so that one gets no second try.
+		return fail(whyVerify, "", miss(), state.Previous)
 	case !state.Current && !state.Previous:
 		if stageErr != nil {
-			return fail(whyInstall, "", stageErr == errTranslatorStages)
+			return fail(whyInstall, "", nil, stageErr == errTranslatorStages)
 		}
 		status.Reason = whyPending
-		m.saveTranslatorStatus(in, status)
+		settle(status, nil)
 		if t.explicit && launched && !setup.Restarting {
 			boot = TranslatorBoot{Restart: true, TraceReason: "translator-switch"}
 		}
@@ -614,14 +731,15 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 	case word == "interrupted":
 		return cutShort()
 	case word == "conflict":
-		return fail(whyConflict, detail, false)
+		return fail(whyConflict, detail, nil, false)
 	case word == "unsupported":
-		return fail(whyImage, detail, true)
+		return fail(whyImage, detail, nil, true)
+	case detail == "payload" && !state.Previous:
+		return damaged()
+	case detail == "" && !state.Requested:
+		return fail(whyMount, "not requested", nil, false) // says nothing about the component
 	}
-	if detail == "" && !state.Requested {
-		detail = "not requested"
-	}
-	return fail(whyMount, detail, true)
+	return fail(whyMount, detail, miss(), state.Previous)
 }
 
 // RecordTranslator writes down a boot that did not ask for Digitalis, from

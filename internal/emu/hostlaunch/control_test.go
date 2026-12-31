@@ -63,3 +63,30 @@ func TestNextWorkArg(t *testing.T) {
 		}
 	}
 }
+
+func TestDigitalisTryArg(t *testing.T) {
+	try := guestctl.DigitalisTry()
+	full := ArgsOptions{NextPlay: true, NextRamdisk: "ksu.img", NextDigitalis: strings.Repeat("a", 64), NextDigitalisTry: try, GPUMode: "host"}
+	google, stock := full, full
+	google.NextDigitalis, stock.NextRamdisk = "", ""
+	for _, c := range []struct {
+		name    string
+		process engine.ProcessModel
+		o       ArgsOptions
+		want    bool
+	}{
+		{"Windows", engine.WindowsNextProcess, full, true},
+		{"Google", engine.WindowsNextProcess, google, false},
+		{"stock ramdisk", engine.WindowsNextProcess, stock, false},
+		{"Linux", engine.LinuxNextProcess, full, false},
+	} {
+		args, err := nextArgsFor(c.process, "mas_4", 20020, 4096, c.o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := slices.Index(args, "-append")
+		if got := at >= 0 && slices.Contains(strings.Fields(args[at+1]), try); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
