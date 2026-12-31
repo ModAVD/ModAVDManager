@@ -41,8 +41,9 @@ type infoView struct {
 	HostGPUSupported   bool         `json:"host_gpu_supported,omitempty"`
 	GameSessions       bool         `json:"game_sessions,omitempty"`
 	InstallNewPackage  bool         `json:"install_new_package,omitempty"`
-	APKDialog          bool         `json:"apk_dialog,omitempty"` // POST …/install/pick works here
-	WindowStart        bool         `json:"window_start"`         // a start without headless opens a window now
+	APKDialog          bool         `json:"apk_dialog,omitempty"`       // POST …/install/pick works here
+	WindowStart        bool         `json:"window_start"`               // a start without headless opens a window now
+	DesktopShortcut    bool         `json:"desktop_shortcut,omitempty"` // POST …/shortcut works here
 }
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +62,7 @@ func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
 		InstallNewPackage:  true,
 		APKDialog:          apkDialog,
 		WindowStart:        emu.WindowStartReady(s.root, sessions),
+		DesktopShortcut:    s.shortcuts,
 	})
 }
 

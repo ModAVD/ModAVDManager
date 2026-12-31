@@ -293,6 +293,7 @@ Info.api_version number
 Info.apk_dialog? bool
 Info.bug_report_supported bool
 Info.custom_resolution bool
+Info.desktop_shortcut? bool
 Info.game_sessions? bool
 Info.host_gpu_supported? bool
 Info.install_new_package? bool

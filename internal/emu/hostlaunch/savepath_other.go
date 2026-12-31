@@ -13,6 +13,9 @@ func PicturesDir() (string, string) { return homeDir("Pictures") }
 // DownloadsDir is ~/Downloads, found the same way: where a browser saves the files the page exports.
 func DownloadsDir() (string, string) { return homeDir("Downloads") }
 
+// DesktopDir is ~/Desktop, found the same way.
+func DesktopDir() (string, string) { return homeDir("Desktop") }
+
 func homeDir(name string) (string, string) {
 	home, err := os.UserHomeDir()
 	if err != nil {

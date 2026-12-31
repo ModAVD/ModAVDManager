@@ -11,6 +11,7 @@ const { initDrop } = await import('../internal/ui/web/js/drop.js');
 const A = await import('../internal/ui/web/js/actions.js');
 const { maybeShowClassicHint } = await import('../internal/ui/web/js/classic-hint.js');
 const { draftOf } = await import('../internal/ui/web/js/edits.js');
+const { dropReceipt } = await import('../internal/ui/web/js/notices.js');
 
 // files are no JSON, and a request that is given up ends
 const plain = globalThis.fetch;
@@ -181,6 +182,26 @@ test('where Windows can ask for the file, it does; the task begins when one was 
   await settle();
   assert.deepEqual([text('.task-head b'), text('.task-line')], ['正在安装「game.apk」', '安装']);
   assert.deepEqual(files, []);
+});
+
+test('发送到桌面: offered where the computer has it, asked for also while the instance is off, and what came of it', async () => {
+  const sends = () => all('.app-send').map((x) => x.getAttribute('aria-label'));
+  for (const [host, shown] of Object.entries({ older: false, linux: false, macos: false, windows: true })) {
+    S.info = p.HOSTS[host].info;
+    await show(next(1));
+    await has(1, APPS);
+    await go(1, 'apps');
+    assert.equal(sends().length > 0, shown, host);
+  }
+  assert.deepEqual(sends(), ['示例一，发送到桌面', '示例二，发送到桌面']);
+  server.answer['POST /api/instances/1/shortcut'] = { name: '示例二 - 实例 1' };
+  server.sent.length = 0;
+  await click(button('示例二，发送到桌面'));
+  assert.deepEqual([posts(), said()], [[['/api/instances/1/shortcut', { app: 'com.example.two' }]], '已将「示例二 - 实例 1」发送到桌面']);
+  for (const x of p.receipts()) dropReceipt(Number(x.key.slice(4)));
+  server.refuse['POST /api/instances/1/shortcut'] = { status: 500, code: 'internal', message: '无法发送到桌面', advice: '请检查磁盘剩余空间' };
+  await click(button('示例一，发送到桌面'));
+  assert.equal(said(), '操作失败｜无法发送到桌面｜请检查磁盘剩余空间');
 });
 
 // ---- an APK dropped on a card

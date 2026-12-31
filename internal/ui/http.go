@@ -111,6 +111,7 @@ func (s *server) routes() {
 	m.HandleFunc("GET /api/instances/{i}/apps", s.handleApps)
 	m.HandleFunc("GET /api/app-icons/{hash}", s.handleAppIcon)
 	m.HandleFunc("POST /api/instances/{i}/launch", s.handleLaunch)
+	m.HandleFunc("POST /api/instances/{i}/shortcut", s.handleShortcut)
 	m.HandleFunc("GET /api/proxy/suggest", s.handleProxySuggest)
 	m.HandleFunc("POST /api/proxy/probe", s.handleProxyProbe)
 	m.HandleFunc("POST /api/open", s.handleOpen)

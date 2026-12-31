@@ -262,6 +262,22 @@ export async function openApp(i, pkg) {
   }
 }
 
+// sendToDesktop: a shortcut to an app on the desktop of this computer (S.info.desktop_shortcut); the instance need not run
+const shortcutting = new Set(); // one request at a time for each app
+export async function sendToDesktop(i, pkg) {
+  const key = i + ' ' + pkg;
+  if (shortcutting.has(key)) return;
+  shortcutting.add(key);
+  try {
+    const res = await api.post(`/api/instances/${i}/shortcut`, { app: pkg });
+    toast({ title: T.done.shortcut(res.name) });
+  } catch (e) {
+    toastError(e);
+  } finally {
+    shortcutting.delete(key);
+  }
+}
+
 export const restoreBridge = (i) => run(i, 'bridge-restore', {});
 export const stop = (i, force = false) => run(i, 'stop', { force });
 export const stopForRestart = (i) => run(i, 'stop', { force: false }, undefined, undefined, undefined, true);

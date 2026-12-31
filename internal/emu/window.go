@@ -208,6 +208,9 @@ func DiskFree(path string) (uint64, error) { return hostDiskFree(path) }
 // DownloadsDir is the current user's Downloads folder, "" and why when there is none.
 func DownloadsDir() (dir, why string) { return hostlaunch.DownloadsDir() }
 
+// DesktopDir is the current user's Desktop folder, "" and why when there is none.
+func DesktopDir() (dir, why string) { return hostlaunch.DesktopDir() }
+
 func SavePicture(dir, name string, data []byte) (file string, err error) {
 	return hostlaunch.SavePicture(dir, name, data)
 }

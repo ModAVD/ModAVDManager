@@ -31,9 +31,10 @@ export const apps = {
     // ---- the lists
     const row = (app) => {
       const x = { icon: h('span'), name: h('span'), note: h('small') };
+      x.send = ibtn('toDesktop', T.app.send, () => void A.sendToDesktop(i, app.package), 'icon-btn app-send');
       x.pin = ibtn('pin', '', () => toggleApp(i, app.package), 'icon-btn app-pin');
       x.open = btn('btn btn-secondary btn-sm', T.act.open, () => { if (x.open.getAttribute('aria-disabled') !== 'true') void A.openApp(i, app.package); });
-      x.el = h('div', { class: 'line is-app' }, x.icon, h('span', { class: 'line-name' }, x.name, x.note), x.pin, x.open);
+      x.el = h('div', { class: 'line is-app' }, x.icon, h('span', { class: 'line-name' }, x.name, x.note), x.send, x.pin, x.open);
       return x;
     };
     const list = () => {
@@ -54,6 +55,8 @@ export const apps = {
           x.pin.classList.toggle('is-on', on);
           attr(x.pin, 'title', say);
           attr(x.pin, 'aria-label', app.name + i18n.comma() + say);
+          x.send.hidden = !S.info?.desktop_shortcut;
+          attr(x.send, 'aria-label', app.name + i18n.comma() + T.app.send);
           attr(x.open, 'aria-label', T.act.open + i18n.quote(app.name));
           attr(x.open, 'aria-disabled', can.act ? null : 'true');
           attr(x.open, 'title', can.why || null);

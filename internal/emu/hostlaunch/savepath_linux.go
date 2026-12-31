@@ -13,6 +13,9 @@ func PicturesDir() (string, string) { return userDir("XDG_PICTURES_DIR", "Pictur
 // DownloadsDir is the downloads folder, found the same way: where a browser saves the files the page exports.
 func DownloadsDir() (string, string) { return userDir("XDG_DOWNLOAD_DIR", "Downloads") }
 
+// DesktopDir is the desktop's own folder, found the same way.
+func DesktopDir() (string, string) { return userDir("XDG_DESKTOP_DIR", "Desktop") }
+
 func userDir(key, name string) (string, string) {
 	home, err := os.UserHomeDir()
 	if err != nil {

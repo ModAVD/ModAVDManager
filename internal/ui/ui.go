@@ -22,6 +22,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -159,6 +160,12 @@ type server struct {
 	picturesDir         func() (dir, why string) // the user's Pictures folder; "" and why when there is none
 	downloadsDir        func() (dir, why string) // the user's Downloads folder, the same way
 
+	// 发送到桌面 (shortcut.go)
+	shortcuts  bool                     // this computer has it
+	desktopDir func() (dir, why string) // the user's Desktop folder, found like the two above
+	executable func() (string, error)   // this program, which a shortcut runs
+	shortcutMu sync.Mutex               // one shortcut takes its name at a time
+
 	pollEvery, pingEvery, exitEvery, idleExit, closeGrace, stopWait, proxyEvery time.Duration
 
 	// ctx ends with the server (event streams, screenshot captures); jobCtx only when Run's own context ends, since
@@ -294,6 +301,9 @@ func newServer(opt Options) (*server, error) {
 		readDisplayRotation: watchDisplayRotation,
 		picturesDir:         emu.PicturesDir,
 		downloadsDir:        emu.DownloadsDir,
+		shortcuts:           desktopShortcuts,
+		desktopDir:          emu.DesktopDir,
+		executable:          os.Executable,
 	}
 	if s.openPath == nil {
 		s.openPath = shellOpen

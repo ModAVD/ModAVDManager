@@ -431,5 +431,14 @@
   "读不出打包的手机页面": "Could not read the built-in phone page",
   "部分规则缺失，正在恢复": "Some rules are missing and are being restored",
   "（不支持 UDP）": " (no UDP support)",
-  "无法枚举显卡：%v": "Could not enumerate graphics cards: %v"
+  "无法枚举显卡：%v": "Could not enumerate graphics cards: %v",
+  "发送到桌面需要 Windows": "Sending to the desktop requires Windows",
+  "实例 %d 的应用列表里没有 %s": "The app list of instance %d has no %s",
+  "请开机后在「应用」页面确认应用仍已安装": "Start the instance and check on the Apps page that the app is still installed",
+  "无法发送到桌面": "Could not send to the desktop",
+  "请检查「桌面」文件夹的写入权限、磁盘剩余空间和安全软件的拦截记录": "Check that the Desktop folder is writable, the drive has free space, and your security software did not block it",
+  "找不到「桌面」文件夹": "Could not find the Desktop folder",
+  "实例 %d 的应用图标没能做成快捷方式图标，改用管理器的图标: %v": "Instance %d: could not make a shortcut icon from the app icon; using the manager's icon: %v",
+  "桌面上同名的快捷方式太多": "Too many shortcuts of this name on the desktop",
+  "请删除或重命名其中一部分，然后重试": "Delete or rename some of them, then try again"
 }

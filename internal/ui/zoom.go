@@ -117,13 +117,18 @@ func noPictures(why string) error {
 	return errs.New(errs.NotFound, "找不到「图片」文件夹").WithOutput(why)
 }
 
+// shownName is what the page calls the instance.
+func shownName(in emu.InstanceInfo) string {
+	if title := strings.TrimSpace(in.Title); title != "" && title != in.Name {
+		return title
+	}
+	return fmt.Sprintf("emu-%d", in.Index)
+}
+
 // shotName is what the file of a screenshot is called, without the extension: the name of the instance as the page shows
 // it and the time. A character no file name may have becomes "_".
 func shotName(in emu.InstanceInfo, at time.Time) string {
-	title := strings.TrimSpace(in.Title)
-	if title == "" || title == in.Name {
-		title = fmt.Sprintf("emu-%d", in.Index)
-	}
+	title := shownName(in)
 	name := []rune(strings.TrimLeft(strings.Map(func(r rune) rune {
 		if !unicode.IsPrint(r) || strings.ContainsRune(`<>:"/\|?*`, r) {
 			return '_'

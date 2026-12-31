@@ -1220,7 +1220,7 @@ async function handle(url, init) {
     const r = db.phone(p, method, body);
     return Array.isArray(r) ? fail(r[0], r[1], r[2]) : json(r);
   }
-  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, custom_resolution: true, root: rootInfo(), bug_report_supported: host === HOSTS.windows, live_screenshots: host === HOSTS.windows, window_start: !db.nowindow, ...(db.game ? { game_sessions: true } : {}) });
+  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, custom_resolution: true, root: rootInfo(), bug_report_supported: host === HOSTS.windows, live_screenshots: host === HOSTS.windows, window_start: !db.nowindow, desktop_shortcut: host === HOSTS.windows, ...(db.game ? { game_sessions: true } : {}) });
   if (p === '/api/update') return json(updateView);
   if (p === '/api/update/check' && method === 'POST') {
     await sleep(400);
@@ -1752,6 +1752,11 @@ async function handle(url, init) {
       setTimeout(() => { inst._.added = [{ package: 'com.example.inside', name: '示例商店应用', system: false, icon: iconOf(60) }]; emit('apps', { index: i }); }, 900);
     }
     return json(db.apps === 'unread' ? { apps: [], at: '' } : { apps: appsOf(inst), at: iso() });
+  }
+  if (act === 'shortcut' && method === 'POST') {
+    const app = appsOf(inst).find((a) => a.package === body.app);
+    if (!app) return errResp('not_found', `实例 ${i} 的应用列表里没有 ${body.app}`, '请开机后在「应用」页面确认应用仍已安装');
+    return json({ name: `${app.name} - ${inst.title === inst.name ? 'emu-' + i : inst.title}` });
   }
   if (act === 'launch' && method === 'POST') {
     if (inst.status !== 'online') return errResp('unsupported', `ModAVD 实例 ${i} 没有在运行`);

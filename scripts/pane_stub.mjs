@@ -204,7 +204,7 @@ const STOCK = { clone: false, bridge: false, app_proxy: false, app_keepalive: fa
 const WINDOWS = { keymap_supported: true, game_import_supported: true, arrange_windows_supported: true, homepage_supported: true };
 export const HOSTS = {
   older: { root: WINDOWS, info: {}, caps: {} },
-  windows: { root: { ...WINDOWS, capabilities: HOST_CAPS }, info: { window_start: true }, caps: LATER },
+  windows: { root: { ...WINDOWS, capabilities: HOST_CAPS }, info: { window_start: true, desktop_shortcut: true }, caps: LATER },
   linux: { root: { homepage_supported: true, manual_sdk_advice: '请手动准备 SDK', capabilities: { ...HOST_CAPS, components_fetch: false, update_credentials: false, windows_features: false, frame_generation: false } },
     info: { window_start: true }, caps: { ...LATER, ...STOCK, app_root: false } },
   macos: { root: { homepage_supported: true, capabilities: { ...HOST_CAPS, windows_features: false, frame_generation: false } },

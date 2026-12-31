@@ -1281,6 +1281,7 @@ a.line { color: inherit; text-decoration: none; }
 :is(.is-app, .is-pick) .line-name :is(span, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :is(.is-app, .is-pick) .line-name small[hidden] { display: none; }
 .app-pin { flex: none; margin-right: -6px; }
+.app-send { flex: none; margin-right: -11px; } /* beside the pin, without the gap of the line */
 .app-pin.is-on { color: var(--coral-ink); }
 .is-app .btn[aria-busy="true"] { cursor: progress; }
 

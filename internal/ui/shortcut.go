@@ -1,0 +1,213 @@
+package ui
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"modavd/internal/appicons"
+	"modavd/internal/emu"
+	"modavd/internal/errs"
+)
+
+// 发送到桌面 (ModAVD/ModAVD#1013): an app of an instance as a shortcut on the desktop of this computer, which runs this
+// manager with --start and --launch. Only the manager's own port has it: the phone port has routes of its own
+// (internal/phone). Windows only (shortcut_windows.go).
+
+// shortcut is what a shortcut file says.
+type shortcut struct {
+	Target    string
+	Args      []string // as the target gets them, without any quoting
+	Dir       string   // where the target starts
+	Icon      string
+	IconIndex int
+}
+
+const (
+	// shortcutPartRunes is the longest the app's and the instance's name are in a file name, to stay within MAX_PATH.
+	shortcutPartRunes = 60
+	// shortcutNumbers is how many shortcuts of one name there can be.
+	shortcutNumbers = 99
+)
+
+func errNoShortcuts() error { return errs.New(errs.Unsupported, "发送到桌面需要 Windows") }
+
+type shortcutResult struct {
+	Name string `json:"name"` // the file's, without .lnk
+}
+
+// handleShortcut is POST /api/instances/{i}/shortcut {"app": "<package>"}: the app has to be in the instance's stored
+// list, so the instance need not run. The page names neither the folder nor the file.
+func (s *server) handleShortcut(w http.ResponseWriter, r *http.Request) {
+	i, ok := pathIndex(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		App string `json:"app"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if !s.shortcuts {
+		writeError(w, errNoShortcuts())
+		return
+	}
+	if _, err := emu.ParseAppTarget(body.App); err != nil {
+		writeError(w, err)
+		return
+	}
+	in, ok := s.hub.cachedInstance(i, statusMaxAge)
+	if !ok {
+		info, err := s.mgr.Info(r.Context(), i)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		in = *info
+	}
+	apps := appicons.Load(s.root, i).Apps
+	// a list has packages only, so "package/activity" is not in it either
+	k := slices.IndexFunc(apps, func(a appicons.Entry) bool { return a.Package == body.App })
+	if k < 0 {
+		writeError(w, errs.Newf(errs.NotFound, "实例 %d 的应用列表里没有 %s", i, body.App).
+			WithAdvice("请开机后在「应用」页面确认应用仍已安装"))
+		return
+	}
+	name, err := s.createShortcut(in, apps[k])
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, shortcutResult{name})
+}
+
+func shortcutFailed(err error) error {
+	return errs.Wrap(errs.Internal, err, "无法发送到桌面").WithOutput(err.Error()).
+		WithAdvice("请检查「桌面」文件夹的写入权限、磁盘剩余空间和安全软件的拦截记录")
+}
+
+// createShortcut writes the shortcut of an app and returns its name.
+func (s *server) createShortcut(in emu.InstanceInfo, app appicons.Entry) (string, error) {
+	dir, why := s.desktopDir()
+	if dir == "" {
+		return "", errs.New(errs.NotFound, "找不到「桌面」文件夹").WithOutput(why)
+	}
+	exe, err := s.executable()
+	if err != nil {
+		return "", shortcutFailed(err)
+	}
+	want := shortcut{
+		Target: exe,
+		Args:   []string{"--root", s.root.Dir, "--start", strconv.Itoa(in.Index), "--launch", app.Package},
+		Dir:    s.root.Dir,
+		Icon:   exe, // the manager's own, when the app has none
+	}
+	if app.Icon != "" {
+		if ico, err := appicons.ICO(s.root, app.Icon); err != nil {
+			s.log.Warnf("实例 %d 的应用图标没能做成快捷方式图标，改用管理器的图标: %v", in.Index, err)
+		} else {
+			want.Icon = ico
+		}
+	}
+	// two requests must not both take the same free name
+	s.shortcutMu.Lock()
+	defer s.shortcutMu.Unlock()
+	file, err := shortcutFile(dir, shortcutName(app, in), want)
+	if err != nil {
+		return "", err
+	}
+	if err := writeShortcut(file, want); err != nil {
+		return "", shortcutFailed(err)
+	}
+	return strings.TrimSuffix(filepath.Base(file), ".lnk"), nil
+}
+
+// shortcutFile is where the shortcut goes: over the one of that name, numbered or not, that already opens the same app
+// of the same instance, else the first name that is free. A file that is anything else is left alone.
+func shortcutFile(dir, name string, want shortcut) (string, error) {
+	free := ""
+	for n := 1; n <= shortcutNumbers; n++ {
+		file := filepath.Join(dir, name+".lnk")
+		if n > 1 {
+			file = filepath.Join(dir, fmt.Sprintf("%s (%d).lnk", name, n))
+		}
+		switch st, err := os.Lstat(file); {
+		case errors.Is(err, fs.ErrNotExist):
+			free = cmp.Or(free, file)
+		case err != nil:
+			return "", shortcutFailed(err)
+		case st.Mode().IsRegular():
+			if old, err := readShortcut(file); err == nil && sameShortcut(old, want) {
+				return file, nil
+			}
+		}
+	}
+	if free == "" {
+		return "", errs.New(errs.AlreadyExists, "桌面上同名的快捷方式太多").WithAdvice("请删除或重命名其中一部分，然后重试")
+	}
+	return free, nil
+}
+
+// sameShortcut: old is a shortcut of the manager for the same root, instance and app as want.
+func sameShortcut(old, want shortcut) bool {
+	value := func(args []string, name string) string {
+		if k := slices.Index(args, name); k >= 0 && k+1 < len(args) {
+			return args[k+1]
+		}
+		return ""
+	}
+	dir := value(old.Args, "--root")
+	return strings.EqualFold(filepath.Base(old.Target), filepath.Base(want.Target)) &&
+		dir != "" && strings.EqualFold(filepath.Clean(dir), filepath.Clean(value(want.Args, "--root"))) &&
+		value(old.Args, "--start") == value(want.Args, "--start") &&
+		value(old.Args, "--launch") == value(want.Args, "--launch")
+}
+
+// shortcutName is what the file is called, without .lnk: "<app> - <instance>", as Windows allows a file to be called.
+func shortcutName(app appicons.Entry, in emu.InstanceInfo) string {
+	// a title can be all characters that a file name cannot have
+	name := cmp.Or(fileNamePart(app.Name), fileNamePart(app.Package)) + " - " +
+		cmp.Or(fileNamePart(shownName(in)), fmt.Sprintf("emu-%d", in.Index))
+	// a device name is one also with anything after a dot
+	stem, _, _ := strings.Cut(name, ".")
+	if reservedFileName(strings.TrimRight(stem, " ")) {
+		name = "_" + name
+	}
+	return name
+}
+
+// fileNamePart leaves out what a file name cannot have, and the dots and spaces it cannot end with.
+func fileNamePart(s string) string {
+	part := []rune(strings.Map(func(r rune) rune {
+		if !unicode.IsGraphic(r) || strings.ContainsRune(`<>:"/\|?*`, r) {
+			return -1
+		}
+		return r
+	}, s))
+	part = part[:min(len(part), shortcutPartRunes)]
+	return strings.TrimRight(strings.TrimLeft(string(part), " "), " .")
+}
+
+func reservedFileName(s string) bool {
+	switch s = strings.ToUpper(s); s {
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
+		return true
+	}
+	rest, com := strings.CutPrefix(s, "COM")
+	if !com {
+		var lpt bool
+		if rest, lpt = strings.CutPrefix(s, "LPT"); !lpt {
+			return false
+		}
+	}
+	return len([]rune(rest)) == 1 && strings.ContainsAny(rest, "0123456789¹²³")
+}

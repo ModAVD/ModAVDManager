@@ -1,0 +1,282 @@
+package ui
+
+import (
+	"bytes"
+	"image"
+	"image/png"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"modavd/internal/appicons"
+	"modavd/internal/errs"
+	"modavd/internal/root"
+	"modavd/internal/testutil"
+)
+
+// shortcutHarness is a harness whose root has spaces and Chinese in its path, with a desktop and a manager of its own,
+// and these apps in the stored list of instance 3, which is off.
+func shortcutHarness(t *testing.T, mod func(*Options), apps ...appicons.App) (h *harness, desk, exe string) {
+	t.Helper()
+	dir := filepath.Join(testutil.TempDir(t), "模拟器 根 目录")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r, err := root.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = newHarness(t, func(o *Options) {
+		o.Root = r
+		if mod != nil {
+			mod(o)
+		}
+	})
+	desk = filepath.Join(testutil.TempDir(t), "桌面 Desktop")
+	exe = filepath.Join(testutil.TempDir(t), "管理器 目录", "ModAVD.exe")
+	for _, dir := range []string{desk, filepath.Dir(exe)} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(exe, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.s.desktopDir = func() (string, string) { return desk, "" }
+	h.s.executable = func() (string, error) { return exe, nil }
+	storeApps(t, h, apps...)
+	return h, desk, exe
+}
+
+func storeApps(t *testing.T, h *harness, apps ...appicons.App) {
+	t.Helper()
+	seedInstanceMeta(t, h, 3)
+	owner, _ := appicons.Owner(h.s.root, 3)
+	if _, err := appicons.Save(h.s.root, 3, owner, apps, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func appIcon(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, appicons.IconEdge, appicons.IconEdge))); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func send(t *testing.T, h *harness, app string) string {
+	t.Helper()
+	var out struct{ Name string }
+	expect(t, h.do("POST", "/api/instances/3/shortcut", map[string]string{"app": app}), http.StatusOK, &out)
+	return out.Name
+}
+
+func readBack(t *testing.T, path string) shortcut {
+	t.Helper()
+	sc, err := readShortcut(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sc
+}
+
+func TestShortcutCreate(t *testing.T) {
+	h, desk, exe := shortcutHarness(t, nil,
+		appicons.App{Package: "com.example.game", Name: "明日方舟", Icon: appIcon(t)},
+		appicons.App{Package: "com.example.plain", Name: "无图标"})
+	var info struct {
+		DesktopShortcut bool `json:"desktop_shortcut"`
+	}
+	expect(t, h.do("GET", "/api/info", nil), http.StatusOK, &info)
+	if !info.DesktopShortcut {
+		t.Fatal("not offered")
+	}
+
+	if name := send(t, h, "com.example.game"); name != "明日方舟 - emu-3" {
+		t.Fatal(name)
+	}
+	list := appicons.Load(h.s.root, 3).Apps
+	hash := list[slices.IndexFunc(list, func(a appicons.Entry) bool { return a.Package == "com.example.game" })].Icon
+	got := readBack(t, filepath.Join(desk, "明日方舟 - emu-3.lnk"))
+	want := []string{"--root", h.s.root.Dir, "--start", "3", "--launch", "com.example.game"}
+	ico := filepath.Join(h.s.root.AppIconsDir(), hash+".ico")
+	if got.Target != exe || !slices.Equal(got.Args, want) || got.Dir != h.s.root.Dir || got.Icon != ico || got.IconIndex != 0 {
+		t.Fatalf("%+v", got)
+	}
+	if _, err := os.Stat(ico); err != nil {
+		t.Fatal(err)
+	}
+
+	// no icon stored: the manager's own
+	send(t, h, "com.example.plain")
+	if got := readBack(t, filepath.Join(desk, "无图标 - emu-3.lnk")); got.Icon != exe || got.IconIndex != 0 {
+		t.Fatalf("%+v", got)
+	}
+	// the stored picture is gone: the same
+	if err := os.Remove(filepath.Join(h.s.root.AppIconsDir(), hash+".png")); err != nil {
+		t.Fatal(err)
+	}
+	send(t, h, "com.example.game")
+	if got := readBack(t, filepath.Join(desk, "明日方舟 - emu-3.lnk")); got.Icon != exe {
+		t.Fatalf("%+v", got)
+	}
+	wantFiles(t, desk, "明日方舟 - emu-3.lnk", "无图标 - emu-3.lnk")
+}
+
+// Arguments come back as they were given, whatever a command line makes of them.
+func TestShortcutQuoting(t *testing.T) {
+	dir := testutil.TempDir(t)
+	file := filepath.Join(dir, "引号 测试.lnk")
+	want := shortcut{Target: filepath.Join(dir, "a b.exe"), Dir: dir, Icon: filepath.Join(dir, "图 标.ico"),
+		Args: []string{"--root", `D:\`, `D:\空 格\`, `say "hi"`, `tail\"`, "", "中文", "a\tb"}}
+	if err := writeShortcut(file, want); err != nil {
+		t.Fatal(err)
+	}
+	if got := readBack(t, file); got.Target != want.Target || got.Dir != want.Dir || got.Icon != want.Icon || !slices.Equal(got.Args, want.Args) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestShortcutSameName(t *testing.T) {
+	h, desk, exe := shortcutHarness(t, nil,
+		appicons.App{Package: "com.example.a", Name: "游戏"},
+		appicons.App{Package: "com.example.b", Name: "游戏"})
+	first := filepath.Join(desk, "游戏 - emu-3.lnk")
+
+	// its own is written over
+	if a, again := send(t, h, "com.example.a"), send(t, h, "com.example.a"); a != "游戏 - emu-3" || again != a {
+		t.Fatal(a, again)
+	}
+	wantFiles(t, desk, "游戏 - emu-3.lnk")
+
+	// another app of the same name gets a number, and keeps it
+	if b, again := send(t, h, "com.example.b"), send(t, h, "com.example.b"); b != "游戏 - emu-3 (2)" || again != b {
+		t.Fatal(b, again)
+	}
+	// its numbered one is found also once the first name is free again
+	if err := os.Remove(first); err != nil {
+		t.Fatal(err)
+	}
+	if b := send(t, h, "com.example.b"); b != "游戏 - emu-3 (2)" {
+		t.Fatal(b)
+	}
+
+	// what is not the manager's shortcut of this root, instance and app is left as it is
+	args := func(dir, i, app string) []string { return []string{"--root", dir, "--start", i, "--launch", app} }
+	for name, other := range map[string]shortcut{
+		"another program":  {Target: filepath.Join(desk, "other.exe"), Args: args(h.s.root.Dir, "3", "com.example.a")},
+		"another root":     {Target: exe, Args: args(`D:\别的根`, "3", "com.example.a")},
+		"another instance": {Target: exe, Args: args(h.s.root.Dir, "4", "com.example.a")},
+		"no arguments":     {Target: exe},
+		"not a shortcut":   {},
+	} {
+		if name == "not a shortcut" {
+			if err := os.WriteFile(first, []byte("mine"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := writeShortcut(first, other); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.ReadFile(first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a := send(t, h, "com.example.a"); a != "游戏 - emu-3 (3)" {
+			t.Fatal(name, a)
+		}
+		if after, err := os.ReadFile(first); err != nil || !bytes.Equal(before, after) {
+			t.Fatal(name, "was written over", err)
+		}
+	}
+	wantFiles(t, desk, "游戏 - emu-3.lnk", "游戏 - emu-3 (2).lnk", "游戏 - emu-3 (3).lnk")
+}
+
+func TestShortcutRefused(t *testing.T) {
+	h, desk, _ := shortcutHarness(t, nil, appicons.App{Package: "com.example.a", Name: "A"})
+	for _, tc := range []struct {
+		path, body string
+		status     int
+		code       string
+	}{
+		{"3", `{"app":"com.example.gone"}`, http.StatusNotFound, errs.NotFound},
+		{"3", `{"app":"com.example.a/.Main"}`, http.StatusNotFound, errs.NotFound},
+		{"3", `{"app":"not a package"}`, http.StatusBadRequest, "invalid_argument"},
+		{"3", `{}`, http.StatusBadRequest, "invalid_argument"},
+		{"3", `{"app":"com.example.a","dir":"C:\\"}`, http.StatusBadRequest, errs.Usage},
+		{"4", `{"app":"com.example.a"}`, http.StatusNotFound, errs.NotFound}, // no list there
+		{"-1", `{"app":"com.example.a"}`, http.StatusBadRequest, "invalid_argument"},
+		{"99999", `{"app":"com.example.a"}`, http.StatusBadRequest, "invalid_argument"},
+	} {
+		expectError(t, h.do("POST", "/api/instances/"+tc.path+"/shortcut", tc.body), tc.status, tc.code)
+	}
+	wantFiles(t, desk)
+
+	h.s.desktopDir = func() (string, string) { return "", "none" }
+	expectError(t, h.do("POST", "/api/instances/3/shortcut", `{"app":"com.example.a"}`), http.StatusNotFound, errs.NotFound)
+	h.s.desktopDir = func() (string, string) { return filepath.Join(desk, "gone"), "" }
+	body := expectError(t, h.do("POST", "/api/instances/3/shortcut", `{"app":"com.example.a"}`), http.StatusInternalServerError, errs.Internal)
+	if body.Advice == "" {
+		t.Fatalf("%+v", body)
+	}
+	wantFiles(t, desk)
+}
+
+// A paired phone, also one that has the manager's cookie, puts nothing on the desktop, and neither does its key on the
+// manager's port.
+func TestShortcutNotFromAPhone(t *testing.T) {
+	p := newPhoneHarness(t)
+	desk := testutil.TempDir(t)
+	p.s.desktopDir = func() (string, string) { return desk, "" }
+	storeApps(t, p.harness, appicons.App{Package: "com.example.a", Name: "A"})
+	p.pair()
+	key := p.cookie
+	p.cookie += "; " + p.s.cookieName() + "=" + testToken
+	const app = `{"app":"com.example.a"}`
+	p.want(404, "not_found", "POST", "/api/instances/3/shortcut", app)
+	p.want(404, "not_found", "POST", "/r/instances/3/shortcut", app)
+	expectError(t, p.do("POST", "/api/instances/3/shortcut", app, withHeader("Cookie", key)), http.StatusUnauthorized, "unauthorized")
+	wantFiles(t, desk)
+}
+
+// A computer without the feature says so and writes nothing.
+func TestShortcutUnsupported(t *testing.T) {
+	h := newHarness(t, nil)
+	h.s.shortcuts = false
+	desk := testutil.TempDir(t)
+	h.s.desktopDir = func() (string, string) { return desk, "" }
+	body := expectError(t, h.do("POST", "/api/instances/3/shortcut", `{"app":"com.example.app"}`), http.StatusUnprocessableEntity, errs.Unsupported)
+	if body.Message == "" {
+		t.Fatal("no reason")
+	}
+	var info struct {
+		DesktopShortcut *bool `json:"desktop_shortcut"`
+	}
+	expect(t, h.do("GET", "/api/info", nil), http.StatusOK, &info)
+	if info.DesktopShortcut != nil {
+		t.Fatal("offered")
+	}
+	wantFiles(t, desk)
+}
+
+// wantFiles: dir holds exactly these files.
+func wantFiles(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, e.Name())
+	}
+	slices.Sort(got)
+	slices.Sort(names)
+	if !slices.Equal(got, names) {
+		t.Fatalf("files %q, want %q", got, names)
+	}
+}
