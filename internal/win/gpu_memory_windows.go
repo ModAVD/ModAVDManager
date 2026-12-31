@@ -46,6 +46,9 @@ var (
 		Data4: [8]byte{0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}}
 )
 
+// Keep the output pointers stable until SyscallN returns, just as in call.
+//
+//go:uintptrescapes
 func (o *dxgiObject) call(method int, args ...uintptr) int32 {
 	hr, _, _ := syscall.SyscallN(o.methods[method], append([]uintptr{uintptr(unsafe.Pointer(o))}, args...)...)
 	return int32(hr)

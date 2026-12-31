@@ -139,6 +139,10 @@ var (
 
 // call runs a Win32 function that reports failure with a zero result (BOOL / HANDLE). err is meaningful only when
 // r == 0: the thread's last error, or why the function could not be bound.
+// Convert pointers in the argument list of call itself. Its stack can grow before p.Call,
+// when the uintptr values would otherwise still point to the old stack (ModAVD/ModAVD#1084).
+//
+//go:uintptrescapes
 func call(p *syscall.LazyProc, args ...uintptr) (r uintptr, err error) {
 	if err := p.Find(); err != nil {
 		return 0, err

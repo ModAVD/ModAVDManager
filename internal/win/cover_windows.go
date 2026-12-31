@@ -413,8 +413,8 @@ func (g *gdiReporter) fail(op string, errno syscall.Errno, detail string) {
 
 // clearLastError clears the thread's last error before a drawing call, so the error read after it (errnoOf) is its own and
 // not one left by an earlier call (most GDI calls set none when they fail). The callers run on a thread locked to the
-// goroutine. The call itself stays at the caller, a LazyProc.Call with any pointer converted in its argument list: only
-// there does Go keep what the pointer points to alive and in place for the call (a ...uintptr helper would not).
+// goroutine. Convert pointers in the argument list of LazyProc.Call so Go keeps their targets alive and in place.
+// A ...uintptr helper would need its own //go:uintptrescapes directive, like call in win.go.
 func clearLastError() { procSetLastError.Call(0) }
 
 // errnoOf is the Errno of a LazyProc.Call's error (0 when there is none).
