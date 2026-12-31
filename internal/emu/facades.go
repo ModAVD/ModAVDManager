@@ -1347,7 +1347,6 @@ func (m *Manager) CreateSpaceError(storageDir string) error {
 const (
 	reclaimTrimWait       = emureclaim.TrimWait
 	reclaimTrimPoll       = emureclaim.TrimPoll
-	reclaimLogcatLines    = emureclaim.LogcatLines
 	reclaimCommandTimeout = emureclaim.CommandTimeout
 	trimLogPending        = emureclaim.TrimLogPending
 	trimLogDone           = emureclaim.TrimLogDone

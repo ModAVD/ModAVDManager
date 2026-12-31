@@ -790,6 +790,9 @@ func CompactHostBytes(path string) (int64, error) {
 }
 
 func (s *Service) clearStrayCompactTmp(tmp string) error {
+	if err := CheckCompactRecovery(tmp); err != nil {
+		return err
+	}
 	if _, err := os.Lstat(tmp); err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -859,6 +862,23 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 		return nil, err
 	}
 
+	var original *os.File
+	if !growing && root.CurrentPlatform().Windows() {
+		var err error
+		original, err = host.OpenStableRead(overlay)
+		if err != nil {
+			return nil, errs.Wrap(errs.Busy, err, "无法查看实例的数据盘文件").WithOutput(err.Error())
+		}
+		defer original.Close()
+		// File.Stat binds the Windows file ID now. Lstat may fetch it by path only at SameFile.
+		st, err = original.Stat()
+		if err != nil {
+			return nil, errs.Wrap(errs.Internal, err, "无法查看实例的数据盘文件").WithOutput(err.Error())
+		}
+		if err := CheckCompactOverlayLinks(overlay, st); err != nil {
+			return nil, err
+		}
+	}
 	info, err := s.qemuImgInfo(ctx, overlay)
 	if err != nil {
 		return nil, err
@@ -1005,6 +1025,17 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 			return nil, err
 		}
 	}
+	var copyInfo os.FileInfo
+	if original != nil {
+		if err := syncFile(tmp); err != nil {
+			_ = os.Remove(tmp)
+			return nil, errs.Wrap(errs.Internal, err, "无法确认整理后的数据盘已保存")
+		}
+		copyInfo, err = compactFileInfo(tmp)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err := s.verifyCompacted(ctx, overlay, tmp, spec, growing); err != nil {
 		_ = os.Remove(tmp)
 		return nil, err
@@ -1012,25 +1043,32 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 	if progress != nil {
 		progress(contract.Progress{Done: 980, Total: contract.ProgressTotal})
 	}
-	if err := syncFile(tmp); err != nil {
-		_ = os.Remove(tmp)
-		if growing {
-			return nil, errs.Wrap(errs.Internal, err, "无法确认扩容后的副本已保存，原盘未动")
+	var after int64
+	if original != nil {
+		_ = original.Close()
+		after, err = replaceCompacted(ctx, overlay, st, tmp, copyInfo)
+		if errs.DetailsOf(err)[errs.Reason] == CompactImageChanged {
+			return nil, preserveCompactCopy(tmp, err)
 		}
-		return nil, errs.Wrap(errs.Internal, err, "无法确认整理后的数据盘已保存")
-	}
-	after, err := CompactHostBytes(tmp)
-	if err != nil {
-		_ = os.Remove(tmp)
-		return nil, err
-	}
-	if err := contract.CtxErr(ctx); err != nil {
-		_ = os.Remove(tmp)
-		return nil, err
-	}
-	if growTo != 0 || root.CurrentPlatform().MirrorOS == "macos" {
-		current, err := os.Lstat(overlay)
-		if err != nil || !os.SameFile(st, current) || current.Size() != st.Size() || !current.ModTime().Equal(st.ModTime()) {
+	} else {
+		if err := syncFile(tmp); err != nil {
+			_ = os.Remove(tmp)
+			if growing {
+				return nil, errs.Wrap(errs.Internal, err, "无法确认扩容后的副本已保存，原盘未动")
+			}
+			return nil, errs.Wrap(errs.Internal, err, "无法确认整理后的数据盘已保存")
+		}
+		after, err = CompactHostBytes(tmp)
+		if err != nil {
+			_ = os.Remove(tmp)
+			return nil, err
+		}
+		if err := contract.CtxErr(ctx); err != nil {
+			_ = os.Remove(tmp)
+			return nil, err
+		}
+		current, statErr := os.Lstat(overlay)
+		if statErr != nil || !os.SameFile(st, current) || current.Size() != st.Size() || !current.ModTime().Equal(st.ModTime()) {
 			_ = os.Remove(tmp)
 			if growing {
 				return nil, errs.New(errs.Busy, "扩容期间原数据盘已变化，未继续开机")
@@ -1041,8 +1079,9 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 			_ = os.Remove(tmp)
 			return nil, err
 		}
+		err = host.ReplaceFileDurable(tmp, overlay)
 	}
-	if err := host.ReplaceFileDurable(tmp, overlay); err != nil {
+	if err != nil {
 		_ = os.Remove(tmp)
 		return nil, err
 	}

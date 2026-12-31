@@ -10,7 +10,7 @@
 - [autogrow.go](autogrow.go)：数据盘空间不足检测与自动扩容策略。
 - [autotrim.go](autotrim.go) / [compact_policy.go](compact_policy.go)：自动 Trim 策略与离线磁盘整理（Compact）判定条件。
 - [dldisk.go](dldisk.go)：临时下载盘的挂载、探测与释放命令。
-- [filecopy.go](filecopy.go) / [recovery_record.go](recovery_record.go)：独占新建并刷盘的文件复制，以及覆盖层变更前的恢复记录原子写入。
+- [filecopy.go](filecopy.go) / [recovery_record.go](recovery_record.go)：独占新建并刷盘的文件复制、覆盖层变更前的恢复记录和整理副本的保留标记。
 - [disk_links_windows.go](disk_links_windows.go) / [disk_links_darwin.go](disk_links_darwin.go) / [disk_links_other.go](disk_links_other.go)：按平台检查镜像链接。
 
 ## 边界

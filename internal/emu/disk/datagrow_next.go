@@ -289,6 +289,9 @@ func (s *Service) ClearInterruptedNextGrow(in *avd.Instance, spec engine.Spec) e
 
 // StaleNextGrowCopy checks read-only ownership of a userdata.cmp scratch copy.
 func StaleNextGrowCopy(tmp, backingName string, source os.FileInfo) (bool, error) {
+	if err := CheckCompactRecovery(tmp); err != nil {
+		return false, err
+	}
 	st, err := os.Lstat(tmp)
 	if os.IsNotExist(err) {
 		return false, nil

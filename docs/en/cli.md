@@ -292,6 +292,10 @@ Commands return UTF-8 JSON. `save`, `save-recordings`, native `import` and `repl
 | `disk compact` | `modavd disk <i> compact` | Compacts a stopped, snapshot-free data disk. Skips rewriting when savings are too small; verifies before atomic swap. Supports Windows NTFS/ReFS. See [docs/protocols/COMPACT.md](../protocols/COMPACT.md). |
 | `disk reclaim` | `modavd disk <i> reclaim [--yes]` | Trims and compacts in one step. Stopped instances boot headless, trim, compact and stay off. Running instances require `--yes` to shut down and restart in their original mode. Without root, only compaction runs. |
 
+If ModAVD cannot confirm that both the original and its copy stayed unchanged during compaction, it stops the replacement and leaves a `.cmp.keep` marker in the instance folder. While the marker exists, ModAVD will not start or clone the instance or clean up the `.cmp` copy.
+
+Back up the entire instance folder and any backing images it references. Keep both disks and verify the data before moving the marker out of the folder. If you are unsure, keep the instance off and contact the maintainers. Do not overwrite the original with the copy.
+
 ## Checks and diagnostics
 
 | Command | Syntax | Platform & notes |

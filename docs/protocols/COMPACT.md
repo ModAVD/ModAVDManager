@@ -55,8 +55,19 @@ GUI job results and MCP structured output:
 | `estimated_reclaimable_bytes` | Preflight estimate, omitted when allocation is unknown |
 | `reclaim_threshold_bytes` | Minimum estimated saving that qualifies for rewriting |
 
-The verified temporary image is flushed, then measured before the atomic
-replacement. A failed flush or measurement therefore leaves the original intact.
+On Windows, compact holds the original open for shared reads only during conversion
+and verification. It flushes the copy before recording its file ID and checking
+the guest-visible bytes. It releases the original before replacement. Each
+attempt measures the flushed copy and checks both file IDs, sizes, modification
+times and links before the atomic rename. A failed flush or measurement leaves
+the original intact.
+
+Transient Windows sharing errors use the same bounded, cancellable retry as
+other file replacements. If the two files cannot be verified after a failure,
+compact returns `compact_image_changed` as the error reason and keeps the copy.
+The adjacent `.cmp.keep` marker prevents cleanup, startup and cloning pending
+[manual verification](../en/cli.md#disk-management). The marker does not certify
+that either image contains a healthy Android file system.
 CLI and GUI distinguish growth from savings; the GUI job offers cancellation
 during a long compact.
 

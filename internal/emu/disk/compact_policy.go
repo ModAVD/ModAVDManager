@@ -4,9 +4,13 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"time"
 
+	"modavd/internal/emu/contract"
 	"modavd/internal/errs"
+	"modavd/internal/host"
+	"modavd/internal/root"
 )
 
 // QemuImgContext returns a cancelable context with budget as deadline when budget > 0.
@@ -87,4 +91,65 @@ func CompactResult(i int, overlay string, before, after int64, estimate *int64, 
 		FreedBytes: Reclaimable(before, after), OnDiskDeltaBytes: after - before,
 		Skipped: skipped, EstimatedReclaimableBytes: estimate, ReclaimThresholdBytes: threshold,
 	}
+}
+
+// CompactImageChanged means the original or the verified copy could no longer be identified.
+const CompactImageChanged = "compact_image_changed"
+
+func compactFileInfo(path string) (os.FileInfo, error) {
+	f, err := host.OpenStableRead(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return st, CheckCompactOverlayLinks(path, st)
+}
+
+func replaceCompacted(ctx context.Context, overlay string, original os.FileInfo, tmp string, copyInfo os.FileInfo) (int64, error) {
+	checkFile := func(path string, want os.FileInfo) error {
+		got, err := compactFileInfo(path)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(got, want) || got.Size() != want.Size() || !got.ModTime().Equal(want.ModTime()) {
+			return os.ErrInvalid
+		}
+		return nil
+	}
+	check := func() error {
+		if err := checkFile(tmp, copyInfo); err != nil {
+			return err
+		}
+		return checkFile(overlay, original)
+	}
+	var after int64
+	err := root.RetryRename(ctx, func() error {
+		var err error
+		after, err = CompactHostBytes(tmp)
+		if err != nil {
+			return err
+		}
+		if err := check(); err != nil {
+			return err
+		}
+		if err := contract.CtxErr(ctx); err != nil {
+			return err
+		}
+		return host.ReplaceFileDurable(tmp, overlay)
+	})
+	if err != nil {
+		// A writer may have taken ownership during the last attempt or the cancellation wait.
+		if changed := check(); changed != nil {
+			e := errs.Wrap(errs.Busy, changed, "整理期间数据盘或副本可能已变化，未继续替换")
+			return 0, errs.WithDetail(e, errs.Reason, CompactImageChanged)
+		}
+		if canceled := contract.CtxErr(ctx); canceled != nil {
+			return 0, canceled
+		}
+	}
+	return after, err
 }

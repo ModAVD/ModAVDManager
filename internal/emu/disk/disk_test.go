@@ -2,11 +2,27 @@ package disk
 
 import (
 	"encoding/binary"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"modavd/internal/errs"
 )
+
+func TestCompactKeepsDisputedCopy(t *testing.T) {
+	tmp := filepath.Join(t.TempDir(), "userdata.cmp")
+	if err := os.WriteFile(tmp, []byte("verified"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	preserveCompactCopy(tmp, errs.New(errs.Busy, "disk changed"))
+	if err := (&Service{}).clearStrayCompactTmp(tmp); errs.CodeOf(err) != errs.Busy {
+		t.Errorf("wanted manual recovery, got %v", err)
+	}
+	if data, err := os.ReadFile(tmp); err != nil || string(data) != "verified" {
+		t.Fatalf("copy after cleanup = %q, %v", data, err)
+	}
+}
 
 func TestParseDiscardMaxBytes(t *testing.T) {
 	cases := []struct {

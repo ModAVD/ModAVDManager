@@ -70,6 +70,11 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 	k := spec.Kind
+	if spec.Disk.Compact {
+		if err := emudisk.CheckCompactRecovery(emudisk.CompactTempPath(inst, spec)); err != nil {
+			return nil, err
+		}
+	}
 	// Asked while everything below is prepared, so that a server that stays silent costs the start little or nothing.
 	dns, stopDNS := m.beginNextDNS(ctx, spec.Process, settings)
 	defer stopDNS()

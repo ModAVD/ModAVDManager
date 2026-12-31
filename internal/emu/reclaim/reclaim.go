@@ -29,7 +29,6 @@ import (
 const (
 	TrimWait       = 5 * time.Minute
 	TrimPoll       = 2 * time.Second
-	LogcatLines    = 1000
 	CommandTimeout = 30 * time.Second
 )
 
@@ -328,7 +327,8 @@ func (s *Service) Run(ctx context.Context, i int, opt Options) (*Result, error) 
 
 	compact, err := bar.Compact(ctx, "正在整理磁盘")
 	if err != nil {
-		if !running {
+		if !running || errs.DetailsOf(err)[errs.Reason] == disk.CompactImageChanged {
+			res.Stopped = true
 			return res, err
 		}
 		if errs.CodeOf(err) == errs.Canceled {
@@ -357,6 +357,9 @@ func (s *Service) Preflight(ctx context.Context, i int, willBoot bool) error {
 	}
 	spec, err := s.RequireDiskEngine(in, func(d engine.DiskOps) bool { return d.Compact }, "整理磁盘")
 	if err != nil {
+		return err
+	}
+	if err := disk.CheckCompactRecovery(disk.CompactTempPath(in, spec)); err != nil {
 		return err
 	}
 	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
@@ -492,7 +495,8 @@ func TrimLogStateOf(lines []VoldLine, marker float64) (TrimLogState, string) {
 // WaitTrimDone polls vold logcat until /data trim after marker completes, fails, or hits WaitLimit.
 func (s *Service) WaitTrimDone(ctx context.Context, i int, marker float64) TrimWaitResult {
 	deadline := time.Now().Add(WaitLimit)
-	cmd := fmt.Sprintf(`logcat -d -t %d -v monotonic -b main,system -s "vold:*"`, LogcatLines)
+	// logcat applies -t before filtering tags, so boot traffic can hide the start of this trim.
+	const cmd = `logcat -d -v monotonic -b main,system -s "vold:*"`
 	for {
 		res := s.GuestShell(ctx, i, cmd)
 		if ctx.Err() != nil {

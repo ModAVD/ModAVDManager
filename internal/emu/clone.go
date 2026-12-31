@@ -37,6 +37,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
 	"modavd/internal/emu/clonetree"
+	"modavd/internal/emu/disk"
 	"modavd/internal/emu/provision"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -164,6 +165,9 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	}
 	defer unlockSrc()
 	if err := m.overlayPendingError(src); err != nil {
+		return nil, err
+	}
+	if err := disk.CheckCompactRecovery(disk.CompactTempPath(in, spec)); err != nil {
 		return nil, err
 	}
 	if _, running, err := m.qemuOf(src); err != nil {

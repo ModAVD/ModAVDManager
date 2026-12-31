@@ -784,7 +784,7 @@ func TestE12PrepareLaunchReclaimsBeforeSpaceCheck(t *testing.T) {
 			if mode == "preserved" {
 				writeTestFile(t, tmp+".keep", "")
 				_, err := m.prepareLaunch(t.Context(), in, settings, false)
-				if errs.DetailsOf(err)[errs.Reason] != "compact_image_changed" || probes != 0 {
+				if errs.DetailsOf(err)[errs.Reason] != emudisk.CompactImageChanged || probes != 0 {
 					t.Fatalf("launch ignored disputed copy: err=%v, disk probes=%d", err, probes)
 				}
 				return
@@ -2069,7 +2069,7 @@ func TestCloneRejectsPendingDiskRecovery(t *testing.T) {
 	m, _ := opsTestManager(t)
 	i := nextInstance(t, m)
 	writeTestFile(t, filepath.Join(avd.Dir(m.Root, i), "userdata.cmp.keep"), "")
-	if _, err := m.Clone(t.Context(), i, CloneRequest{}); errs.DetailsOf(err)[errs.Reason] != "compact_image_changed" {
+	if _, err := m.Clone(t.Context(), i, CloneRequest{}); errs.DetailsOf(err)[errs.Reason] != emudisk.CompactImageChanged {
 		t.Fatalf("clone with pending disk recovery: %v", err)
 	}
 }
@@ -2154,7 +2154,7 @@ func TestCompactReplaceBlocked(t *testing.T) {
 					t.Fatalf("lost original: %v %v", st, e)
 				}
 			case "changed":
-				if errs.DetailsOf(err)[errs.Reason] != "compact_image_changed" {
+				if errs.DetailsOf(err)[errs.Reason] != emudisk.CompactImageChanged {
 					t.Fatalf("expected changed image: %v", err)
 				}
 				if st, e := os.Stat(overlay); e != nil || st.Size() != 4096 {
@@ -2195,7 +2195,7 @@ func TestCompactRejectsSwappedCopy(t *testing.T) {
 		}
 		swapped = compactFileID(t, tmp)
 	})
-	if errs.DetailsOf(err)[errs.Reason] != "compact_image_changed" {
+	if errs.DetailsOf(err)[errs.Reason] != emudisk.CompactImageChanged {
 		t.Fatalf("expected changed copy: %v", err)
 	}
 	if compactFileID(t, overlay) != original || compactFileID(t, tmp) != swapped {
@@ -3427,7 +3427,7 @@ func TestDiskReclaimCancelAfterLauncherLeavesForeignQemu(t *testing.T) {
 }
 
 func TestDiskReclaimDoesNotRestartChangedDisk(t *testing.T) {
-	failure := errs.WithDetail(errs.New(errs.Busy, "disk changed"), errs.Reason, "compact_image_changed")
+	failure := errs.WithDetail(errs.New(errs.Busy, "disk changed"), errs.Reason, emudisk.CompactImageChanged)
 	h := &reclaimHooks{running: true, marked: true, compactErr: failure}
 	h.install(t)
 	m := New(managerTestRoot(t, 3), nil)
