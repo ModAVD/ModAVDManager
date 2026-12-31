@@ -507,7 +507,7 @@ test('Android runs but adb does not reach it: said once it lasts', () => {
   const later = now + 13000;
   const [x, ...more] = all(later);
   assert.deepEqual(more, []);
-  assert.deepEqual(says(x), ['ask', '主号', '无法打开和安装应用']);
+  assert.deepEqual(says(x), ['ask', '主号', '无法触摸和打开应用']);
   show(online(1, '主号')); // adb is back
   assert.deepEqual(all(later), []);
   show(cut);

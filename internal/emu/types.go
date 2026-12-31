@@ -123,8 +123,9 @@ type InstanceInfo struct {
 	Running         bool        `json:"running"` // qemu process exists (MuMuManager is_process_started)
 	Booted          bool        `json:"booted"`  // Android finished booting (MuMuManager is_android_started)
 	// AdbUnavailable: Android has booted and runs, but adb does not reach it (refused, offline or not registered), so
-	// Booted comes from the guest's control channel. The picture, touches and the window work, whatever needs adb does
-	// not. Omitted when false, and always false for an instance without that channel.
+	// Booted comes from the guest's control channel. The picture is there, but touches and whatever else needs adb
+	// do not work: the window and the page read the screen's rotation through adb. Omitted when false, and always false
+	// for an instance without that channel.
 	AdbUnavailable bool `json:"adb_unavailable,omitempty"`
 	// Window: it runs with a window (started with --window or attached later); false when headless or not running.
 	// For the new engine the window belongs to the manager's window program (WindowPID), not to qemu. The way it

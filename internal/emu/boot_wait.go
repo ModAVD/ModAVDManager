@@ -392,7 +392,7 @@ func (m *Manager) adbUnusableAfterBoot(i int, booted time.Time) error {
 // adbMissingAfterBoot is adbUnusableAfterBoot for an instance that can be used and shut down without adb.
 func (m *Manager) adbMissingAfterBoot(i int, booted time.Time) error {
 	return errs.WithDetail(errs.Newf(errs.Timeout, "实例 %d 的安卓已开机并在运行，但管理器等待 %.0f 秒仍无法通过 adb 连接", i, time.Since(booted).Seconds()).
-		WithAdvice("画面、触摸和窗口可以照常使用，暂时无法打开或安装应用。要恢复连接，请正常关机后再开机").
+		WithAdvice("画面照常显示，但暂时不能触摸，也无法打开或安装应用。要恢复连接，请正常关机后再开机").
 		WithOutput(fmt.Sprintf("adb: port %d\n%s\n%s", m.Root.AdbServerPort(), m.Root.LogsDir(), adb.ServerLogLast(m.Root))), errs.Reason, errs.AdbUnavailable)
 }
 
