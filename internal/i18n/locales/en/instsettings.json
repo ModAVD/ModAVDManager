@@ -12,6 +12,7 @@
   "跟随 config.ini 的 hw.gpu.mode，新建的实例是 hardware": "what hw.gpu.mode in config.ini says, hardware for a new instance",
   "用显卡显示模拟器窗口里的画面，少占 CPU。窗口闪烁、发黑或花屏，但用标题栏「截图」存下来的图正常时，改成 off。下次打开窗口生效。": "Shows the picture in the emulator window with the graphics card, which takes less CPU. If the window flickers, goes black or looks corrupted but a picture saved with Screenshot in the title bar is fine, set off. Takes effect the next time the window opens.",
   "让显卡用压缩格式存放游戏的 ASTC 贴图，贴图多的游戏少占很多显存。显卡不支持时自动不用。贴图颜色或细节不对时，改成 off 对比；显存小的电脑关掉后，游戏可能闪退。下次开机生效。": "Keeps the ASTC textures of games in a compressed format on the graphics card, so games with many textures take much less graphics memory. Not used when the card does not support it. If colours or details of textures look wrong, set off to compare; with little graphics memory, games may then crash. Takes effect at the next start.",
+  "显存紧张时，给模拟器窗口和引擎留出显存。更新后游戏闪退或加载不了场景时，可改成 off 对比。关掉后，显卡驱动可能分配显存失败。修改后重启实例生效。": "Reserves graphics memory for the emulator window and engine when memory runs low. If a game crashes or fails to load a scene after an update, try off. The graphics driver may then fail to allocate memory. Restart the instance to apply the change.",
   "无法保存实例的应用 Root 设置": "Could not save app root access for this instance",
   "无法保存实例的转译方式": "Could not save the translation setting for this instance",
   "无法修改实例的设置文件": "Could not edit the instance's settings file",

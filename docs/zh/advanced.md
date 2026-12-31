@@ -81,6 +81,7 @@
 | `[emulator] next_gpu_low_latency` | 新 | `"on"` | — | 仅 Windows。让画面指令更快送到显卡，多用一点 CPU。部分游戏卡顿或画面不对时设为 `"off"` 对比。下次开机生效。 |
 | `[emulator] next_window_gpu` | 新 | `"on"` | — | 仅 Windows。用显卡显示窗口里的画面，少占 CPU。窗口闪烁、发黑或花屏但「截图」正常时设为 `"off"`。下次打开窗口生效。 |
 | `[emulator] next_texture_compression` | 新 | `"on"` | — | 仅 Windows。让显卡用压缩格式存放游戏的 ASTC 贴图，贴图多的游戏少占很多显存；显卡不支持时自动不用。贴图颜色或细节不对时设为 `"off"` 对比，显存小的电脑关掉后游戏可能闪退。下次开机生效。 |
+| `[emulator] next_vram_guard` | 新 | `"on"` | — | 仅 Windows。多个实例或其他程序占用较多显存时，引擎可能提前拒绝游戏的大块显存申请，为窗口和引擎留出空间。更新后游戏闪退或加载不了场景时，可设为 `"off"` 并重启实例对比。关掉后显卡驱动可能分配显存失败。改回 `"auto"` 并重启实例即可恢复。请使用同一整包中配套发布的新版管理器和引擎。旧版管理器会提示未知开关并忽略此项，旧版引擎不支持此项。 |
 | `[emulator] next_render_mode` | 新 | 跟随 `config.ini` 的 `hw.gpu.mode`，新建实例为硬件渲染 | — | Windows 和 Linux。`"hardware"` 用显卡，`"software"` 只用处理器，很慢，游戏会占满 CPU。显卡或驱动有问题、开不了机或花屏时可设为 `"software"` 对比。macOS 只支持硬件渲染。下次开机生效。 |
 | `[emulator] next_graphics_backend` | 新 | Vulkan | — | 仅 Linux 的 Google Play 实例，需要硬件渲染。安卓应用的 OpenGL ES 画面交给 `"vulkan"` 还是 `"opengl"`，某个游戏花屏、闪退时可换一种对比。`"opengl"` 会加载 KernelSU，允许客体 `adb shell` 使用 root，第一次开机会多冷启动一次。也能在实例设置里或用 `modavd set <编号> --graphics-backend` 改。0.61 版选过、保存在 `config.ini` 里的后端，在这里没写或写 `"auto"` 时继续生效。下次冷启动生效。 |
 | `[emulator] next_dns` | 新 | `"auto"` | — | 仅 Windows。安卓解析域名用的 DNS，详见下文。 |

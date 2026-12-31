@@ -1,5 +1,7 @@
 package instsettings
 
+import "modavd/internal/engine"
+
 // nextEnv lists the switches of the new engine and its window that those programs read as environment variables. People
 // set them in modavd.toml only: neither the documentation nor a message asks anyone to set a variable.
 var nextEnv = []struct {
@@ -19,6 +21,7 @@ var nextEnv = []struct {
 	{key: KeyNextWindowGPU, env: "MODAVD_WINDOW_GPU", off: "0", window: true, value: func(s Settings) string { return s.NextWindowGPU }},
 	// gfxstream: ASTC textures stored as BC7 (3) or decoded to RGBA8 (0)
 	{key: KeyNextTexCompress, env: "ANDROID_EMU_VK_ASTC_BC3", on: "3", off: "0", value: func(s Settings) string { return s.NextTextureCompression }},
+	{key: KeyNextVRAMGuard, env: "ANDROID_EMU_VK_VRAM_GUARD", on: "1", off: "0", value: func(s Settings) string { return s.NextVRAMGuard }},
 }
 
 // NextEngineEnv is what the settings add to the new engine's environment.
@@ -33,6 +36,9 @@ func (s Settings) nextEnviron(window bool) []string {
 	var env []string
 	for _, e := range nextEnv {
 		if e.window != window || s.Source(e.key) == Auto {
+			continue
+		}
+		if e.key == KeyNextVRAMGuard && engine.Next.Runtime().Process != engine.WindowsNextProcess {
 			continue
 		}
 		value := e.on
