@@ -356,7 +356,7 @@
   "在实例里执行一条 shell 命令": "Run a shell command in the instance",
   "在已开机的实例上打开一个应用，绝不开机": "Open an app on a running instance; never boots it",
   "在电脑的浏览器里打开 %s ，用要在实例里登录的 Google 账号登录，填入 GSF ID（登记页要哪种写法就填哪种）提交；等一会儿让登记生效，把实例关机再开机，再去登录\n": "Open %s in a browser on this PC, sign in with the Google account you want to use in the instance, enter the GSF ID (whichever form the registration page asks for) and submit; wait a while for the registration to take effect, shut down and start the instance again, and then sign in\n",
-  "在窗口里显示 Android 帧率（仅新引擎），默认 off，重新打开窗口后生效": "Show the Android frame rate in the window (new engine only), off by default. Takes effect when the window is opened again",
+  "显示帧率（仅新引擎，macOS 统计窗口呈现帧），默认 off，重新打开窗口后生效": "Show FPS (Next only, presented frames on macOS), off by default. Takes effect when the window is opened again",
   "在运行": "Running",
   "声音": "Sound",
   "声音 %v": "Sound %v",

@@ -50,6 +50,7 @@ type Display struct {
 	bundle, manifest, pin string
 	approved              string // exact four-role installation, never learned from the peer
 	extrasPin             string // optional library approval, never sent to the display
+	ShowFPS               bool   // per-instance preference for a new window
 }
 
 func userTemp() (string, error) {
@@ -268,7 +269,11 @@ func (d Display) Launch(ctx context.Context, key string) (Process, func(bool), e
 	defer C.free(unsafe.Pointer(c))
 	var created C.uint64_t
 	var handle unsafe.Pointer
-	pid := C.mv_display_launch(a, b, c, C.int(timeout.Milliseconds()), &created, &handle)
+	var fps C.int
+	if d.ShowFPS {
+		fps = 1
+	}
+	pid := C.mv_display_launch(a, b, c, C.int(timeout.Milliseconds()), fps, &created, &handle)
 	if pid < 0 {
 		if err := ctx.Err(); err != nil {
 			return Process{}, nil, err

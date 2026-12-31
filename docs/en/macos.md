@@ -104,6 +104,8 @@ Later commands need the same manifest. Once all windows are closed, delete it an
 
 ### Window commands
 
+With a matching NextDisplay build, `set <i> --show-window-fps on` shows the number of new frames presented by Metal each second. This applies when opening a new window. Use the Window menu to toggle it for the current session. A static screen can show zero.
+
 | Command | Behavior and result |
 | --- | --- |
 | `start <i> --window` | Starts the instance headlessly or adopts it, verifies the process, lease, boot ID and first heartbeat, then opens the window. An open window is only activated. On success `data.instance.window=true` and `window_pid` is the window process. |

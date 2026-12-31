@@ -103,7 +103,7 @@ var (
 	optImportTarget    = flagSpec{"target", kindString, "N", "要导入到的新引擎实例；本机 ModAVD 源必须给，目标不是新引擎实例就不会启动源"}
 	optNextTranslator  = flagSpec{"next-translator", kindString, "auto|google|digitalis", "ARM64 转译层（冷启动后生效）"}
 	optGraphicsBackend = flagSpec{"graphics-backend", kindString, "vulkan|opengl", "图形后端（仅 Linux 新引擎），默认 vulkan；opengl 会加载 KernelSU，允许 adb shell 使用 root。冷启动后生效"}
-	optShowWindowFPS   = flagSpec{"show-window-fps", kindString, "on|off", "在窗口里显示 Android 帧率（仅新引擎），默认 off，重新打开窗口后生效"}
+	optShowWindowFPS   = flagSpec{"show-window-fps", kindString, "on|off", "显示帧率（仅新引擎，macOS 统计窗口呈现帧），默认 off，重新打开窗口后生效"}
 	optSmartMemory     = flagSpec{"smart-memory-optimization", kindString, "on|off", "智能优化内存（仅 Windows 新引擎），默认 off，立即生效；减少内存占用，但游戏可能卡顿"}
 	optNextInstaller   = flagSpec{"next-installer", kindString, "auto|installerx|stock", "应用安装器：installerx 或安卓自带（stock，auto 也是它），冷启动后生效"}
 	optFrameGeneration = flagSpec{"frame-generation", kindString, "off|fsr|xess|dlss", "补帧（测试，仅 Windows 新引擎）：在窗口里补出中间帧，重新打开窗口后生效，默认 off"}

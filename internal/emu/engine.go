@@ -161,7 +161,7 @@ func engineCapsOn(p root.Platform, k engine.Kind, nativeDarwin bool) EngineCaps 
 		WindowShow:      hostOK && windowShowSupported(p, spec.Runtime, nativeDarwin),
 		WindowHide:      hostOK && WindowHideSupported(p) && windowShowSupported(p, spec.Runtime, nativeDarwin),
 		WindowDetach:    hostOK && windowDetachSupported(p, spec.Runtime, nativeDarwin),
-		WindowFPS:       hostOK && windowFPSSupported(spec.Runtime),
+		WindowFPS:       hostOK && windowFPSSupported(spec.Runtime, nativeDarwin),
 		AppRoot:         hostOK && approot.Supported(spec.Runtime),
 		DeviceProfile:   hostOK && avd.DeviceNamesSupported(spec.Process),
 		StorageDir:      hostOK && spec.Features.StorageDir,
@@ -226,8 +226,10 @@ func windowDetachSupported(p root.Platform, rt engine.Runtime, nativeDarwin bool
 	return (rt.UsesDisplaySession() || rt.Window == engine.WindowManager) && windowShowSupported(p, rt, nativeDarwin)
 }
 
-// windowFPSSupported: only the manager's window program reads the setting.
-func windowFPSSupported(rt engine.Runtime) bool { return rt.Window == engine.WindowManager }
+// The macOS window attaches after boot and reads its own launch environment.
+func windowFPSSupported(rt engine.Runtime, nativeDarwin bool) bool {
+	return rt.Window == engine.WindowManager || (nativeDarwin && rt.UsesDisplaySession())
+}
 
 // requireBridgeEngine refuses the execution bridge on an engine without it,
 // before any setting, marker or boot is touched.

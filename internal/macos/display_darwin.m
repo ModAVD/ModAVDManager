@@ -116,13 +116,14 @@ int mv_display_peer(int fd, int pid, uint64_t created, uid_t uid, const char *pi
 }
 
 int mv_display_launch(const char *bundle, const char *key, const char *manifest,
-                      int timeoutMs, uint64_t *created, void **handle) {
+                      int timeoutMs, int showFPS, uint64_t *created, void **handle) {
     @autoreleasepool {
         NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:bundle] isDirectory:YES];
         NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
         config.createsNewApplicationInstance = YES;
         config.activates = NO;
         config.promptsUserIfNeeded = NO;
+        config.environment = @{@"MODAVD_SHOW_FPS": showFPS ? @"1" : @"0"};
         NSMutableArray *args = [NSMutableArray arrayWithObjects:@"--listen", @"--rendezvous",
                                 [NSString stringWithUTF8String:key], nil];
         if (manifest[0]) {

@@ -79,7 +79,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		if req.ShowWindowFPS != nil && spec.Kind != engine.Next {
 			return nil, errs.New(errs.Unsupported, "Android 帧率显示仅适用于新引擎")
 		}
-		if req.ShowWindowFPS != nil && !windowFPSSupported(spec.Runtime) {
+		if req.ShowWindowFPS != nil && !windowFPSSupported(spec.Runtime, root.NativeDarwin) {
 			return nil, errs.New(errs.Unsupported, "macOS 上的窗口不支持显示 Android 帧率")
 		}
 		if req.FrameGeneration.Any() {

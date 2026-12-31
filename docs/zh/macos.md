@@ -104,6 +104,8 @@ PYTHON
 
 ### 窗口命令
 
+配套的 NextDisplay 支持 `set <i> --show-window-fps on`，下次新开窗口时显示最近一秒由 Metal 呈现的新帧数。也可以在“窗口”菜单临时切换。静止画面可能显示零帧。
+
 | 命令 | 行为和结果 |
 | --- | --- |
 | `start <i> --window` | 无头启动或接管实例，核对进程、租约、开机 ID 和首条心跳后打开窗口。窗口已经打开时只激活它。成功时 `data.instance.window=true`，`window_pid` 是窗口进程。 |

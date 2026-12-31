@@ -23,8 +23,27 @@ import (
 	"modavd/internal/logx"
 	"modavd/internal/macos"
 	"modavd/internal/root"
+	"modavd/internal/windowfps"
 	"modavd/internal/windowrec"
 )
+
+func TestNextDisplayFPSPreference(t *testing.T) {
+	if !engineCapsOn(root.DarwinPlatform(), engine.Next, true).WindowFPS ||
+		engineCapsOn(root.DarwinPlatform(), engine.Next, false).WindowFPS {
+		t.Fatal("window FPS requires native display support")
+	}
+	m, i := stockInstance(t)
+	for _, on := range []bool{true, false} {
+		result, err := m.Update(t.Context(), i, UpdateRequest{ShowWindowFPS: &on})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.AppliesNextBoot || result.Instance.Config.ShowWindowFPS != on ||
+			windowfps.Enabled(m.Root.InstanceMeta(i)) != on || result.Applied["show_window_fps"] != on {
+			t.Fatalf("wrong window FPS preference for %v", on)
+		}
+	}
+}
 
 // ==================== next_lease_darwin_test.go ====================
 func TestNextLaunchReservationIsNotAnOfflineInstance(t *testing.T) {

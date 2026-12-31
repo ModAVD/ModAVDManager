@@ -24,7 +24,7 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 	const (
 		create     = "data-encryption language timezone"
 		set        = "data-gb language timezone diagnostics app-keepalive smart-memory-optimization next-installer frame-generation frame-multiplier super-resolution boss-key"
-		mac        = " next-translator graphics-backend show-window-fps device-profile soc-manufacturer soc-model gl-vendor gl-renderer"
+		mac        = " next-translator graphics-backend device-profile soc-manufacturer soc-model gl-vendor gl-renderer"
 		classic    = "play-store kernelsu lkm-sha256 frame-generation"
 		fetch      = " accept-license keep-downloads mirror mirror-url connect-timeout stall-timeout manifest-timeout test-free-space-mb"
 		vendorFile = "source-install source-index source-file source-hash"
@@ -47,7 +47,7 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 		{"macos with a window", root.DarwinPlatform(), true, true, "", unix("device-options"),
 			map[string]string{"create": create, "set": set + mac, "start": "no-bridge", "stop": "force", "components": classic, "disk": "yes", "keymap": vendorFile}},
 		{"macos without cgo", root.DarwinPlatform(), false, false, "", unix("device-options", "update", "report-config", "collect-info", "window"),
-			map[string]string{"list": "extras", "create": create, "set": set + mac, "start": "window no-bridge wait", "stop": "force", "components": classic + fetch, "disk": "yes", "keymap": vendorFile}},
+			map[string]string{"list": "extras", "create": create, "set": set + mac + " show-window-fps", "start": "window no-bridge wait", "stop": "force", "components": classic + fetch, "disk": "yes", "keymap": vendorFile}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("DISPLAY", tc.display)
@@ -56,6 +56,7 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 				c := &h.info.Capabilities
 				c.Reports, c.ComponentsFetch, c.Update = tc.native, tc.native, tc.native
 				h.next.WindowShow, h.next.WindowDetach = tc.native, tc.native
+				h.next.WindowFPS = tc.native
 			}
 			// The Linux problem report comes and goes with its own declaration.
 			if h.info.Capabilities.Reports && tc.platform.Linux() {

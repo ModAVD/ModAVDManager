@@ -16,7 +16,7 @@ type EngineCaps struct {
 	WindowHide bool `json:"window_hide"`
 	// WindowDetach: the window can be closed while the instance runs on in the background.
 	WindowDetach bool `json:"window_detach"`
-	// WindowFPS: the window can draw the Android frame rate (show_window_fps).
+	// WindowFPS: the window can show FPS (show_window_fps).
 	WindowFPS bool `json:"window_fps"`
 	// AppRoot: apps can be granted superuser access. For an instance also its image counts.
 	AppRoot bool `json:"app_root"`
