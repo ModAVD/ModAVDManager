@@ -132,7 +132,7 @@ func (s *server) handleScreenshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	edge := 0
-	if sharedMemoryScreenshots && query.Get("format") == "thumbnail" {
+	if s.liveScreenshots && query.Get("format") == "thumbnail" {
 		pixels, err := strconv.Atoi(query.Get("edge"))
 		if err != nil || pixels < 1 || pixels > thumbnailMaxEdge {
 			writeError(w, errs.Newf(errs.InvalidArgument, "缩略图边长必须在 1 到 %d 像素之间", thumbnailMaxEdge))
@@ -164,7 +164,7 @@ func (s *server) handleScreenshot(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleRawScreenshot(w http.ResponseWriter, r *http.Request, i int, after string) {
-	if !sharedMemoryScreenshots {
+	if !s.liveScreenshots {
 		s.handleNoAPI(w, r)
 		return
 	}
@@ -282,7 +282,7 @@ func (s *server) screenshotError(ctx context.Context, i int, e *shotEntry, err e
 	if !in.Booted {
 		return notBooted(i)
 	}
-	if !sharedMemoryScreenshots {
+	if !s.liveScreenshots {
 		return err
 	}
 	return errs.New(errs.Internal, "取不到画面").WithAdvice("到顶栏「组件」检查共享内存截图组件和设置")

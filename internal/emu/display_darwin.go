@@ -6,10 +6,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
+	"sync"
 	"time"
 
 	"modavd/internal/adb"
 	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/emu/guestime"
 	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/host"
 	"modavd/internal/macos"
@@ -106,7 +109,12 @@ func (m *Manager) reserveDisplay(ctx context.Context, l root.NextLease, session 
 	if err != nil {
 		return r, err
 	}
-	r.offer = &macos.DisplayOffer{
+	var input *os.File
+	if m.Root != nil && m.Root.DarwinSharedVideo() && guestime.DarwinAPK() != "" {
+		m.TypingDone(l.Instance)
+		input, _ = guestime.DisplayRelay(m.Root, l)
+	}
+	r.offer = &macos.DisplayOffer{IME: input,
 		QEMU: host.Process{PID: l.QEMU.PID, Created: l.QEMU.Created}, Heartbeat: stream,
 		Credential: func() (int, []byte, error) {
 			if !m.currentDisplay(l, r.rec) {
@@ -117,7 +125,7 @@ func (m *Manager) reserveDisplay(ctx context.Context, l root.NextLease, session 
 	}
 	defer func() {
 		if err != nil {
-			r.offer.Heartbeat.Close()
+			r.offer.CloseStreams()
 			if r.release != nil {
 				r.release(true)
 			}
@@ -172,7 +180,7 @@ func (m *Manager) releaseDisplay(i int, r displayReservation) {
 	if r.offer == nil {
 		return
 	}
-	r.offer.Heartbeat.Close()
+	r.offer.CloseStreams()
 	r.release(!r.offer.Sent)
 	if !r.offer.Sent {
 		if lock, ok, err := m.tryOperationLock(i, "window"); err == nil && ok {
@@ -447,4 +455,92 @@ func (m *Manager) nextDisplayVisible(ctx context.Context, i int, cmd string) (*W
 		}
 	}
 	return res, nil
+}
+
+// Reuse a verified handle for each active screen. A new QEMU must hold this
+// workspace's current lease before requesting the mapping by console port.
+type darwinFrames struct {
+	r       *root.Root
+	mu      sync.Mutex
+	screens map[string]darwinFrame
+}
+
+type darwinFrame struct {
+	process root.NextProcess
+	frame   *macos.ExtrasFrame
+}
+
+func DarwinFrames(r *root.Root) *darwinFrames {
+	if r == nil || !r.DarwinSharedVideo() || !macos.ExtrasAvailable() {
+		return nil
+	}
+	return &darwinFrames{r: r, screens: make(map[string]darwinFrame)}
+}
+
+func (f *darwinFrames) Source() (library, digest, producer string) {
+	library, digest = macos.ExtrasFile()
+	return library, digest, filepath.Join(f.r.EngineEmulatorDir(), root.DarwinNextQEMU)
+}
+
+func (f *darwinFrames) Close() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, binding := range f.screens {
+		binding.frame.Close()
+	}
+	f.screens = nil
+}
+
+var errFrameUnavailable = errors.New("shared frame unavailable")
+
+type readDarwinFrame func(uint32, []byte) (int32, int32, int32, uint32, uint64, int32)
+
+func (f *darwinFrames) Acquire(serial string) (readDarwinFrame, func(), error) {
+	f.mu.Lock()
+	if f.screens == nil {
+		f.mu.Unlock()
+		return nil, nil, errFrameUnavailable
+	}
+	binding, ok := f.screens[serial]
+	if ok {
+		if p, found := host.ProcessIdentity(binding.process.PID); found && p.Created == binding.process.Created {
+			return binding.frame.Read, f.mu.Unlock, nil
+		}
+		binding.frame.Close()
+		delete(f.screens, serial)
+	}
+	binding, ok = f.open(serial)
+	if !ok {
+		f.mu.Unlock()
+		return nil, nil, errFrameUnavailable
+	}
+	f.screens[serial] = binding
+	return binding.frame.Read, f.mu.Unlock, nil
+}
+
+func (f *darwinFrames) open(serial string) (darwinFrame, bool) {
+	port, ok := consolePortOfSerial(serial)
+	if !ok {
+		return darwinFrame{}, false
+	}
+	i, ok := f.r.Ports().IndexOfConsole(port)
+	if !ok || f.r.Ports().Serial(i) != serial {
+		return darwinFrame{}, false
+	}
+	lease, err := f.r.ReadNextLease(i)
+	if err != nil || lease.Phase != "ready" || lease.Console != port {
+		return darwinFrame{}, false
+	}
+	q, ok := host.ProcessIdentity(lease.QEMU.PID)
+	if !ok || q.Created != lease.QEMU.Created {
+		return darwinFrame{}, false
+	}
+	if _, ok := adb.NextRuntimeOf(f.r, q, i); !ok {
+		return darwinFrame{}, false
+	}
+	frame := macos.OpenExtrasFrame(filepath.Join(lease.Program, root.DarwinNextQEMU), port)
+	if frame == nil {
+		return darwinFrame{}, false
+	}
+	return darwinFrame{lease.QEMU, frame}, true
 }

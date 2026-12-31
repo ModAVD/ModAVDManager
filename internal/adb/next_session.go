@@ -166,3 +166,25 @@ func (s *NextSession) EmuKill(ctx context.Context) error {
 	_, err := s.command(ctx, s.client.Root.ScriptAdbServerPort(), "emu", "kill")
 	return err
 }
+
+// VerifyNextInput binds the service and the selected serial to the same
+// installation before and after checking the connected IME.
+func VerifyNextInput(r *root.Root, i, port int, serial string) bool {
+	if r == nil || !r.DarwinSharedVideo() || !root.ValidIndex(i) ||
+		port != r.AdbServerPort() || serial != r.Ports().Serial(i) {
+		return false
+	}
+	l, err := r.ReadNextLease(i)
+	if err != nil || l.Phase != "ready" {
+		return false
+	}
+	if _, ok := nextServer(r, port); !ok {
+		return false
+	}
+	p, ok := identityProcess(l.QEMU.PID)
+	if !ok || p.Created != l.QEMU.Created {
+		return false
+	}
+	_, ok = NextRuntimeOf(r, p, i)
+	return ok
+}

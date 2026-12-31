@@ -343,6 +343,9 @@ func EmulatorLauncherPresent(sdk string) bool {
 	if isFile(filepath.Join(sdk, "emulator", CurrentPlatform().Emulator)) {
 		return true
 	}
+	if NativeDarwin {
+		return isFile(filepath.Join(sdk, NextEngineDir, "emulator"))
+	}
 	return CurrentPlatform().Windows() && isFile(filepath.Join(sdk, "emulator", NextEngineDir, NextEngineLauncher))
 }
 
@@ -549,6 +552,14 @@ func validEngineMarkerKey(name string) bool {
 // match the file. A missing marker, a broken or old-format one and a recorded
 // file that is gone or does not match are told apart.
 func ReadEngineMarker(dir string) (EngineMarker, EngineSelfBuiltState) {
+	if NativeDarwin {
+		if _, err := os.Lstat(filepath.Join(dir, EngineMarkerFile)); os.IsNotExist(err) {
+			return EngineMarker{}, EngineMarkerMissing
+		}
+		if m, ok := DarwinNextMarker(dir); ok {
+			return m, EngineMarkerOK
+		}
+	}
 	data, err := ReadFileShared(filepath.Join(dir, EngineMarkerFile))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

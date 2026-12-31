@@ -277,7 +277,7 @@ func resolve(flag, env, exe string) (*Root, error) {
 			}
 		}
 	}
-	advice := "用 --root 指定根目录（里面有 sdk 文件夹和 mas-avd.json），或设置环境变量 " + EnvRoot
+	advice := "用 --root 指定包含 sdk 文件夹的根目录，或设置环境变量 " + EnvRoot
 	if CurrentPlatform().MirrorOS == "macos" {
 		advice += "；ModAVD.app 放在根目录，或 modavd 放在根目录或 tools 文件夹里时会自动找到"
 	} else {
@@ -312,6 +312,20 @@ func openDir(dir, what string) (*Root, error) {
 	}
 	if !fi.IsDir() {
 		return nil, errs.New(errs.NotFound, "选中的 ModAVD 安装位置不是文件夹").WithOutput(what + abs)
+	}
+	if NativeDarwin {
+		// The selected root may be a link, but the Next launcher refuses
+		// links anywhere in ANDROID_TMP. Resolve the root once, before
+		// deriving private paths, locks or the Manager's session identity.
+		canonical, err := filepath.EvalSymlinks(abs)
+		if err != nil {
+			return nil, errs.Wrap(errs.NotFound, err, "无法打开选中的 ModAVD 安装文件夹").WithOutput(what + abs)
+		}
+		current, err := os.Stat(canonical)
+		if err != nil || !os.SameFile(fi, current) {
+			return nil, errs.New(errs.NotFound, "无法打开选中的 ModAVD 安装文件夹").WithOutput(what + abs)
+		}
+		abs = canonical
 	}
 	return &Root{Dir: abs}, nil
 }
@@ -1022,7 +1036,7 @@ func (r *Root) Components() []ComponentStatus {
 	}
 	var extra []ComponentStatus
 	if p := CurrentPlatform(); p.SDKEngine() == NextEngineName {
-		// Preview is the only launchable engine. Keep the SDK dependency
+		// Launch Next separately. Keep the SDK dependency
 		// and optional standalone window visible in components status.
 		emulator.ID, emulator.Name = "emulator-sdk", "Android Emulator SDK 37.3.10"
 		extra = []ComponentStatus{emulator}
@@ -1032,7 +1046,10 @@ func (r *Root) Components() []ComponentStatus {
 			extra[0].Installed = extra[0].Installed && darwinSDKTools(r.CoreDir())
 		}
 		emulator = ComponentStatus{ID: "emulator", Name: "Android Emulator Preview " + StockPreviewVersion,
-			LocalSDK: local, Version: r.EmulatorVersionFor(NextEngineName), Installed: r.StockPreviewReady()}
+			LocalSDK: local, Version: r.EmulatorVersionFor(NextEngineName), Installed: r.NextProgramReady()}
+		if r.DarwinSharedVideo() {
+			emulator.Name = "ModAVD Next " + StockPreviewVersion
+		}
 	}
 	launcher := r.launcherStatus()
 	rows := []ComponentStatus{

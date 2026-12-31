@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +27,13 @@ import (
 // Mutations run on a context the browser cannot cancel: a closed tab must not leave half-written instance files.
 func detached(r *http.Request) context.Context { return context.WithoutCancel(r.Context()) }
 
+type extrasView struct {
+	API      int    `json:"api_version"`
+	Library  string `json:"lib"`
+	SHA256   string `json:"sha256"`
+	Producer string `json:"producer_path"`
+}
+
 // infoView is GET /api/info.
 type infoView struct {
 	Version            string       `json:"version"`
@@ -36,6 +42,7 @@ type infoView struct {
 	Root               emu.RootInfo `json:"root"`
 	CustomResolution   bool         `json:"custom_resolution"`
 	LiveScreenshots    bool         `json:"live_screenshots"`
+	ModAVDExtras       *extrasView  `json:"modavd_extras,omitempty"`
 	LiveTouch          bool         `json:"live_touch,omitempty"` // new-engine instances take fingers while they move
 	BugReportSupported bool         `json:"bug_report_supported"`
 	HostGPUSupported   bool         `json:"host_gpu_supported,omitempty"`
@@ -53,8 +60,9 @@ func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
 		APIVersion:         buildinfo.HTTPAPIVersion,
 		Root:               s.mgr.RootInfo(),
 		CustomResolution:   true,
-		LiveScreenshots:    sharedMemoryScreenshots,
-		LiveTouch:          sharedMemoryScreenshots && emu.CanTouch("next"),
+		LiveScreenshots:    s.liveScreenshots,
+		ModAVDExtras:       s.extras,
+		LiveTouch:          s.liveScreenshots && emu.CanTouchInstance(s.root, "next"),
 		BugReportSupported: diagCheckBugReport() == nil,
 		HostGPUSupported:   emu.HostGPUSupported(),
 		GameSessions:       sessions && !HeadlessHost(),
@@ -464,14 +472,27 @@ func startOptions(launch *string, game, supported, headless bool) (emu.StartOpti
 // startInstanceJob is the start job of instance i, with the app to open afterwards when launch is given (nil: none;
 // an empty name is a bad name like any other, not "none").
 func (s *server) startInstanceJob(i int, launch *string, game, headless bool) (jobView, error) {
-	sessions := emu.GameSessionsSupported()
+	return s.queueStart(i, launch, game, headless, emu.GameSessionsSupported())
+}
+
+// Shortcuts request a verified window before launching the app wherever game
+// sessions are supported. HTTP callers still opt in explicitly with game=true.
+func (s *server) startShortcut(req StartRequest, sessions bool) (jobView, error) {
+	var launch *string
+	if req.Launch != "" {
+		launch = &req.Launch
+	}
+	return s.queueStart(req.Index, launch, launch != nil && sessions && !HeadlessHost(), false, sessions)
+}
+
+func (s *server) queueStart(i int, launch *string, game, headless, sessions bool) (jobView, error) {
 	opt, err := startOptions(launch, game, sessions, headless || HeadlessHost() || startsWithoutWindow(engine.Next.Runtime(), sessions))
 	if err != nil {
 		return jobView{}, err
 	}
 	return s.startJob(kindStart, i, func(ctx context.Context, j *job, b backend) (any, error) {
 		opt.Progress = s.progressFn(j)
-		res, err := startWithSession(ctx, b, i, opt)
+		res, err := b.Start(ctx, i, opt)
 		if err == nil && res != nil && (res.Game == nil || !res.Game.Interrupted) {
 			// An interrupted game launch may have lost this boot's identity.
 			// Refresh only after setup is complete on the intended guest.
@@ -1050,29 +1071,4 @@ func (s *server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
-}
-
-// A CLI-backed job must use play. Passing Game to an older Start adapter
-// would silently turn it into a plain start --launch.
-func startWithSession(ctx context.Context, b backend, i int, opt emu.StartOptions) (*emu.StartResult, error) {
-	if cli, ok := b.(interface {
-		runCLIJSON(context.Context, []string, func(emu.Progress), any) error
-	}); ok && opt.Game {
-		if opt.Launch == nil || !opt.Window || opt.Headless {
-			return nil, errs.New(errs.InvalidArgument, "游戏会话需要带窗口启动并指定应用")
-		}
-		args := []string{"play", strconv.Itoa(i), emu.FormatAppTarget(*opt.Launch)}
-		if opt.WaitGame {
-			args = append(args, "--wait")
-		}
-		if opt.Timeout > 0 {
-			args = append(args, "--timeout="+strconv.Itoa(int((opt.Timeout-1)/time.Second)+1))
-		}
-		var result emu.StartResult
-		if err := cli.runCLIJSON(ctx, args, opt.Progress, &result); err != nil {
-			return nil, err
-		}
-		return &result, nil
-	}
-	return b.Start(ctx, i, opt)
 }

@@ -178,7 +178,7 @@ func macNextRuntime(r *root.Root, process host.Process, i int, platform root.Pla
 		return RuntimeFile{}, false
 	}
 	lease, err := r.ReadNextLease(i)
-	if err != nil || !r.StockPreviewReady() || lease.QEMU.PID != 0 && lease.QEMU != (root.NextProcess{PID: process.PID, Created: process.Created}) {
+	if err != nil || !r.NextProgramReady() || lease.QEMU.PID != 0 && lease.QEMU != (root.NextProcess{PID: process.PID, Created: process.Created}) {
 		return RuntimeFile{}, false
 	}
 	q, ok := identityProcess(process.PID)

@@ -55,3 +55,10 @@ func TestNextProcessArgumentsStaySeparate(t *testing.T) {
 		}
 	}
 }
+
+func TestMacNextVerifiedSharedVideo(t *testing.T) {
+	got, err := nextArgsFor(engine.DarwinNextProcess, "mas_1", 21210, 4096, ArgsOptions{GPUMode: "host", NextPlay: true, Headless: true, DarwinSharedVideo: true})
+	if err != nil || !slices.Contains(got, "-share-vid") || !slices.Contains(got, "-grpc-use-token") {
+		t.Fatalf("%v %v", got, err)
+	}
+}

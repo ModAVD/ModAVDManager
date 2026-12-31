@@ -39,18 +39,26 @@ var postTimeout = 3 * time.Second
 // status and the body (at most 64 KiB). Only the manager's own address from its state file is accepted, the login
 // cookie goes nowhere else, and neither an environment proxy nor a redirect is followed.
 func postManager(st state, path string, body any) (int, []byte, error) {
+	return requestManager(st, http.MethodPost, path, body)
+}
+
+func requestManager(st state, method, path string, body any) (int, []byte, error) {
 	base, err := url.Parse(st.URL)
 	if err != nil || base.Scheme != "http" || base.Host != "127.0.0.1:"+strconv.Itoa(st.Port) ||
 		base.User != nil || base.Path != "/" || base.RawQuery != "" || base.Fragment != "" || st.Port <= 0 || st.Port > 65535 {
 		return 0, nil, fmt.Errorf("管理器地址不对")
 	}
-	data, err := json.Marshal(body)
-	if err != nil {
-		return 0, nil, err
+	var payload io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		payload = strings.NewReader(string(data))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), postTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, st.URL+path, strings.NewReader(string(data)))
+	req, err := http.NewRequestWithContext(ctx, method, st.URL+path, payload)
 	if err != nil {
 		return 0, nil, err
 	}

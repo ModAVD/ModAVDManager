@@ -117,10 +117,11 @@ func (u *Updater) readNativeState() (*nativeState, error) {
 		return nil, packageError("上次更新的记录不完整或不一致，无法继续").WithOutput("更新事务缺少交换单元")
 	}
 	if st.Phase == phaseSwapping || st.Phase == "rolling_back" {
-		for _, unit := range []string{"sdk/emulator", "ModAVD.app", "tools", manifestName} {
-			if !seen[unit] {
-				return nil, packageError("上次更新的记录不完整或不一致，无法继续").WithOutput(fmt.Sprintf("更新事务缺少必需单元: %s", unit))
-			}
+		if unit := missingNativeUnit(seen); unit != "" {
+			return nil, packageError("上次更新的记录不完整或不一致，无法继续").WithOutput(fmt.Sprintf("更新事务缺少必需单元: %s", unit))
+		}
+		if mixedNativeProfile(seen) {
+			return nil, packageError("上次更新的记录不完整或不一致，无法继续")
 		}
 	}
 	return &st, nil
@@ -194,6 +195,9 @@ func (u *Updater) nativeUpdate(ctx context.Context, install bool) (*Status, erro
 	// Recheck the local prerequisite after verification and locking, before
 	// changing any installation unit. Do not trust the earlier package identity.
 	if err := u.recheckNativeMinimum(st, v); err != nil {
+		return u.finish(st), err
+	}
+	if err := u.checkNativeProfile(m); err != nil {
 		return u.finish(st), err
 	}
 	if err := u.validateNativeDestinations(m); err != nil {
@@ -390,6 +394,9 @@ func (u *Updater) prepareNative(ctx context.Context, st *Status) (err error) {
 	v, _ := ParseVersion(m.Version)
 	if source != "local" && v != expected {
 		return packageError("更新包版本与发布版本不一致")
+	}
+	if err := u.checkNativeProfile(m); err != nil {
+		return err
 	}
 	if cur, ok := LocalVersion(u.Root); ok && !cur.Less(v) {
 		return packageError("更新包 %s 不比本地 %s 新", v.Display(), cur.Display())

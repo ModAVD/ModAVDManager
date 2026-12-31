@@ -25,12 +25,15 @@ func TestWindowV1Profile(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"window_protocol":    float64(displayproto.Version),
-		"engine_version":     root.StockPreviewVersion,
-		"engine_build":       root.StockPreviewBuild,
-		"cli_identifier":     macos.CLIIdentifier,
-		"display_identifier": macos.DisplayIdentifier,
-		"input_lock_prefix":  displayproto.InputLockPrefix,
+		"custom_engine_build":    root.DarwinNextBuild,
+		"window_protocol":        float64(displayproto.Version),
+		"engine_version":         root.StockPreviewVersion,
+		"engine_build":           root.StockPreviewBuild,
+		"cli_identifier":         macos.CLIIdentifier,
+		"manager_cli_identifier": macos.ManagerCLIIdentifier,
+		"manager_identifier":     macos.ManagerIdentifier,
+		"display_identifier":     macos.DisplayIdentifier,
+		"input_lock_prefix":      displayproto.InputLockPrefix,
 	}
 	if !maps.Equal(profile, want) || root.StockPreviewPackage != "emulators;"+root.StockPreviewBuild {
 		t.Fatalf("window v1 profile does not match this build: got %v, want %v", profile, want)

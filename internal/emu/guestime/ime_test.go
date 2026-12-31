@@ -528,3 +528,13 @@ func TestInstallFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestMacBuildKeepsInstalledSigner(t *testing.T) {
+	original := imeState{2, devSigner, true, ID, true}
+	g := fakeImeGuest{imeState: original}
+	log, _ := recordingLog()
+	if run(log, 0, fakeApkPath, 3, 1, fakeApkSHA, g.io(), false) || g.imeState != original ||
+		len(g.adbCalls) != 1 || g.adbCalls[0] != "install -r "+fakeApkPath {
+		t.Fatal("unexpected signer replacement", g.adbCalls)
+	}
+}

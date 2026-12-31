@@ -4,7 +4,7 @@
 
 macOS 版还在开发，没有可下载的整包，要自己装配。只支持 Apple Silicon 和 Android 17 新引擎（`next`，`arm64-v8a`）。
 
-官方只发布后端：命令行、HTTP API、MCP 和在浏览器里打开的管理页面。桌面界面由社区提供，macOS 用 [ModAVD-Mac-UI](https://github.com/ModAVD/ModAVD-Mac-UI)。
+本仓库提供命令行、HTTP API、MCP 和浏览器管理页面。Apple Silicon 桌面端请参阅 [ModAVD-FlutterUI 连接指南](https://github.com/ModAVD/ModAVD-FlutterUI/blob/main/docs/macos-flutter.md)。
 
 ## 准备根目录
 
@@ -13,7 +13,7 @@ macOS 版还在开发，没有可下载的整包，要自己装配。只支持 A
 | 目录 | 内容 |
 | --- | --- |
 | `sdk/emulator/` | SDK 工具 37.3.10 |
-| `sdk/engine-next/` | 启动器、加速检查和 QEMU，来自 Android Emulator 37.1.11（`emulators;17204250`） |
+| `sdk/engine-next/` | ModAVD 自编 Next 或 Android Emulator Preview 37.1.11（`emulators;17204250`） |
 | `sdk/platform-tools/` | `adb` |
 | `sdk/system-images/` | Android 17 Google Play `arm64-v8a` 系统镜像 |
 
@@ -58,7 +58,9 @@ macOS 版还在开发，没有可下载的整包，要自己装配。只支持 A
 
 macOS 的 NextDisplay 窗口要求每边不超过 2400 像素，且总像素不超过 2,592,000。2560×1440 等超限尺寸可使用 `--headless` 后台模式。若窗口拒绝打开，请调低尺寸后关机再启动。连接运行中的实例时，优先检查当前硬件宽高。
 
-管理器没有附带窗口程序 `NextDisplay.app`。先按 ModAVD 仓库的 [NextDisplay 说明](https://github.com/ModAVD/ModAVD/blob/main/ports/macos/next-display/README.md)编译，再绑定到命令行。命令行须是 Apple Silicon 上原生的 cgo 构建。
+管理器独立组件没有附带窗口程序。使用配套版本的 [NextDisplay](https://github.com/ModAVD/ModAVD/blob/main/ports/macos/next-display/README.md)，把 `NextDisplay.app` 放在 `ModAVD.app` 与 `tools/` 旁边。三个控制入口的签名标识分别是 `org.modavd.manager`、`org.modavd.manager-cli` 和 `org.modavd.cli`。同团队 Developer ID 签名的程序自动发现并验证窗口，FlutterUI 可直接通过 HTTP 开窗。本地 ad-hoc 安装须先核对来源，按窗口说明运行 `next_display.py` 登记四个签名。移动或升级后重新登记。若外置盘上的签名验证超时，建议把程序放在内置盘，使用 `--root` 选择外置数据。
+
+单独联调 CLI 时可手工绑定。命令行须是 Apple Silicon 上原生的 cgo 构建。
 
 1. 把 `NextDisplay.app` 放在命令行程序所在的目录或它的子目录里。
 2. 将环境变量 `MODAVD_NEXT_DISPLAY` 设为它相对于命令行程序目录的路径，例如 `NextDisplay.app`。
@@ -111,11 +113,15 @@ PYTHON
 | `start <i> --window --launch <包名> [--wait]` | 窗口就绪后才打开应用。`start` 的说明见[命令行参考](cli.md#start)。 |
 | `stop <i>` | 先收回窗口的授权，再同步并关机。 |
 
+## 共享画面和文字输入
+
+只有验证通过的 ModAVD 自编版本（`modavd-17124834`）才传 `-share-vid`。Google Preview 继续用 ADB 截图。把配套的已签名动态库放在管理器旁的 `extras/libmodavd_extras.dylib`，本机临时签名构建还要把库一起登记。重开管理器后查看 `/api/info` 的 `live_screenshots` 和 `live_touch`。本机导出的 MaaFramework 6 配置使用私有绑定，实例重启会重新连接。更换实例或移动目录后请重新导出。
+
+输入中文需要与管理器编译时记录的摘要一致的 `extras/modavd-ime.apk`。先点中 Android 输入框。管理器会核对输入法、APK 摘要和客体套接字归属，再转发文字。连接独立窗口期间请在窗口内打字。如果未收到确认，先检查输入框再决定是否重新输入。
+
 ## 更新
 
-没有 macOS 整包，`modavd update check` 会返回 `update_unavailable`。
-
-[本地更新包](../macos/MACOS.md)包含 `sdk/emulator`，但不能带 `sdk/engine-next`，因此还不能用来更新上面的根目录。
+使用含 `sdk/engine-next`、`NextDisplay.app` 和管理器的 [Next 更新包](../macos/MACOS.md)，保留 `sdk/emulator` 里的 SDK 工具。经典引擎更新包无法更新此布局。远端检查取决于有没有发布兼容附件。临时签名的程序更新后，如已配对的签名变化，需核验新版并重新登记。
 
 在兼容的根目录中，用 `update prepare` 或 `update install` 指定本地签名整包时，必须同时传入 `--package ZIP --sha256 HEX`。`ZIP` 是文件路径，`HEX` 是从独立可信渠道取得的 SHA-256 摘要（64 个十六进制字符）。
 
@@ -135,8 +141,8 @@ PYTHON
 引擎始终以无头方式启动，独立窗口在开机后连接：
 
 - **验签**：`start --window` 在开机前验签一次，启动新窗口前再确认绑定。`window show` 在启动窗口或向已有窗口发命令前验签一次。`list` 和 `status` 不扫描应用包，只核验当前进程、租约和双向签名挑战。
-- **目录权限**：选定的根目录可以是符号链接，根目录里面不能有链接。发现记录所在的 `Library/Caches/TemporaryItems/avd/running` 五级目录必须归当前用户所有，启动时会把旧的 0755 目录收紧到 0700。有其他用户可写的目录、链接或共享的私有主目录时拒绝启动。
+- **目录权限**：选定的根目录可以是符号链接，打开时会解析成真实路径。运行目录内的私有文件和目录不允许使用链接。发现记录所在的 `Library/Caches/TemporaryItems/avd/running` 五级目录必须归当前用户所有，启动时会把旧的 0755 目录收紧到 0700。有其他用户可写的目录、链接或共享的私有主目录时拒绝启动。
 - **打开窗口**：窗口先回复 `Preparing`，管理器通过 `Status` 等到 `Ready`，保存授权后再提交。等待到期返回 `timeout`，主动取消返回 `canceled`。交接前失败会清理本次未发送的记录，可以立即重试。回执丢失时查询原会话，不会重发凭据。
-- **连接**：`window_protocol=1` 使用私有 Unix socket，每次连接都用审计令牌和代码签名双向鉴权。首次交接只发送一次凭据和一个只读的心跳描述符。命令行退出后，由独立的 `/bin/cat -u` 转发固定的开机 ID 输出流。
+- **连接**：`window_protocol=1` 使用私有 Unix socket，每次连接都用审计令牌和代码签名双向鉴权。首次交接发送一次性凭据和一个只读心跳描述符。可选的 `commit-v1` 通过独立的私有套接字传递文字和回执。命令行退出后，由独立的 `/bin/cat -u` 转发固定的开机 ID 输出流。
 - **断开**：输入按进程和开机标识隔离。断流，或宿主清醒时连续 3 秒没有有效心跳，窗口会关闭。睡眠唤醒后连接已断时，用 `window <i> show` 重新打开。窗口被强制结束后，重新打开窗口或关机时会回收它留下的套接字和输入锁。重连画面时暂停输入，收到新首帧后恢复。
 - **关机**：`stop` 向窗口发送 `Revoke`。确认不了时记录警告，然后继续同步和关机。关机后只回收本次开机中已经退出的窗口记录。

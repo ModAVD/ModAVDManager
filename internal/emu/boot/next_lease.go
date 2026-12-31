@@ -60,7 +60,7 @@ func nextPortsAndLockFree(avd string, port int) bool {
 // the manager starts the private ADB servers.
 func CheckNextLaunch(r *root.Root, l root.NextLease, exe string) error {
 	i := l.Instance
-	if !r.StockPreviewReady() || exe != filepath.Join(l.Program, "emulator") ||
+	if !r.NextProgramReady() || exe != filepath.Join(l.Program, "emulator") ||
 		!adb.NextRegistrationClear(r, i) || !nextPortsAndLockFree(l.AVD, l.Console) {
 		return NextLeaseBusy(i)
 	}

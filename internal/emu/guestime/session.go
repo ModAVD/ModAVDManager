@@ -44,9 +44,13 @@ type Session struct {
 
 // Open connects to the host IME. ctx is only for connecting: the Session outlives it.
 func Open(ctx context.Context, port int, serial string) (*Session, error) {
+	return openSession(ctx, port, serial, nil)
+}
+
+func openSession(ctx context.Context, port int, serial string, verify func() bool) (*Session, error) {
 	life, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, cancel)
-	conn, focused, err := open(life, port, serial)
+	conn, focused, err := open(life, port, serial, verify)
 	if !stop() && err == nil {
 		conn.Close()
 		err = ctx.Err()

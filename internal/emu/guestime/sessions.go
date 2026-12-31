@@ -29,8 +29,10 @@ var connect = func(ctx context.Context, port int, serial string) (connection, er
 
 // Sessions are the connections that are kept while somebody types, one for each instance. A nil *Sessions has none.
 type Sessions struct {
-	mu sync.Mutex
-	of map[int]*kept
+	// Set at construction on the isolated, unrooted Next transport only.
+	Verify func(i, port int, serial string) bool
+	mu     sync.Mutex
+	of     map[int]*kept
 }
 
 type kept struct {
@@ -84,7 +86,13 @@ func (t *Sessions) Send(ctx context.Context, i, port int, serial string, ops []t
 	for {
 		old := k.conn != nil
 		if !old {
-			conn, err := connect(ctx, port, serial)
+			var conn connection
+			var err error
+			if t.Verify != nil {
+				conn, err = openSession(ctx, port, serial, func() bool { return t.Verify(i, port, serial) })
+			} else {
+				conn, err = connect(ctx, port, serial)
+			}
 			if err != nil {
 				return err
 			}

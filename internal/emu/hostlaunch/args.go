@@ -124,6 +124,7 @@ type ArgsOptions struct {
 	NextDigitalis       string
 	PreviousDigitalis   string
 	NextInstaller       []string // IDs of the package installer modules this Next boot may use
+	DarwinSharedVideo   bool     // validated ModAVD build only
 	NextHostComposerOff bool     // opt out of gfxstream composition on this Next boot
 	NextBalloon         bool     // enable free page reporting on this Next boot
 	NextMinitouch       bool     // allow adb shell to write only the primary touchscreen on this Next boot

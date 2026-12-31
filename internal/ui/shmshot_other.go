@@ -15,8 +15,11 @@ import (
 
 const sharedMemoryScreenshots = false
 
-// Non-Windows packages have no shared-memory library. This is their screenshot path.
-func (s *server) capturePlatformFrame(i int, _ *shotEntry, _ *shotImage) ([]byte, string, error) {
+// The stock Preview has no shared video. Retain ADB for its PNGs.
+func (s *server) capturePlatformFrame(i int, e *shotEntry, shot *shotImage) ([]byte, string, error) {
+	if s.liveScreenshots {
+		return s.captureSharedFrame(i, e, shot)
+	}
 	const timeout = 10 * time.Second
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
@@ -37,7 +40,7 @@ func (s *server) capturePlatformFrame(i int, _ *shotEntry, _ *shotImage) ([]byte
 	return nil, "", errs.Newf(errs.Internal, "实例 %d 返回的画面无法显示（%d 字节）", i, len(res.Stdout))
 }
 
-// shmFrame: the screenshot library is Windows only; elsewhere thumbnails stay on adb.
+// configureScreenshots replaces this stub only for a verified installation.
 func shmFrame(rootDir, serial string, _ uint32, _ func(sharedFrame) bool) (sharedFrame, error) {
 	return sharedFrame{}, errors.New("shared-memory screenshots are not available on this platform")
 }

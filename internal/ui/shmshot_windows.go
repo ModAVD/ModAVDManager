@@ -21,7 +21,6 @@ import (
 
 const (
 	sharedMemoryScreenshots = true
-	mxOK                    = 0
 )
 
 func (s *server) capturePlatformFrame(i int, e *shotEntry, shot *shotImage) ([]byte, string, error) {
@@ -37,16 +36,6 @@ type mxOpenParams struct {
 	ClientName  *byte
 	Flags       uint32
 	TimeoutMs   int32
-}
-
-type mxFrameInfo struct {
-	Size        uint32
-	Width       int32
-	Height      int32
-	Stride      int32
-	Format      uint32
-	FrameNumber uint32
-	TimestampUs uint64
 }
 
 // shmMu: one capture at a time, so a library one capture frees is never in use by another.
@@ -94,41 +83,5 @@ func shmFrame(rootDir, serial string, format uint32, reuse func(sharedFrame) boo
 		runtime.KeepAlive(buf)
 		return int32(r)
 	}
-	var info mxFrameInfo
-	info.Size = uint32(unsafe.Sizeof(info))
-	for try := 0; try < 2; try++ { // the screen may change size between the probe and the copy
-		if r := call(nil, &info); r != mxOK {
-			return sharedFrame{}, fmt.Errorf("modavd_capture (probe): %d", r)
-		}
-		size := int64(info.Stride) * int64(info.Height)
-		if info.Width <= 0 || info.Height <= 0 || int64(info.Stride) < int64(info.Width)*4 || size > 1<<28 {
-			return sharedFrame{}, errors.New("shared frame has a bad size")
-		}
-		if reuse != nil {
-			frame := sharedFrame{
-				width: int(info.Width), height: int(info.Height), stride: int(info.Stride),
-				number: info.FrameNumber, timestamp: info.TimestampUs,
-			}
-			if reuse(frame) {
-				return frame, nil
-			}
-		}
-		buf, scratch := frameBuffer(format, int(size))
-		switch r := call(buf, &info); r {
-		case mxOK:
-			actualSize := int64(info.Stride) * int64(info.Height)
-			if info.Width <= 0 || info.Height <= 0 || int64(info.Stride) < int64(info.Width)*4 || actualSize > int64(len(buf)) {
-				return sharedFrame{}, errors.New("shared frame has a bad size")
-			}
-			return sharedFrame{
-				pixels: buf[:actualSize], scratch: scratch, width: int(info.Width), height: int(info.Height), stride: int(info.Stride),
-				number: info.FrameNumber, timestamp: info.TimestampUs,
-			}, nil
-		case -5: // MODAVD_E_BUFFER: grew in between, probe again
-			continue
-		default:
-			return sharedFrame{}, fmt.Errorf("modavd_capture: %d", r)
-		}
-	}
-	return sharedFrame{}, errors.New("shared frame kept changing size")
+	return captureNativeFrame(format, reuse, call)
 }

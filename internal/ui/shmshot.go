@@ -8,6 +8,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"sync"
+	"unsafe"
 	"weak"
 )
 
@@ -207,4 +208,58 @@ func (f *sharedFrame) jpeg(rotation displayRotation, edge, quality int) ([]byte,
 	err = jpeg.Encode(&b, img, &jpeg.Options{Quality: quality})
 	releaseEncodingImage(img)
 	return b.Bytes(), img.Rect.Size(), err
+}
+
+const mxOK = 0
+
+type mxFrameInfo struct {
+	Size        uint32
+	Width       int32
+	Height      int32
+	Stride      int32
+	Format      uint32
+	FrameNumber uint32
+	TimestampUs uint64
+}
+
+// Use the same checked v1 frame layout on Windows and macOS. The probe may
+// allow an unchanged frame to be reused without copying the native pixels.
+func captureNativeFrame(format uint32, reuse func(sharedFrame) bool, call func([]byte, *mxFrameInfo) int32) (sharedFrame, error) {
+	var info mxFrameInfo
+	info.Size = uint32(unsafe.Sizeof(info))
+	for try := 0; try < 2; try++ { // the screen may change size between the probe and the copy
+		if r := call(nil, &info); r != mxOK {
+			return sharedFrame{}, fmt.Errorf("modavd_capture (probe): %d", r)
+		}
+		size := int64(info.Stride) * int64(info.Height)
+		if info.Format != format || info.Width <= 0 || info.Height <= 0 || int64(info.Stride) < int64(info.Width)*4 || size > 1<<28 {
+			return sharedFrame{}, errors.New("shared frame has a bad size")
+		}
+		if reuse != nil {
+			frame := sharedFrame{
+				width: int(info.Width), height: int(info.Height), stride: int(info.Stride),
+				number: info.FrameNumber, timestamp: info.TimestampUs,
+			}
+			if reuse(frame) {
+				return frame, nil
+			}
+		}
+		buf, scratch := frameBuffer(format, int(size))
+		switch r := call(buf, &info); r {
+		case mxOK:
+			actualSize := int64(info.Stride) * int64(info.Height)
+			if info.Format != format || info.Width <= 0 || info.Height <= 0 || int64(info.Stride) < int64(info.Width)*4 || actualSize > int64(len(buf)) {
+				return sharedFrame{}, errors.New("shared frame has a bad size")
+			}
+			return sharedFrame{
+				pixels: buf[:actualSize], scratch: scratch, width: int(info.Width), height: int(info.Height), stride: int(info.Stride),
+				number: info.FrameNumber, timestamp: info.TimestampUs,
+			}, nil
+		case -5: // MODAVD_E_BUFFER: grew in between, probe again
+			continue
+		default:
+			return sharedFrame{}, fmt.Errorf("modavd_capture: %d", r)
+		}
+	}
+	return sharedFrame{}, errors.New("shared frame kept changing size")
 }

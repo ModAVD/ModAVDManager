@@ -141,7 +141,7 @@ Windows 使用 `ModAVD.exe`，macOS 使用 `ModAVD`，Linux 使用 `modavd-gui`�
 | `--no-tray` | Windows | 不放托盘图标，也不注册老板键。所有页面关掉 60 秒后，管理器做完任务就退出。供自带托盘图标的第三方界面使用。 |
 | `--dev` | 全部 | 暴露 `/dev/` 下的模拟后端，仅用于调试页面样式。 |
 | `--start <编号>` | 全部 | 管理器就绪后带窗口启动指定实例（适合桌面快捷方式）。 |
-| `--launch <包名[/Activity]>` | 全部 | 配合 `--start` 使用，实例就绪后打开指定应用。 |
+| `--launch <包名[/Activity]>` | 全部 | 配合 `--start` 使用，实例就绪后打开指定应用。macOS 和 Linux 支持游戏会话时会先确认模拟器窗口就绪，窗口失败时不启动应用。 |
 | `--chrome-window` | macOS (arm64) | 尝试使用独立 Chrome 应用窗口，不可用时回退默认浏览器。 |
 | `--browser` | Linux x64 | 不用 FlutterUI，在系统默认浏览器里打开。更新后重新打开时也一样。 |
 

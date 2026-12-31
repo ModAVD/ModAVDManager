@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/root"
 )
 
 const (
@@ -58,8 +59,24 @@ var open = func(ctx context.Context, port int) (console, error) {
 
 // Screens are the touch screens of the instances. A nil *Screens has none.
 type Screens struct {
-	mu sync.Mutex
-	of map[int]*screen
+	isolated *root.Root
+	mu       sync.Mutex
+	of       map[int]*screen
+}
+
+// New keeps the isolated Next endpoint out of the host console path.
+func New(r *root.Root) *Screens {
+	if root.NativeDarwin {
+		return &Screens{isolated: r}
+	}
+	return &Screens{}
+}
+
+func (t *Screens) connect(ctx context.Context, i, port int) (console, error) {
+	if t.isolated != nil {
+		return adb.OpenNextConsole(ctx, t.isolated, i, port, step)
+	}
+	return open(ctx, port)
 }
 
 type owner struct {
@@ -114,7 +131,7 @@ func (t *Screens) Set(ctx context.Context, i, port int, source string, fingers [
 		if len(fingers) == 0 {
 			return nil
 		}
-		conn, err := open(ctx, port)
+		conn, err := t.connect(ctx, i, port)
 		if err != nil {
 			return err
 		}

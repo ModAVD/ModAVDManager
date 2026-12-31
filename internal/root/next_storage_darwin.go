@@ -15,7 +15,7 @@ import (
 
 // Resolve only the chosen workspace. Both startup and credential reads walk
 // the same pinned path. Only startup creates directories or narrows access.
-func (r *Root) nextDirectory(create bool) (int, error) {
+func (r *Root) nextDirectory(create, discovery bool) (int, error) {
 	root, err := filepath.EvalSymlinks(r.Dir)
 	if err != nil {
 		return -1, err
@@ -63,6 +63,9 @@ func (r *Root) nextDirectory(create bool) (int, error) {
 			unix.Close(side)
 		}
 	}
+	if !discovery {
+		return fd, nil
+	}
 	for name := range strings.SplitSeq(nextDiscoveryRel, "/") {
 		next, err := child(name, true)
 		unix.Close(fd)
@@ -75,7 +78,7 @@ func (r *Root) nextDirectory(create bool) (int, error) {
 }
 
 func (r *Root) PrepareNextHome() error {
-	fd, err := r.nextDirectory(true)
+	fd, err := r.nextDirectory(true, true)
 	if err != nil {
 		return errs.New(errs.NotReady, "Android 私有目录不能是链接或与其他用户共享")
 	}
@@ -85,5 +88,8 @@ func (r *Root) PrepareNextHome() error {
 
 // OpenNextDiscovery returns a pinned directory for credential reads only.
 func (r *Root) OpenNextDiscovery() (int, error) {
-	return r.nextDirectory(false)
+	return r.nextDirectory(false, true)
 }
+
+// OpenNextHome returns the isolated home for private console credential reads.
+func (r *Root) OpenNextHome() (int, error) { return r.nextDirectory(false, false) }

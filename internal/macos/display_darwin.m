@@ -42,24 +42,27 @@ static SecRequirementRef requirement(SecCodeRef self, const char *pin, NSString 
     } else {
         NSString *team = teamID(self);
         if (!team) return NULL;
+        NSString *roles = identifier ? [NSString stringWithFormat:@"identifier \"%@\"", identifier] :
+            @"(identifier \"" MV_CLI_IDENTIFIER "\" or identifier \"" MV_MANAGER_CLI_IDENTIFIER
+             "\" or identifier \"" MV_MANAGER_IDENTIFIER "\")";
         expression = [NSString stringWithFormat:
             @"anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists "
              "and certificate leaf[field.1.2.840.113635.100.6.1.13] exists "
-             "and certificate leaf[subject.OU] = \"%@\" and identifier \"%@\"", team, identifier];
+             "and certificate leaf[subject.OU] = \"%@\" and %@", team, roles];
     }
     SecRequirementRef result = NULL;
     if (SecRequirementCreateWithString((CFStringRef)expression, 0, &result)) return NULL;
     return result;
 }
 
-int mv_display_valid(const char *bundle, const char *manager, const char *display) {
+static int product_valid(const char *bundle, const char *manager, const char *peer, NSString *role, BOOL directory) {
     @autoreleasepool {
         SecCodeRef self = NULL;
         if (SecCodeCopySelf(0, &self)) return 0;
-        SecRequirementRef own = requirement(self, manager, @MV_CLI_IDENTIFIER);
-        SecRequirementRef target = requirement(self, display, displayID);
+        SecRequirementRef own = requirement(self, manager, nil);
+        SecRequirementRef target = requirement(self, peer, role);
         SecStaticCodeRef code = NULL;
-        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:bundle] isDirectory:YES];
+        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:bundle] isDirectory:directory];
         BOOL ok = own && target && !SecCodeCheckValidity(self, 0, own) &&
             !SecStaticCodeCreateWithPath((CFURLRef)url, 0, &code) &&
             !SecStaticCodeCheckValidity(code, kSecCSStrictValidate, target);
@@ -69,6 +72,15 @@ int mv_display_valid(const char *bundle, const char *manager, const char *displa
         CFRelease(self);
         return ok;
     }
+}
+
+int mv_display_valid(const char *bundle, const char *manager, const char *display) {
+    return product_valid(bundle, manager, display, displayID, YES);
+}
+
+int mv_extras_valid(const char *file, const char *manager, const char *library) {
+    if (!!manager[0] != !!library[0]) return 0;
+    return product_valid(file, manager, library, @"org.modavd.extras", NO);
 }
 
 int mv_display_peer(int fd, int pid, uint64_t created, uid_t uid, const char *pin,

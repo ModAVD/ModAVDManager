@@ -10,7 +10,7 @@ import (
 )
 
 // N11 on Apple silicon needs HVF and its own authenticated gRPC endpoint.
-// Use the cold-boot flags verified with P37. No module, shared-video,
+// Use the cold-boot flags verified with P37. No module,
 // Windows renderer or extra QEMU arguments are forwarded.
 func macNextArgs(avd string, console, memory int, gpu string, o ArgsOptions) ([]string, error) {
 	if gpu == "software" && !slices.Contains(engine.RenderModes(engine.DarwinNextProcess), engine.RenderSoftware) {
@@ -25,6 +25,9 @@ func macNextArgs(avd string, console, memory int, gpu string, o ArgsOptions) ([]
 		"-ports", fmt.Sprintf("%d,%d", console, console+1),
 		"-grpc", strconv.Itoa(console + 2), "-grpc-use-token",
 		"-accel", "on", "-gpu", "host", "-no-netsim", "-no-metrics",
+	}
+	if o.DarwinSharedVideo {
+		args = append(args, "-share-vid")
 	}
 	if !o.Sound {
 		args = append(args, "-no-audio")

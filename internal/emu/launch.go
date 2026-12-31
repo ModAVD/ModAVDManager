@@ -241,6 +241,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 	o := presentation.ArgsOptions
+	o.DarwinSharedVideo = spec.Process == engine.DarwinNextProcess && m.Root.DarwinSharedVideo()
 	o.NextRamdisk = ramdisk
 	o.NextServiceID = serviceID
 	if spec.Process == engine.WindowsNextProcess || stock.Profile {

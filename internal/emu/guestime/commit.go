@@ -180,7 +180,10 @@ func readFrame(r io.Reader) (byte, []byte, error) {
 
 // open connects to the host IME of the instance behind serial and answers its greeting and the focus it reports. The
 // connection ends with ctx. Nothing is sent before the other end is known to be the host IME.
-func open(ctx context.Context, port int, serial string) (c net.Conn, focused bool, err error) {
+func open(ctx context.Context, port int, serial string, verify func() bool) (c net.Conn, focused bool, err error) {
+	if verify != nil && (!validDigest(DarwinIMESHA256) || !verify()) {
+		return nil, false, errPeer
+	}
 	c, err = adb.OpenLocalSocket(ctx, port, serial, socketName)
 	if err != nil {
 		return nil, false, err
@@ -201,14 +204,22 @@ func open(ctx context.Context, port int, serial string) (c net.Conn, focused boo
 	case kind != 'V' || len(body) < 4 || binary.LittleEndian.Uint32(body) == 0:
 		return c, false, errors.New("实例输入法未能建立连接")
 	}
-	owners, err := socketOwners(ctx, port, serial)
+	command, check := ownerCommand, checkOwners
+	if verify != nil {
+		command = peerCommand
+		check = func(text string) error { return checkPeer(text, DarwinIMESHA256) }
+	}
+	owners, err := readOwners(ctx, port, serial, command)
 	if err != nil {
 		return c, false, err
 	}
-	if err := checkOwners(owners); err != nil {
+	if err := check(owners); err != nil {
 		return c, false, err
 	}
 	c.SetDeadline(time.Now().Add(imeStep))
+	if verify != nil && !verify() {
+		return c, false, errPeer
+	}
 	if _, err := c.Write(imeFrame('V', []byte{1, 0, 0, 0})); err != nil {
 		return c, false, err
 	}
@@ -228,8 +239,8 @@ func hungUp(err error) bool {
 	return errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, wsaeconnreset)
 }
 
-func socketOwners(ctx context.Context, port int, serial string) (string, error) {
-	shell, err := adb.OpenBinaryShell(ctx, port, serial, ownerCommand)
+func readOwners(ctx context.Context, port int, serial, command string) (string, error) {
+	shell, err := adb.OpenBinaryShell(ctx, port, serial, command)
 	if err != nil {
 		return "", err
 	}

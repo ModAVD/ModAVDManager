@@ -300,3 +300,78 @@ func TestQEMUSlicePermissions(t *testing.T) {
 		})
 	}
 }
+
+func TestNextNativeUnits(t *testing.T) {
+	file := nativeFile{Type: "file", Mode: 0755, SHA256: digestBytes(nil)}
+	m := nativeManifest{Schema: 1, Format: nativeFormat, Version: "v1.1.0", Build: root.EmuBuild{Major: 1},
+		Platform: root.CurrentPlatform().PackageSuffix,
+		Units:    []string{nativeNext, nativeDisplay, "tools", "ModAVD.app", manifestName},
+		Files: map[string]nativeFile{
+			nativeNext + "/emulator": file, nativeDisplay + "/Contents/MacOS/NextDisplay": file,
+			"tools/modavd": file, "ModAVD.app/Contents/MacOS/ModAVD": file, manifestName: file,
+		},
+	}
+	if _, err := validateNativeManifest(&m); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{nativeClassic, "sdk/platform-tools", "sdk/system-images", "runtime", "avd", "components", nativeNext, "sdk"} {
+		wrong := m
+		wrong.Units = append(append([]string{}, m.Units...), bad)
+		wrong.Files[bad+"/file"] = file
+		if _, err := validateNativeManifest(&wrong); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+		delete(wrong.Files, bad+"/file")
+	}
+	rootDir := t.TempDir()
+	u := New(&root.Root{Dir: rootDir}, nil, Options{})
+	if err := u.checkNativeProfile(&m); err == nil {
+		t.Fatal("Next installed over Classic")
+	}
+	for _, unit := range []string{nativeClassic, nativeNext} {
+		if err := os.MkdirAll(u.l.at(unit), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := u.checkNativeProfile(&m); err == nil {
+		t.Fatal("missing SDK dependency")
+	}
+	if err := os.WriteFile(u.l.at(nativeClassic+"/qemu-img"), []byte("keep"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.checkNativeProfile(&m); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.checkNativeProfile(&nativeManifest{Units: []string{nativeClassic}}); err == nil {
+		t.Fatal("Classic over Next SDK tools")
+	}
+	if err := checkDarwinNext(&m, Version{Major: 1, Minor: 1}, u.l.at); err == nil {
+		t.Fatal("incomplete Next accepted")
+	}
+}
+
+func TestNextNativeRecoveryProfile(t *testing.T) {
+	dir := t.TempDir()
+	u := New(&root.Root{Dir: dir}, nil, Options{})
+	if err := os.MkdirAll(u.l.dir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	st := &nativeState{Format: nativeFormat, Phase: phaseSwapping, ManifestSHA256: strings.Repeat("1", 64)}
+	st.Target.Version = "v1.1.0"
+	for _, name := range []string{nativeNext, nativeDisplay, "tools", "ModAVD.app", manifestName, "extras"} {
+		st.Units = append(st.Units, nativeUnit{Path: name, Step: "pending"})
+	}
+	if err := u.writeNativeState(st); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.readNativeState(); err != nil {
+		t.Fatal(err)
+	}
+	st.Units[0].Path = nativeClassic
+	if err := u.writeNativeState(st); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.readNativeState(); err == nil {
+		t.Fatal("recovered mixed profile")
+	}
+}
