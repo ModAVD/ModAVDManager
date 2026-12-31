@@ -108,5 +108,8 @@
   "无法保存实例的设置文件": "Could not save the instance's settings file",
   "%s 第 %d 行 emulator.host_gpu 的值不认识（只能是 auto 或管理器保存的显卡键），按 auto": "Unrecognized emulator.host_gpu at %s line %d (expected auto or a manager-saved GPU key); using auto",
   "\n# 仅 Windows。按实例指定物理显卡，默认 \"auto\"：可在实例设置里选择，或写显卡的稳定键。已选显卡不可用时，下次开机自动回退到 auto 并在日志中记录警告。修改下次开机生效。\n": null,
-  "# auto 现在是：自动选择。想固定就写实例设置里那张显卡的稳定键。\n": null
+  "# auto 现在是：自动选择。想固定就写实例设置里那张显卡的稳定键。\n": null,
+  "\"auto\" / \"off\" / \"balanced\" 或英文双引号括起来的组号（如 \"0\"）": "\"auto\" / \"off\" / \"balanced\" or a quoted group ID such as \"0\"",
+  "Windows 和 Linux 新引擎、多组三级缓存的 AMD 主机。off 交给系统，balanced 按负载调度虚拟核，指定组号写成字符串（如 \"0\"）。切换默认策略后请冷启动。": "Windows and Linux Next on AMD with multiple L3 groups. Use off for OS scheduling, balanced for load-based vCPU placement or a quoted group ID such as \"0\". Cold boot when switching to or from the default.",
+  "沿用开机时的进程调度": "keep the default process scheduling at boot"
 }

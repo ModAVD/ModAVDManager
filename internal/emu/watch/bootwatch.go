@@ -8,14 +8,17 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"modavd/internal/adb"
 	"modavd/internal/emu/contract"
+	"modavd/internal/emu/hostsched"
 	emuoverlay "modavd/internal/emu/overlay"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -199,11 +202,26 @@ func RunBootWatch(args []string, w io.Writer, newSvc func(*root.Root, *logx.Logg
 	}
 	watch := &BootWatch{S: s, I: i, Q: q}
 	ctx, cancel := context.WithCancel(context.Background())
+	linuxNext := engine.Next.Runtime().Process == engine.LinuxNextProcess
+	if linuxNext {
+		// QEMU can outlive a stopped helper. Release owned thread masks
+		// before handing back the instance lock.
+		var stop context.CancelFunc
+		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
+	}
+	var ccd sync.WaitGroup
+	defer ccd.Wait()
 	defer cancel()
 	go func() {
 		host.WaitProcessExit(ctx, q, time.Second)
 		cancel()
 	}()
+	// Windows Next uses the overlay-only watcher. Linux Next runs the
+	// regular guest watcher. In both cases keep the lock through rollback.
+	if overlayOnly || linuxNext {
+		ccd.Go(func() { hostsched.WatchCCD(ctx, r, i, q, log) })
+	}
 	if overlayOnly {
 		watch.NoWindow = true
 		waitComputer := watch.watchComputer(ctx)
@@ -245,6 +263,9 @@ func RunBootWatch(args []string, w io.Writer, newSvc func(*root.Root, *logx.Logg
 		watch.WatchOverlayMarks(ctx, emuoverlay.WatchRecoverEvery)
 	}()
 	for !q.Wait(Interval) {
+		if ctx.Err() != nil {
+			break
+		}
 		watch.Tick(ctx, time.Now())
 	}
 	cancel()
@@ -255,7 +276,9 @@ func RunBootWatch(args []string, w io.Writer, newSvc func(*root.Root, *logx.Logg
 	if s.Wait != nil {
 		s.Wait(10 * time.Second)
 	}
-	log.Infof("实例 %d 的模拟器（qemu pid %d）已退出，开机守护结束", i, q.PID)
+	if !linuxNext || !q.Alive() {
+		log.Infof("实例 %d 的模拟器（qemu pid %d）已退出，开机守护结束", i, q.PID)
+	}
 	return 0
 }
 

@@ -598,6 +598,19 @@ test('a rotation in the window shows up here and is not undone by saving somethi
   assert.deepEqual(patches(), [[0, { memory_mb: 4096 }]]);
 });
 
+test('CCD choice keeps the group ID as a string and leaves CPU count alone', async () => {
+  server.sent.length = 0;
+  await show(next(0, { config: { ccd_affinity: 'auto', ccd_groups: [
+    { id: 0, cores: 8, cache_mib: 96 }, { id: 1, cores: 8, cache_mib: 32 },
+  ] } }));
+  openPane({ id: 0 });
+  assert.equal(control('单 CCD 绑核').value, 'auto');
+  await pick('单 CCD 绑核', '0');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { ccd_affinity: '0' }]]);
+  closePane();
+});
+
 // what each control sends: the names and values PATCH /api/instances/{i} takes
 test('what is saved', async () => {
   const cases = [

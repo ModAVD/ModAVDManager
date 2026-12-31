@@ -357,6 +357,10 @@ func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (
 		in.Config.GraphicsBackend = *req.GraphicsBackend
 		applied["graphics_backend"] = *req.GraphicsBackend
 	}
+	if req.CCDAffinity != nil {
+		in.Config.CCDAffinity = *req.CCDAffinity
+		applied["ccd_affinity"] = *req.CCDAffinity
+	}
 	if req.NextInstaller != nil {
 		in.Config.NextInstaller = *req.NextInstaller
 		applied["next_installer"] = *req.NextInstaller

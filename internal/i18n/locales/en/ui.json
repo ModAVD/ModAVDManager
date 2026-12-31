@@ -358,7 +358,7 @@
   "老板键：读不了实例: %v": "Boss key: cannot read instances: %v",
   "自定义组件下载源至少要有一个地址": "A custom component download source needs at least one address",
   "至少给出 enabled、server、apps 中的一项": "Give at least one of enabled, server, apps",
-  "至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、frame_generation、frame_multiplier、super_resolution、next_translator、next_installer、graphics_backend、host_gpu 中的一项": "Give at least one of title, memory_mb, cpu, fps, resolution, dpi, orientation, data_partition_gb, data_disk_auto, language, time_zone, diagnostics, sound, app_keepalive, boss_key, smart_memory_optimization, device_profile, show_window_fps, frame_generation, frame_multiplier, super_resolution, next_translator, next_installer, graphics_backend or host_gpu",
+  "至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、frame_generation、frame_multiplier、super_resolution、next_translator、next_installer、ccd_affinity、graphics_backend、host_gpu 中的一项": "Give at least one of title, memory_mb, cpu, fps, resolution, dpi, orientation, data_partition_gb, data_disk_auto, language, time_zone, diagnostics, sound, app_keepalive, boss_key, smart_memory_optimization, device_profile, show_window_fps, frame_generation, frame_multiplier, super_resolution, next_translator, next_installer, ccd_affinity, graphics_backend or host_gpu",
   "补全 Google Play 商店": "setting up Google Play Store",
   "补全组件": "fetching components",
   "补全组件必须明确同意许可协议": "Fetching components requires explicitly accepting the license agreement",
@@ -431,5 +431,6 @@
   "读不出打包的手机页面": "Could not read the built-in phone page",
   "部分规则缺失，正在恢复": "Some rules are missing and are being restored",
   "（不支持 UDP）": " (no UDP support)",
-  "无法枚举显卡：%v": "Could not enumerate graphics cards: %v"
+  "无法枚举显卡：%v": "Could not enumerate graphics cards: %v",
+  "单 CCD 选项须为非空字符串": "The CCD choice must be a nonempty string"
 }

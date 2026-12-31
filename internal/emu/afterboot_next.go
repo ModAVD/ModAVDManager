@@ -314,7 +314,7 @@ func (m *Manager) tuneNextHost(inst *avd.Instance, p host.Process, running bool,
 	if !ok || cores <= 0 {
 		cores = avd.DefaultCPU
 	}
-	nextHostTune(hostsched.BootSession{Root: m.Root, Index: inst.Index, LogPath: logPath, Log: m.Log}, p, cores, settings)
+	nextHostTune(hostsched.BootSession{Next: true, Root: m.Root, Index: inst.Index, LogPath: logPath, Log: m.Log}, p, cores, settings)
 }
 
 // nextHostTune applies it; a variable for the tests.

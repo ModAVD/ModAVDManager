@@ -7,6 +7,7 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/game"
+	"modavd/internal/emu/hostsched"
 	emuinstallerx "modavd/internal/emu/installerx"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
@@ -55,7 +56,9 @@ type InstanceConfig struct {
 	NextTranslator string `json:"next_translator,omitempty"`
 	// GraphicsBackend is the guest's OpenGL ES driver from the next cold boot (vulkan or opengl), omitted for an
 	// instance without a choice: only Linux Next with a Play image and hardware rendering has one.
-	GraphicsBackend string `json:"graphics_backend,omitempty"`
+	GraphicsBackend string                `json:"graphics_backend,omitempty"`
+	CCDAffinity     string                `json:"ccd_affinity,omitempty"`
+	CCDGroups       *[]hostsched.CCDGroup `json:"ccd_groups,omitempty"`
 	// NextInstaller is the package installer chosen in modavd.toml (auto, installerx or stock), Windows Next Play only.
 	NextInstaller string `json:"next_installer,omitempty"`
 	// HostGPU is the saved stable host GPU key, or auto. It is independent of the graphics renderer mode.
@@ -95,6 +98,7 @@ type InstanceConfig struct {
 }
 
 type InstanceInfo struct {
+	CCD *hostsched.CCDStatus `json:"ccd,omitempty"`
 	// CreatedAt is the stored instance creation marker, if known.
 	// A client must not reuse a saved slot binding after this changes.
 	CreatedAt          string `json:"created_at,omitempty"`
@@ -300,6 +304,7 @@ type CreateRequest struct {
 }
 
 type UpdateRequest struct {
+	CCDAffinity *string // auto, off, balanced or a host group ID
 	avd.DeviceNames
 	NextTranslator  *string // auto, google or digitalis, from the next cold boot
 	GraphicsBackend *string // vulkan or opengl, from the next cold boot

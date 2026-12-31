@@ -72,8 +72,19 @@ export const settings = {
       const missing = value !== 'auto' && !gpuDevices().some((d) => d.key === value);
       gpuTip.set(!gpuRead ? T.set.gpuLoading : gpuFailed ? T.set.gpuReadFailed : gpuError ? T.set.gpuReadFailedDetail(gpuError) : !gpuDevices().length ? T.set.gpuNone : missing ? T.set.gpuMissing : '');
     });
+    const ccd = choice(T.set.ccd, edit('ccd_affinity'));
+    const ccdRow = setting('ccd_affinity', T.set.ccd, ccd, (inst, value) => {
+      const groups = inst.config.ccd_groups;
+      const options = [['auto', T.set.ccdDefault]];
+      if (Array.isArray(groups) && groups.length >= 2) {
+        options.push(['off', T.set.ccdOff], ['balanced', T.set.ccdBalanced]);
+        for (const g of groups) options.push([String(g.id), T.set.ccdGroup(g.id, g.cores, g.cache_mib)]);
+      }
+      if (!options.some(([id]) => id === value)) options.push([value, T.set.ccdUnavailable]);
+      ccd.set([{ options }], value);
+    }, { note: T.set.ccdNote });
     const fpsBad = tip('is-bad');
-    const perf = section(T.set.perf, list('memory_mb', T.set.mem), list('cpu', T.set.cpu), list('fps', T.set.fps), gpuRow, fpsBad.el, gpuTip.el);
+    const perf = section(T.set.perf, list('memory_mb', T.set.mem), list('cpu', T.set.cpu), list('fps', T.set.fps), ccdRow, gpuRow, fpsBad.el, gpuTip.el);
 
     const resTip = tip();
     const dpi = choice(T.set.dpi, edit('dpi', Number));
@@ -256,6 +267,8 @@ export const settings = {
 
         perf.hidden = disp.hidden = snd.hidden = !free;
         for (const key of ['memory_mb', 'cpu', 'fps', 'resolution', 'dpi', 'orientation']) rows[key].show(inst, free, marks);
+        if (cfg.ccd_affinity !== 'auto' && valueOf(inst, 'ccd_affinity') !== 'auto') marks.delete('ccd_affinity');
+        rows.ccd_affinity.show(inst, free && next && typeof cfg.ccd_affinity === 'string', marks);
         const hostGPU = free && gpuCapable();
         rows.host_gpu.show(inst, hostGPU, marks);
         if (!hostGPU) gpuTip.set('');

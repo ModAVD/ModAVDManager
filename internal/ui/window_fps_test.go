@@ -38,3 +38,17 @@ func TestNextTranslatorHTTP(t *testing.T) {
 		t.Fatalf("translator response: %+v", r)
 	}
 }
+
+func TestCCDHTTP(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, bad := range []string{"0", "true", "null", `""`, `["1"]`} {
+		expectError(t, h.do("PATCH", "/api/instances/3", `{"cpu":2,"ccd_affinity":`+bad+`}`), http.StatusBadRequest, errs.InvalidArgument)
+	}
+	for _, mode := range []string{"off", "0", "1", "balanced", "auto"} {
+		var r emu.UpdateResult
+		expect(t, h.do("PATCH", "/api/instances/3", map[string]any{"ccd_affinity": mode}), http.StatusOK, &r)
+		if r.Applied["ccd_affinity"] != mode || r.Instance.Config.CCDAffinity != mode || len(r.Applied) != 1 {
+			t.Fatalf("bad CCD patch: %+v", r)
+		}
+	}
+}

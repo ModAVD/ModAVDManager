@@ -30,7 +30,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextInstaller: "stock", NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", Resolution: "auto", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{CCDAffinity: "auto", NextKernelSU: "on", NextTranslator: translatorAuto.value, NextInstaller: "stock", NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", Resolution: "auto", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -233,7 +233,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextInstaller: "stock", NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", Resolution: "auto", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{CCDAffinity: "auto", NextKernelSU: "on", NextTranslator: translatorAuto.value, NextInstaller: "stock", NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", Resolution: "auto", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -433,6 +433,7 @@ func TestSummary(t *testing.T) {
 		"",
 		`emulator.whpx_kernel_irqchip = 固定为 "on"（modavd.toml 第 3 行）`,
 		"emulator.sync_io = auto（开）",
+		"host.ccd_affinity = auto（沿用开机时的进程调度）",
 		"host.qos_boost = 固定为 false（modavd.toml 第 6 行）",
 		"host.data_prefetch = auto（开）",
 		"guest.download_disk = 固定为 true（环境变量 MODAVD_DL_DISK）",
@@ -1692,7 +1693,7 @@ func TestTemplatePerEngine(t *testing.T) {
 // nextTemplateHas: whether the new engine's template lists the switch on this computer (TestNextTemplateKeys).
 func nextTemplateHas(key string) bool {
 	keys, limited := map[engine.ProcessModel][]string{
-		engine.LinuxNextProcess: {KeyNextHostComposer, KeyNextSystemGPUMem, KeyNextGPUCheck, KeyNextKernelSU, KeyNextLinkerAlias,
+		engine.LinuxNextProcess: {KeyCCDAffinity, KeyNextHostComposer, KeyNextSystemGPUMem, KeyNextGPUCheck, KeyNextKernelSU, KeyNextLinkerAlias,
 			KeyNextTranslator, KeyCaptivePortalHTTPSURL, KeyNextRenderMode, KeyNextGraphics,
 			KeyNextSoCMaker, KeyNextSoCModel, KeyNextGLVendor, KeyNextGLRenderer, KeyResolution},
 		engine.DarwinNextProcess: {KeyCaptivePortalHTTPSURL, KeyResolution},

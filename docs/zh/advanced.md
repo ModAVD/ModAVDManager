@@ -51,7 +51,7 @@
 | 机制 | 平台 | 作用与原理 | 关闭方式 |
 | --- | --- | --- | --- |
 | 进程优先级 | Windows | 将 qemu 设为「高于正常」优先级。新引擎在冷启动时确认 qemu 属于本轮启动器后就设置，开机后仍会随其他调度设置一起应用。 | — |
-| L3 绑核 | Windows | 仅在异构 L3 处理器（如 7950X3D、Ryzen AI 300）上启用，选择空闲比例最高且放得下 vCPU 的核组（扣减本机所有 qemu，含其他根目录与 AUTO-MAS）。 | — |
+| 默认 L3 绑核 | Windows | 仅在异构 L3 处理器（如 7950X3D、Ryzen AI 300）上启用，选择空闲比例最高且放得下 vCPU 的核组（扣减本机所有 qemu，含其他根目录与 AUTO-MAS）。 | 新引擎可在支持的主机上将 `ccd_affinity` 设为 `"off"` |
 | 同步小块写加速（`sync_io`） | Windows 经典引擎 | 附加 `-global virtio-blk-pci.ioeventfd=off` 与按核数生成的 ACPI 空闲表 `modavd-cst.aml`（等 I/O 时最多忙等 200 µs）；不改变落盘语义。不可用时退回 `mas-idlepoll.sh`（循环数受限于宿主剩余逻辑核）。 | `sync_io = false` / `MODAVD_SYNC_IO=0` |
 | 游戏下载盘（`download_disk`） | Windows | 将《明日方舟》（官服/B 服，B 服未单独实测）与《明日方舟：终末地》的下载目录挂载到 `/data/local/tmp/modavd-dldisk/<短名>/dl.img`（最大 16 GB 稀疏盘），每 3 秒提交一次，使 `fsync` 密集下载从约 `8–11 MiB/s` 提至约 `73–95 MiB/s`（下载高峰多占约 6 GB，剩余不足 2 GB 不建盘）。强制结束模拟器最多丢失最后 3 秒下载进度。普通目录里没下完的资源会先复制到盘上，下次打开游戏接着下，原件留作后备；复制后剩余不足 2 GB 时继续用普通目录。关闭后，盘里的进度搬回普通目录；普通目录另有新进度时两边都保留。 | `download_disk = false` / `MODAVD_DL_DISK=0` |
 | 资源文件监视（`resource_watch`） | Windows | 只读监视《明日方舟》（官服/B 服）`Bundles` 中的 `*.idx`、`hot_update_list.json` 和 `persistent_res_list.json`，变更或加载失败时记录状态到客体日志。 | `resource_watch = false` / `MODAVD_RES_WATCH=0` |
@@ -86,6 +86,7 @@
 | `[emulator] next_dns` | 新 | `"auto"` | — | 仅 Windows。安卓解析域名用的 DNS，详见下文。 |
 | `[emulator] resolution` | 两种 | 沿用 `config.ini` 里的宽高，新建实例为 `1920x1080` | — | 安卓画面的宽和高，写成 `"1600x900"`。范围和竖屏的设置方法见[分辨率和 DPI](instances.md#分辨率和-dpi)。在管理器或命令行里选自定义尺寸时写到这里，选回 1080p、720p 时恢复 `"auto"`。下次冷启动生效。 |
 | `[emulator] sync_io` | 经典 | `true` | `MODAVD_SYNC_IO` | 仅 Windows。见上方[同步小块写加速](#宿主调度和游戏优化)。 |
+| `[host] ccd_affinity` | Windows 和 Linux x64 新引擎 | `"auto"` | — | [单 CCD 绑核](instances.md#单-ccd-绑核)。`"balanced"` 按负载选组，`"off"` 关闭，组号须加英文双引号，如 `"0"`。 |
 | `[host] qos_boost` | 两种 | `true` | `MODAVD_QOS_BOOST` | 仅 Windows。阻止 Windows 对 qemu 应用 EcoQoS 降频或调度到能效核。 |
 | `[host] data_prefetch` | 两种 | `true` | `MODAVD_DATA_PREFETCH` | 开机时在后台把数据盘文件的前 2 GB 读进 Windows 的文件缓存。新建过程中如果要重启一次，那次默认跳过，设为 true 可保留。可用内存不到 4 GB 时不读。 |
 | `[guest] download_disk` | 两种 | `true` | `MODAVD_DL_DISK` | 仅 Windows。见上方[下载盘](#宿主调度和游戏优化)。 |

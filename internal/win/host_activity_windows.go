@@ -14,10 +14,37 @@ type CPUTimes struct{ Idle, Kernel, User, DPC, Interrupt uint64 }
 // ProcessorTimes sums SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION across logical processors.
 // Kernel includes idle, interrupts and DPCs; User + Kernel is the elapsed capacity.
 func ProcessorTimes() (CPUTimes, bool) {
-	type processor struct {
-		Idle, Kernel, User, DPC, Interrupt uint64
-		InterruptCount, padding            uint32
+	perCPU, ok := processorTimes()
+	var sum CPUTimes
+	for _, p := range perCPU {
+		sum.Idle += p.Idle
+		sum.Kernel += p.Kernel
+		sum.User += p.User
+		sum.DPC += p.DPC
+		sum.Interrupt += p.Interrupt
 	}
+	return sum, ok
+}
+
+// LogicalProcessorTimes preserves processor order for the single-group CCD sampler.
+func LogicalProcessorTimes() ([]CPUTimes, bool) {
+	raw, ok := processorTimes()
+	if !ok {
+		return nil, false
+	}
+	out := make([]CPUTimes, len(raw))
+	for i, p := range raw {
+		out[i] = p.CPUTimes
+	}
+	return out, true
+}
+
+type processor struct {
+	CPUTimes
+	InterruptCount, padding uint32
+}
+
+func processorTimes() ([]processor, bool) {
 	const size = unsafe.Sizeof(processor{})
 	for n := 64; n <= 4096; n *= 2 {
 		buf := make([]processor, n)
@@ -27,19 +54,11 @@ func ProcessorTimes() (CPUTimes, bool) {
 			continue
 		}
 		if st != 0 || used == 0 || uintptr(used)%size != 0 || uintptr(used) > uintptr(n)*size {
-			return CPUTimes{}, false
+			return nil, false
 		}
-		var sum CPUTimes
-		for _, p := range buf[:uintptr(used)/size] {
-			sum.Idle += p.Idle
-			sum.Kernel += p.Kernel
-			sum.User += p.User
-			sum.DPC += p.DPC
-			sum.Interrupt += p.Interrupt
-		}
-		return sum, true
+		return buf[:uintptr(used)/size], true
 	}
-	return CPUTimes{}, false
+	return nil, false
 }
 
 var getShellWindow = moduser32.NewProc("GetShellWindow")

@@ -24,7 +24,7 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 	const (
 		create     = "data-encryption language timezone"
 		set        = "data-gb language timezone diagnostics app-keepalive smart-memory-optimization next-installer frame-generation frame-multiplier super-resolution boss-key"
-		mac        = " next-translator graphics-backend show-window-fps device-profile soc-manufacturer soc-model gl-vendor gl-renderer"
+		mac        = " ccd-affinity next-translator graphics-backend show-window-fps device-profile soc-manufacturer soc-model gl-vendor gl-renderer"
 		classic    = "play-store kernelsu lkm-sha256 frame-generation"
 		fetch      = " accept-license keep-downloads mirror mirror-url connect-timeout stall-timeout manifest-timeout test-free-space-mb"
 		vendorFile = "source-install source-index source-file source-hash"

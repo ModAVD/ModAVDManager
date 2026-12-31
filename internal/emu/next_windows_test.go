@@ -955,3 +955,68 @@ func TestUpdateClearsNamesOfAnEarlierVersion(t *testing.T) {
 		t.Errorf("a graphics backend on Windows: %v", err)
 	}
 }
+
+func TestCCDNextUpdate(t *testing.T) {
+	m, _ := opsTestManager(t)
+	in := nextBootInstance(t, m, CreateRequest{})
+	i := in.Index
+	if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{"initialized": jsonord.NewBool(true)}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := m.Info(t.Context(), i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := "999"
+	cpu := 2
+	if _, err := m.Update(t.Context(), i, UpdateRequest{CCDAffinity: &bad, CPU: &cpu}); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("accepted invalid CCD: %v", err)
+	}
+	fresh, err := m.Info(t.Context(), i)
+	if err != nil || fresh.Config.CPU != before.Config.CPU || fresh.Config.CCDAffinity != before.Config.CCDAffinity {
+		t.Fatal("partial change", err)
+	}
+	// A saved group can outlive its original host. Reset must remain possible.
+	if err := instsettings.Save(in.Dir, engine.Next, [][2]string{{instsettings.KeyCCDAffinity, "12"}}); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err = m.Info(t.Context(), i)
+	if err != nil || fresh.Config.CCDAffinity != "12" || fresh.CCD != nil {
+		t.Fatal("missing offline preference", err)
+	}
+	reset, invalidCPU := "auto", 0
+	if _, err := m.Update(t.Context(), i, UpdateRequest{CCDAffinity: &reset, CPU: &invalidCPU}); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("accepted invalid CPU: %v", err)
+	}
+	if saved, _ := instsettings.Load(in.Dir, nil); saved.CCDAffinity != "12" {
+		t.Fatal("failed hardware edit changed the saved CCD policy")
+	}
+	if res, err := m.Update(t.Context(), i, UpdateRequest{CCDAffinity: &reset, CPU: &cpu}); err != nil || res.Applied["ccd_affinity"] != reset || res.Instance.Config.CPU != cpu {
+		t.Fatalf("combined CPU and CCD update: %+v, %v", res, err)
+	}
+	modes := []string{"auto"}
+	if g := hostsched.CCDOptions(); len(g) > 1 {
+		modes = append(modes, "off", "0", "balanced", "1", "auto")
+	}
+	for _, mode := range modes {
+		res, err := m.Update(t.Context(), i, UpdateRequest{CCDAffinity: &mode})
+		if err != nil || res.AppliesNextBoot || res.Applied["ccd_affinity"] != mode || len(res.Applied) != 1 || res.Instance.CCD != nil {
+			t.Fatalf("set %s: %+v %v", mode, res, err)
+		}
+		settings, _ := instsettings.Load(in.Dir, nil)
+		if settings.CCDAffinity != mode {
+			t.Fatal("wrong saved mode", settings.CCDAffinity)
+		}
+	}
+	t.Logf("verified offline choices: %v", modes)
+	if err := os.WriteFile(instsettings.Path(in.Dir), []byte("[host\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	other := 3
+	if _, err := m.Update(t.Context(), i, UpdateRequest{CCDAffinity: &reset, CPU: &other}); err == nil {
+		t.Fatal("accepted an unreadable settings file")
+	}
+	if fresh, err := m.Info(t.Context(), i); err != nil || fresh.Config.CPU != cpu {
+		t.Fatal("partial hardware edit on settings failure", err)
+	}
+}

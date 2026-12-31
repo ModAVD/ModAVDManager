@@ -37,7 +37,7 @@ export function saved(inst, key) {
     case 'dpi': return cfg.dpi_setting || cfg.dpi || DPI_OF.get(cfg.resolution ?? 1080);
     case 'orientation': return cfg.orientation || 'landscape';
     case 'sound': return SOUNDS.includes(cfg.sound) ? cfg.sound : 'off';
-    case 'next_translator': case 'graphics_backend': return cfg[key];
+    case 'ccd_affinity': case 'next_translator': case 'graphics_backend': return cfg[key];
     // where InstallerX has failed or was turned off in KernelSU, Android's own is back: choosing InstallerX is a change
     // again, and another try
     case 'next_installer': return cfg.next_installer === 'installerx' && !inst.installer?.failed && inst.installer?.reason !== 'module_disabled' ? 'installerx' : 'stock';

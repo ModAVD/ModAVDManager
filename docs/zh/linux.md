@@ -93,6 +93,8 @@ ROOT="/path/to/ModAVD"
 
 实例的 `modavd.toml` 模板只列出在 Linux 上有效的开关，已有的文件不会改写。每项的作用见[高级设置](advanced.md#modavdtoml)。
 
+在支持的 AMD 主机上可按实例启用[单 CCD 绑核](instances.md#单-ccd-绑核)。Linux 默认使用系统调度。管理器通过 sysfs 读取拓扑，并核对 QEMU 的 KVM 虚拟核描述符与各线程的客体运行时间。如果无法读取完整的线程或缓存信息，管理器不会尝试绑核。
+
 完整命令与选项见[命令行参考](cli.md)。
 
 ## 打开管理器

@@ -108,7 +108,8 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
                [--diagnostics on|off] [--sound always|window|off]
                [--app-keepalive on|off] [--boss-key 组合|none]
                [--next-translator auto|google|digitalis] [--graphics-backend vulkan|opengl]
-               [--show-window-fps on|off] [--smart-memory-optimization on|off] [--device-profile ID]
+               [--show-window-fps on|off] [--ccd-affinity auto|off|balanced|ID]
+               [--smart-memory-optimization on|off] [--device-profile ID]
                [--next-installer auto|installerx|stock]
                [--frame-generation off|fsr|xess|dlss] [--frame-multiplier N]
                [--super-resolution off|1080p|1440p|2160p]
@@ -125,6 +126,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `--next-translator` | Windows 和 Linux 新引擎的 ARM64 转译层，下次冷启动生效。默认值和要求见[高级设置](advanced.md#modavdtoml)。 |
 | `--graphics-backend` | 仅 Linux 新引擎的 Google Play 实例，需要硬件渲染：`vulkan`（默认）或 `opengl`，下次冷启动生效。`opengl` 会加载 KernelSU，允许客体 `adb shell` 使用 root。见[高级设置](advanced.md#modavdtoml)。 |
 | `--show-window-fps` | 仅 Windows 和 Linux 新引擎：`off`（默认）或 `on`，在窗口里显示 Android 帧率，重新打开窗口后生效。 |
+| `--ccd-affinity` | Windows 和 Linux x64 新引擎。默认 `auto` 沿用开机调度，`off` 交给系统，`balanced` 按负载选组，或填本机组号。例 `modavd set 4 --ccd-affinity 0`。切换到默认或离开默认时关机再启动。[适用条件与回读](instances.md#单-ccd-绑核) |
 | `--smart-memory-optimization` | 仅 Windows 新引擎：`off`（默认）或 `on`，立即生效。减少内存占用，但游戏可能卡顿。 |
 | `--next-installer` | Windows 新引擎 Google Play 实例的应用安装器：`installerx` 安装 InstallerX-Revived（已安装时更新到整包里的版本），`stock` 卸载它并换回安卓自带的，`auto` 目前和 `stock` 一样。下次冷启动生效，见[应用安装器](instances.md#应用安装器新引擎)。 |
 | `--frame-generation`、`--frame-multiplier` | 测试功能，仅 Windows 新引擎：补帧和倍率（2–6，默认 2），重新打开窗口后生效。要先下载对应的[补帧组件](#components)。详见[补帧和超分辨率](manager.md#补帧和超分辨率测试)。 |

@@ -90,6 +90,12 @@ func Apply(p host.Process, cores int, settings instsettings.Settings, others fun
 	notes = append(notes, QoSBoostNote(settings.QoSBoost, settings.Origin(instsettings.KeyQoSBoost),
 		func() error { return host.DisableExecutionThrottling(p) }, func() error { return host.ReleaseExecutionThrottling(p) }))
 	groups := host.L3Groups()
+	// An explicit Next policy is owned by the boot watcher. A process-wide
+	// mask here would also constrain the renderer and prevent live switching.
+	if settings.CCDAffinity != "" && settings.CCDAffinity != instsettings.AutoValue && len(hostCCDs()) >= 2 {
+		notes = append(notes, "单 CCD 设置 "+settings.CCDAffinity+"，不绑定整个进程")
+		return strings.Join(notes, "，"), PlanAffinity(nil, CPUCount(groups), others(), cores)
+	}
 	if HasHeterogeneousL3(groups) {
 		lock, ok, err := host.Lock(affinityLockPath(), affinityLockWait)
 		if err != nil || !ok {

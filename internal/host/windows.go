@@ -200,3 +200,12 @@ func InfoBox(message string) error { return win.InfoBox(message) }
 // MonotonicMS is a millisecond counter that every process reads the same way and that wall-clock changes do not move
 // (Windows: GetTickCount64, which counts the time the computer slept).
 func MonotonicMS() int64 { return win.TickCount64() }
+
+// WHPXThread exposes a pinned handle to one Windows Next vCPU.
+type WHPXThread = win.WHPXThread
+
+func CCDTopology() ([]L3Group, []uint64) { return win.CCDTopology() }
+func WHPXThreads(p Process, count int, write bool) ([]win.WHPXThread, bool) {
+	return win.WHPXThreads(p, count, write)
+}
+func LogicalProcessorTimes() ([]win.CPUTimes, bool) { return win.LogicalProcessorTimes() }

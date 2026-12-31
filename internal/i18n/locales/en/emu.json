@@ -2109,5 +2109,10 @@
   "安装包 %s 不是普通文件": "The APK %s is not a regular file",
   "安装包的包名与指定的 %s 不符，未安装": "The APK does not match the requested package %s. Nothing was installed",
   "实例 %d 已安装 %s，未覆盖": "Instance %d already has %s installed. It was left unchanged",
-  "首次安装不支持符号链接，请直接选择 %s 指向的 APK 文件": "A first install cannot use a symbolic link. Select the APK file that %s points to"
+  "首次安装不支持符号链接，请直接选择 %s 指向的 APK 文件": "A first install cannot use a symbolic link. Select the APK file that %s points to",
+  "单 CCD 绑核仅适用于 Windows 和 Linux 新引擎": "Single CCD affinity requires the new engine on Windows or Linux",
+  "单 CCD 设置 %v，不绑定整个进程": "Single CCD policy %v, no process-wide pinning",
+  "单 CCD 选项不可用，请选择默认调度或本机可用的组": "This CCD choice is unavailable. Choose the default policy or a group available on this PC",
+  "实例 %d 无法确认虚拟核线程或可用的单 CCD 范围，跳过绑核": "Instance %d could not verify vCPU threads or a usable CCD, skipping pinning",
+  "实例 %d 的虚拟核或亲和性发生变化，单 CCD 调度已停止": "Instance %d vCPUs or affinity changed, stopping single CCD placement"
 }

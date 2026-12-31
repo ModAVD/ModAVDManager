@@ -1,4 +1,5 @@
 {
+  "实例引擎已变更，请重试": "The instance engine changed. Try again.",
   "请同时指定分辨率的宽度和高度": "Supply both the display width and height.",
   "分辨率预设和自定义宽高只能选一种": "Choose either a resolution preset or custom dimensions.",
   "宽高须为 160 到 4096 的偶数，宽度不能小于高度。竖屏请修改方向": "Use even dimensions from 160 to 4096 with width at least height. Use orientation for portrait.",

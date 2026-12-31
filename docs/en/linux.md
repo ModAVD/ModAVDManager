@@ -93,6 +93,8 @@ Each start also does the following:
 
 The `modavd.toml` template of an instance lists only the switches that work on Linux. Existing files are not rewritten. See [Advanced settings](advanced.md#modavdtoml) for each switch.
 
+On supported AMD hosts, each instance can opt into [single CCD affinity](instances.md#single-ccd-affinity). Linux uses OS scheduling by default. The manager reads the topology from sysfs and checks QEMU’s KVM vCPU descriptors against per-thread guest time. Incomplete thread or cache information prevents binding.
+
 See the [CLI reference](cli.md) for all commands and options.
 
 ## Opening the manager

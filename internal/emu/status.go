@@ -18,6 +18,7 @@ import (
 	emubridge "modavd/internal/emu/bridge"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/guesttune"
+	"modavd/internal/emu/hostsched"
 	emuinstallerx "modavd/internal/emu/installerx"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
@@ -171,6 +172,9 @@ func (m *Manager) Info(ctx context.Context, i int) (*InstanceInfo, error) {
 		p = &q
 	}
 	info := m.instanceInfo(ctx, in, p, nil)
+	if p != nil && info.Config.CCDAffinity != "" {
+		info.CCD = hostsched.ReadCCD(*p, info.Config.CCDAffinity)
+	}
 	return &info, nil
 }
 

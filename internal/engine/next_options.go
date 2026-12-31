@@ -3,6 +3,12 @@ package engine
 // What a new-engine instance may be set to, by the process model of its host. A setting is checked, declared
 // (EngineCaps) and described (command line help, MCP) from these functions, so a limit changes in one place.
 
+// SupportsCCDAffinity reports whether this process model has a vCPU
+// backend. The local L3 topology determines which choices can be offered.
+func SupportsCCDAffinity(p ProcessModel) bool {
+	return p == WindowsNextProcess || p == LinuxNextProcess
+}
+
 // CPURange is the number of guest cores, both ends included. Choices are suggestions within it.
 type CPURange struct {
 	Min, Max int

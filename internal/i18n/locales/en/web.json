@@ -1670,5 +1670,12 @@
   "已保存的显卡当前不可用，本次启动将使用「自动」选择；可切回「自动」或重新选择": "The saved graphics card is unavailable. This start will use Auto; switch back to Auto or choose another card.",
   "未找到可用的物理显卡，本次启动将使用「自动」选择": "No usable physical graphics card was found. This start will use Auto.",
   "未能读取显卡列表，本次启动将使用「自动」选择": "Could not read the graphics card list. This start will use Auto.",
-  "{error}。本次启动将使用「自动」选择。": "{error}. This start will use Auto."
+  "{error}。本次启动将使用「自动」选择。": "{error}. This start will use Auto.",
+  "CCD {id} · {cores} 核 · {cache} MiB 三级缓存": "CCD {id} · {cores} cores · {cache} MiB L3",
+  "关闭绑核": "No pinning",
+  "单 CCD 绑核": "Single CCD affinity",
+  "原选择不可用": "Saved choice unavailable",
+  "手动和均衡只调度虚拟核，切换默认策略后请关机再启动": "Manual and balanced modes pin vCPUs only. Cold boot when switching to or from the default",
+  "自动均衡": "Balance by load",
+  "默认调度": "Default policy"
 }

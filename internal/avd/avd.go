@@ -1684,6 +1684,9 @@ type UpdateOptions struct {
 	// start lock. The keys that earlier versions kept in config.ini go.
 	DeviceNames
 	GraphicsBackend *string
+	// A combined hardware and CCD edit writes all TOML changes only after
+	// hardware validation. The caller checks host support and holds the start lock.
+	CCDAffinity *string
 
 	DeviceProfile *string
 	Title         *string
@@ -1776,7 +1779,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		return nil, soundModeInvalid()
 	}
 	// Sound alone also works with an old out-of-range data disk.
-	if opt.Sound != nil && !opt.DeviceNames.Changed() && opt.GraphicsBackend == nil && opt.DeviceProfile == nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
+	if opt.Sound != nil && opt.CCDAffinity == nil && !opt.DeviceNames.Changed() && opt.GraphicsBackend == nil && opt.DeviceProfile == nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
 		opt.Resolution == nil && opt.Size == nil && opt.DPI == nil && opt.Orientation == nil && opt.DataPartitionGB == nil && !opt.DataDiskAuto {
 		if _, err := r.ReadMetadata(); err != nil {
 			return nil, err
@@ -1874,6 +1877,12 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 
 	var changes, settings [][2]string // of config.ini and of modavd.toml
 	var moved []string                // the config.ini keys that settings replaces
+	if opt.CCDAffinity != nil {
+		if in.Engine != engine.Next || !engine.SupportsCCDAffinity(in.Engine.Runtime().Process) {
+			return nil, errs.New(errs.NotReady, "实例引擎已变更，请重试")
+		}
+		settings = append(settings, [2]string{instsettings.KeyCCDAffinity, *opt.CCDAffinity})
+	}
 	for _, f := range opt.DeviceNames.Fields() {
 		if f.Value != nil {
 			settings = append(settings, [2]string{"guest.next_" + f.Key, cmp.Or(*f.Value, instsettings.AutoValue)})

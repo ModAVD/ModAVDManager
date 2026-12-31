@@ -11,8 +11,10 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/emu/hostsched"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -169,5 +171,49 @@ func TestStockDiskInfo(t *testing.T) {
 	}
 	if st, err := os.Stat(overlay); err != nil || st.Size() != logical {
 		t.Fatalf("the disk changed: %v", err)
+	}
+}
+
+func TestCCDStockNextUpdate(t *testing.T) {
+	m, i := stockInstance(t)
+	choice := "auto"
+	if !engine.SupportsCCDAffinity(engine.Next.Runtime().Process) {
+		before := treeContent(t, m.Root.Dir)
+		if _, err := m.Update(t.Context(), i, UpdateRequest{CCDAffinity: &choice}); errs.CodeOf(err) != errs.Unsupported || !maps.Equal(before, treeContent(t, m.Root.Dir)) {
+			t.Fatal("unsupported platform accepted a CCD edit", err)
+		}
+		return
+	}
+	dir := avd.Dir(m.Root, i)
+	if err := instsettings.Save(dir, engine.Next, [][2]string{{instsettings.KeyCCDAffinity, "12"}}); err != nil {
+		t.Fatal(err)
+	}
+	read, err := m.Info(t.Context(), i)
+	if err != nil || read.Config.CCDAffinity != "12" || read.CCD != nil {
+		t.Fatal("saved offline preference", err)
+	}
+	bad := "64"
+	cpu := 2
+	if _, err := m.Update(t.Context(), i, UpdateRequest{CCDAffinity: &bad, CPU: &cpu}); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatal("invalid group", err)
+	}
+	if s, _ := instsettings.Load(dir, nil); s.CCDAffinity != "12" {
+		t.Fatal("invalid update changed preference")
+	}
+	res, err := m.Update(t.Context(), i, UpdateRequest{CCDAffinity: &choice, CPU: &cpu})
+	if err != nil || res.Applied["ccd_affinity"] != "auto" || res.Instance.Config.CPU != cpu || res.AppliesNextBoot {
+		t.Fatal("reset with CPU change", res, err)
+	}
+	if len(hostsched.CCDOptions()) < 2 {
+		if res.Instance.Config.CCDAffinity != "" {
+			t.Fatal("setting still visible with no groups")
+		}
+		return
+	}
+	for _, choice := range []string{"off", "1", "balanced", "0", "auto"} {
+		res, err := m.Update(t.Context(), i, UpdateRequest{CCDAffinity: &choice})
+		if err != nil || res.Instance.Config.CCDAffinity != choice || res.Instance.CCD != nil || res.AppliesNextBoot {
+			t.Fatal(choice, err)
+		}
 	}
 }

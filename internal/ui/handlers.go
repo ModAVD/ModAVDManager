@@ -237,10 +237,20 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		avd.DeviceNames
 		DeviceProfile           *string         `json:"device_profile"`
 		SmartMemoryOptimization *bool           `json:"smart_memory_optimization"`
+		CCDAffinity             json.RawMessage `json:"ccd_affinity"`
 		Sound                   json.RawMessage `json:"sound"` // a mode (always / window / off) or the boolean of older callers
 	}
 	if !decode(w, r, &body) {
 		return
+	}
+	var ccd *string
+	if body.CCDAffinity != nil {
+		var mode string
+		if json.Unmarshal(body.CCDAffinity, &mode) != nil || mode == "" {
+			writeError(w, errs.New(errs.InvalidArgument, "单 CCD 选项须为非空字符串"))
+			return
+		}
+		ccd = &mode
 	}
 	size, err := avd.DisplayRequest(body.Resolution, body.Width, body.Height)
 	if err != nil {
@@ -254,8 +264,8 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	frames := framegen.Change{Backend: body.FrameGeneration, Multiplier: body.FrameMultiplier, Upscale: body.SuperResolution}
 	if body.Title == nil && body.MemoryMB == nil && body.CPU == nil && body.FPS == nil && body.Resolution == nil && size == nil && body.DPI == nil && body.Orientation == nil &&
-		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && sound == nil && body.AppKeepalive == nil && body.SmartMemoryOptimization == nil && !body.DeviceNames.Changed() && body.DeviceProfile == nil && body.ShowWindowFPS == nil && !frames.Any() && body.NextTranslator == nil && body.NextInstaller == nil && body.GraphicsBackend == nil && body.HostGPU == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
-		writeError(w, errs.New(errs.Usage, "没有要改的设置").WithAdvice("至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、frame_generation、frame_multiplier、super_resolution、next_translator、next_installer、graphics_backend、host_gpu 中的一项"))
+		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && sound == nil && body.AppKeepalive == nil && body.SmartMemoryOptimization == nil && !body.DeviceNames.Changed() && body.DeviceProfile == nil && body.ShowWindowFPS == nil && !frames.Any() && body.NextTranslator == nil && body.NextInstaller == nil && ccd == nil && body.GraphicsBackend == nil && body.HostGPU == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
+		writeError(w, errs.New(errs.Usage, "没有要改的设置").WithAdvice("至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、frame_generation、frame_multiplier、super_resolution、next_translator、next_installer、ccd_affinity、graphics_backend、host_gpu 中的一项"))
 		return
 	}
 	release, err := s.beginInstanceAction(kindSettings, i)
@@ -268,7 +278,7 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		Language: body.Language, TimeZone: body.TimeZone,
 		FPS: body.FPS, Resolution: body.Resolution, Size: size, DPI: body.DPI, Orientation: body.Orientation,
 		DataPartitionGB: body.DataPartitionGB, DataDiskAuto: body.DataDiskAuto,
-		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: sound, AppKeepalive: body.AppKeepalive, SmartMemoryOptimization: body.SmartMemoryOptimization, DeviceProfile: body.DeviceProfile, DeviceNames: body.DeviceNames, ShowWindowFPS: body.ShowWindowFPS, FrameGeneration: frames, NextTranslator: body.NextTranslator, NextInstaller: body.NextInstaller, GraphicsBackend: body.GraphicsBackend, HostGPU: body.HostGPU})
+		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: sound, AppKeepalive: body.AppKeepalive, SmartMemoryOptimization: body.SmartMemoryOptimization, DeviceProfile: body.DeviceProfile, DeviceNames: body.DeviceNames, ShowWindowFPS: body.ShowWindowFPS, FrameGeneration: frames, NextTranslator: body.NextTranslator, NextInstaller: body.NextInstaller, CCDAffinity: ccd, GraphicsBackend: body.GraphicsBackend, HostGPU: body.HostGPU})
 	if err != nil {
 		writeError(w, err)
 		return

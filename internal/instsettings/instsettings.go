@@ -75,6 +75,7 @@ const (
 	KeyNextDNS           = "emulator.next_dns"
 	KeyResolution        = "emulator.resolution"
 	KeySyncIO            = "emulator.sync_io"
+	KeyCCDAffinity       = "host.ccd_affinity"
 	KeyQoSBoost          = "host.qos_boost"
 	KeyDataPrefetch      = "host.data_prefetch"
 	KeyDownloadDisk      = "guest.download_disk"
@@ -159,6 +160,7 @@ const IRQChipEnv = "ANDROID_EMU_WHPX_KERNEL_IRQCHIP"
 type Settings struct {
 	WHPXKernelIRQChip string // auto | on | off (auto is resolved by EmulatorEnv)
 	SyncIO            bool
+	CCDAffinity       string
 	QoSBoost          bool
 	DataPrefetch      bool
 	DownloadDisk      bool
@@ -345,6 +347,13 @@ var options = []option{
 		// is worth there has not been measured (ModAVD/ModAVD#821).
 		classicOnly: true,
 		field:       func(s *Settings) any { return &s.SyncIO },
+	},
+	{
+		key: KeyCCDAffinity, values: []string{AutoValue, "off", "balanced"}, auto: AutoValue,
+		autoZh: "沿用开机时的进程调度", autoEn: "keep the default process scheduling at boot",
+		zh:    "Windows 和 Linux 新引擎、多组三级缓存的 AMD 主机。off 交给系统，balanced 按负载调度虚拟核，指定组号写成字符串（如 \"0\"）。切换默认策略后请冷启动。",
+		en:    "Windows and Linux Next on AMD with multiple L3 groups. Use off for OS scheduling, balanced for load-based vCPU placement or a quoted group ID such as \"0\". Cold boot when switching to or from the default.",
+		field: func(s *Settings) any { return &s.CCDAffinity },
 	},
 	{
 		key: KeyQoSBoost, env: "MODAVD_QOS_BOOST", auto: "true",
@@ -1225,6 +1234,15 @@ func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[str
 	vals[o.key] = fileValue{value: value, line: line, auto: auto, listFalse: o.list && v.Kind == unstable.Bool && !auto}
 }
 
+// ValidCCDAffinity checks syntax only. Host group availability is checked at save and use.
+func ValidCCDAffinity(s string) bool {
+	if s == AutoValue || s == "off" || s == "balanced" {
+		return true
+	}
+	id, err := strconv.Atoi(s)
+	return err == nil && id >= 0 && id < 64 && strconv.Itoa(id) == s
+}
+
 // valueOf is v as a value of o: the string "auto" (any case) for any switch; a TOML boolean for a boolean switch, one
 // of the listed strings (any case) for a string switch, an array of package names (strings, each a valid name; the
 // empty array is none) for a list. auto says it was auto (value is then o.auto).
@@ -1280,6 +1298,9 @@ func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
 		return "", false, false
 	}
 	s := strings.ToLower(strings.TrimSpace(string(v.Data)))
+	if o.key == KeyCCDAffinity {
+		return s, false, ValidCCDAffinity(s)
+	}
 	if o.dnsServers && !slices.Contains(o.values, s) {
 		s, ok := hostdns.ParseList(s)
 		return s, false, ok
@@ -1292,6 +1313,9 @@ func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
 }
 
 func allowed(o option) string {
+	if o.key == KeyCCDAffinity {
+		return `"auto" / "off" / "balanced" 或英文双引号括起来的组号（如 "0"）`
+	}
 	if o.privateHTTPSURL {
 		return `"auto" 或英文双引号括起来的 HTTPS 地址（无账号、查询参数或片段）`
 	}
@@ -1381,6 +1405,8 @@ func inTemplate(o option, k engine.Kind) bool {
 	switch o.key {
 	case KeyNextLinkerAlias:
 		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
+	case KeyCCDAffinity:
+		return k == engine.Next && engine.SupportsCCDAffinity(k.Runtime().Process)
 	case KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU, KeyNextTexCompress, KeyNextDNS, KeyNextControl:
 		return k == engine.Next && k.Runtime().Process == engine.WindowsNextProcess
 	case KeyNextGraphics:
@@ -1413,6 +1439,9 @@ func writeOption(b *strings.Builder, o option, k engine.Kind) {
 	line := "# " + o.name() + " = " + strconv.Quote(AutoValue)
 	if o.values != nil {
 		line += "   # " + strings.Join(o.values, " | ")
+	}
+	if o.key == KeyCCDAffinity {
+		line += " | ID"
 	}
 	if o.displaySize {
 		line += " | 1600x900"

@@ -21,6 +21,7 @@ func LaunchChild(launcher, q host.Process) bool {
 // BootSession is the host scheduling context of one already observed boot.
 // It never selects a target of its own or modifies a neighbouring process.
 type BootSession struct {
+	Next    bool
 	Root    *root.Root
 	Index   int
 	LogPath string
@@ -33,6 +34,9 @@ func (session BootSession) Tune(p host.Process, running bool, cores int, setting
 	// 1) host scheduling: priority, X3D pinning; what the host has left sizes the busy loops of 8b
 	if !running {
 		return PlanAffinity(nil, CPUCount(host.L3Groups()), OtherProcesses(session.Root, p, cores, emuboot.IsQemu, emuboot.CommandNamesInstance), cores).Spare
+	}
+	if !session.Next {
+		settings.CCDAffinity = instsettings.AutoValue
 	}
 	note, plan := Apply(p, cores, settings, func() []OtherQemu {
 		return OtherProcesses(session.Root, p, cores, emuboot.IsQemu, emuboot.CommandNamesInstance)

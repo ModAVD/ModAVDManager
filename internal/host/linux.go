@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 
+	"modavd/internal/hostcpu"
 	"modavd/internal/linux"
 	"modavd/internal/posix"
 )
@@ -48,3 +49,12 @@ func KVMGuestIBT() (bool, error) { return linux.KVMGuestIBT() }
 // Windows listener quirks and macOS Metal devices do not apply on Linux.
 func OddListenerState(int) (uint32, bool)            { return 0, false }
 func MetalDevices(context.Context) ([]string, error) { return nil, errUnsupported }
+
+// CCDTopology is separate from L3Groups, used by Windows boot scheduling.
+func CCDTopology() ([]hostcpu.Cache, []hostcpu.Set) { return linux.CCDTopology() }
+
+func LogicalProcessorTimes() []linux.ProcessorTime { return linux.LogicalProcessorTimes() }
+
+func KVMThreads(p Process, count int, write bool) []*linux.KVMThread {
+	return linux.KVMThreads(p, count, write)
+}

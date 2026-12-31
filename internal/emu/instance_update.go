@@ -10,6 +10,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
 	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/emu/hostsched"
 	emuinstallerx "modavd/internal/emu/installerx"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/emu/precheck"
@@ -54,12 +55,20 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	diskChange := req.DataPartitionGB != nil || req.DataDiskAuto
 	serviceChange := req.AppKeepalive != nil || req.Diagnostics != nil
 	var growSpec engine.Spec
-	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceNames.Changed() || req.GraphicsBackend != nil || req.DeviceProfile != nil || req.ShowWindowFPS != nil || req.FrameGeneration.Any() || req.NextTranslator != nil || req.NextInstaller != nil {
+	if req.CCDAffinity != nil || serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceNames.Changed() || req.GraphicsBackend != nil || req.DeviceProfile != nil || req.ShowWindowFPS != nil || req.FrameGeneration.Any() || req.NextTranslator != nil || req.NextInstaller != nil {
 		spec, err := strictEngineAt(m, i, "没有修改")
 		if err != nil {
 			return nil, err
 		}
 		entryEngine = spec.Kind
+		if req.CCDAffinity != nil {
+			if spec.Kind != in.Engine || !engine.SupportsCCDAffinity(spec.Process) {
+				return nil, errs.New(errs.Unsupported, "单 CCD 绑核仅适用于 Windows 和 Linux 新引擎")
+			}
+			if !hostsched.CCDSupported(*req.CCDAffinity, hostsched.CCDOptions()) {
+				return nil, errs.New(errs.InvalidArgument, "单 CCD 选项不可用，请选择默认调度或本机可用的组")
+			}
+		}
 		if req.NextTranslator != nil {
 			if spec.Kind != in.Engine || !ksu.SupportsTranslatorSetting(in) {
 				return nil, errs.New(errs.Unsupported, "转译层设置仅适用于 Windows 和 Linux 新引擎的 Google Play 实例")
@@ -201,10 +210,12 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 			return nil, err
 		}
 	}
+	var ccdRestart bool
 	if req.Title != nil || req.MemoryMB != nil || req.CPU != nil || req.FPS != nil || req.Resolution != nil || req.Size != nil || req.DPI != nil ||
 		req.Orientation != nil || req.DataPartitionGB != nil || req.DataDiskAuto || req.Sound != nil || req.DeviceNames.Changed() || req.GraphicsBackend != nil || req.DeviceProfile != nil {
 		options := avd.UpdateOptions{
-			Title: req.Title, MemoryMB: req.MemoryMB, CPU: req.CPU, FPS: req.FPS, Resolution: req.Resolution, Size: req.Size,
+			CCDAffinity: req.CCDAffinity,
+			Title:       req.Title, MemoryMB: req.MemoryMB, CPU: req.CPU, FPS: req.FPS, Resolution: req.Resolution, Size: req.Size,
 			DPI: req.DPI, Orientation: req.Orientation, DataPartitionGB: req.DataPartitionGB,
 			DataDiskAuto: req.DataDiskAuto, Sound: req.Sound, DeviceProfile: req.DeviceProfile, DeviceNames: req.DeviceNames, GraphicsBackend: req.GraphicsBackend,
 		}
@@ -212,11 +223,17 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		switch {
 		case growSpec.Kind == engine.Next: // takes the start lock too
 			applied, err = m.updateNextGrowth(ctx, i, growSpec, options)
-		case req.DeviceNames.Changed() || req.GraphicsBackend != nil || sizeSetting:
+		case req.CCDAffinity != nil || req.DeviceNames.Changed() || req.GraphicsBackend != nil || sizeSetting:
 			applied, err = m.updateWithStartLock(i, options)
 		default:
 			applied, err = avd.Update(m.Root, i, options)
 		}
+		if err != nil {
+			return nil, err
+		}
+	} else if req.CCDAffinity != nil {
+		// A policy-only edit must not rewrite config.ini or validate unrelated legacy hardware.
+		ccdRestart, err = m.setCCDAffinity(in, *req.CCDAffinity)
 		if err != nil {
 			return nil, err
 		}
@@ -266,7 +283,10 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 		applied["app_keepalive"] = *req.AppKeepalive
 	}
-	nextBoot := len(applied) > 0
+	nextBoot := len(applied) > 0 || ccdRestart
+	if req.CCDAffinity != nil {
+		applied["ccd_affinity"] = *req.CCDAffinity
+	}
 	// Read when the window program starts, not at boot: not a next-boot change.
 	if req.ShowWindowFPS != nil {
 		if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
@@ -362,7 +382,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	}
 	if ok {
 		p = &q
-		if req.SmartMemoryOptimization != nil && *req.SmartMemoryOptimization {
+		if req.CCDAffinity != nil && !ccdRestart || (req.SmartMemoryOptimization != nil && *req.SmartMemoryOptimization) {
 			m.startBootWatch(i, q, engine.Next)
 		}
 		if nextBoot {
@@ -425,6 +445,13 @@ func instanceConfig(in *avd.Instance, meta *jsonord.Obj, settings instsettings.S
 	}
 	cfg.Sound = avd.SoundModeMeta(meta)
 	cfg.ShowWindowFPS = in.Engine == engine.Next && windowfps.Enabled(meta)
+	if engine.SupportsCCDAffinity(in.Engine.Runtime().Process) {
+		groups := hostsched.CCDOptions()
+		if len(groups) > 1 || settings.CCDAffinity != "" && settings.CCDAffinity != instsettings.AutoValue {
+			cfg.CCDAffinity = settings.CCDAffinity
+			cfg.CCDGroups = &groups
+		}
+	}
 	if in.Engine.Runtime().Process == engine.WindowsNextProcess {
 		s := framegen.FromMeta(meta)
 		cfg.FrameGeneration, cfg.FrameMultiplier, cfg.SuperResolution = s.Backend, s.Multiplier, s.Upscale
@@ -448,6 +475,26 @@ func (m *Manager) updateWithStartLock(i int, options avd.UpdateOptions) (map[str
 	}
 	defer lock.Unlock()
 	return avd.Update(m.Root, i, options)
+}
+
+func (m *Manager) setCCDAffinity(in *avd.Instance, value string) (bool, error) {
+	lock, err := m.watchStartLock(in.Index)
+	if err != nil {
+		return false, err
+	}
+	defer lock.Unlock()
+	spec, err := strictEngineAt(m, in.Index, "没有修改")
+	if err != nil {
+		return false, err
+	}
+	if spec.Kind != in.Engine || !engine.SupportsCCDAffinity(spec.Process) {
+		return false, errs.New(errs.NotReady, "实例引擎已变更，请重试")
+	}
+	s, _ := instsettings.Load(in.Dir, nil)
+	// Never widen a running process mask. The legacy scheduling decision
+	// (including any X3D pin) is made at boot, outside the thread watcher.
+	restart := s.CCDAffinity != value && (s.CCDAffinity == instsettings.AutoValue || value == instsettings.AutoValue)
+	return restart, instsettings.Save(in.Dir, in.Engine, [][2]string{{instsettings.KeyCCDAffinity, value}})
 }
 
 func (m *Manager) setNextTranslator(in *avd.Instance, value string) error {
