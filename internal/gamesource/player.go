@@ -43,6 +43,7 @@ func (u *playerUse) launchAndObserve(ctx context.Context, i installation, s Sour
 	// A disconnected caller may still have a dispatched boot. Retry its
 	// lookup, but never move the birth cutoff forward after cancellation.
 	until := ack
+	pidReported := false
 	var p Player
 	for {
 		select {
@@ -70,11 +71,17 @@ func (u *playerUse) launchAndObserve(ctx context.Context, i installation, s Sour
 		if !p.Running || check.Err() != nil {
 			return p, nil
 		}
-		if ctx.Err() == nil {
+		if ctx.Err() == nil && !pidReported {
 			until = time.Now()
 		}
 		if p.enginePID != 0 {
+			// MuMu can report a placeholder PID before the real Windows
+			// process. Retry lookup without accepting a later replacement boot.
+			pidReported = true
 			created := i.engineCreated(p.enginePID)
+			if created.IsZero() && !p.Ready {
+				continue
+			}
 			if !created.Before(started) && !created.After(until) && check.Err() == nil {
 				u.boot = playerBoot{install: i, source: s, started: started, pid: p.enginePID, created: created}
 			}
@@ -109,20 +116,20 @@ func (b playerBoot) shutdown() {
 // One gate per installation and index. Never hold the registry lock while
 // waiting for a vendor command, even on cancellation.
 type playerUse struct {
-	offline    bool
-	unlock     func()
-	gate       chan struct{}
-	users      int
-	timer      *time.Timer
-	generation uint64
-	ended      bool
-	boot       playerBoot
+	offline bool
+	unlock  func()
+	gate    chan struct{}
+	users   int
+	boot    playerBoot
 }
 
 var playerUses = struct {
 	sync.Mutex
 	bySource map[Source]*playerUse
-}{bySource: make(map[Source]*playerUse)}
+	// A page may list apps offline before a different page needs to
+	// start this source. Dialogs outlive individual disk handles.
+	dialogs map[Source]map[string]*playerDialog
+}{bySource: make(map[Source]*playerUse), dialogs: make(map[Source]map[string]*playerDialog)}
 
 func playerKey(i installation, s Source) Source {
 	// Both MuMu control directories address the same VMs. An alternate
@@ -150,7 +157,7 @@ func AcquirePlayer(ctx context.Context, s Source, start bool, created func(uint3
 
 // A process may share a source between readers in the same mode. An ADB
 // launch must wait for all stable disk handles to close, even across processes.
-func reservePlayer(key Source, offline bool) (*playerUse, func(), error) {
+func reservePlayer(key Source, offline bool, id string) (*playerUse, func(), error) {
 	playerUses.Lock()
 	u := playerUses.bySource[key]
 	if u == nil {
@@ -166,20 +173,43 @@ func reservePlayer(key Source, offline bool) (*playerUse, func(), error) {
 		return nil, nil, errs.Newf(errs.Busy, "源模拟器实例 %d 正被其他导入操作使用，请稍后重试", key.Index)
 	}
 	u.users++
-	if u.timer != nil {
-		u.hold(key)
+	var dialog *playerDialog
+	if id != "" {
+		if playerUses.dialogs[key] == nil {
+			playerUses.dialogs[key] = make(map[string]*playerDialog)
+		}
+		dialog = playerUses.dialogs[key][id]
+		if dialog == nil {
+			dialog = &playerDialog{}
+			playerUses.dialogs[key][id] = dialog
+		}
+		dialog.active++
+		if dialog.timer != nil {
+			dialog.timer.Stop()
+			dialog.timer = nil
+		}
 	}
 	playerUses.Unlock()
 	release := sync.OnceFunc(func() {
 		playerUses.Lock()
 		u.users--
+		if dialog != nil && playerUses.dialogs[key][id] == dialog {
+			dialog.active--
+			if dialog.active == 0 {
+				if dialog.held {
+					idle(key, id, dialog)
+				} else {
+					removeDialog(key, id)
+				}
+			}
+		}
 		u.finish(key)
 	})
 	return u, release, nil
 }
 
 func (i installation) acquire(ctx context.Context, s Source, start bool) (Player, func(), error) {
-	u, release, err := reservePlayer(playerKey(i, s), false)
+	u, release, err := reservePlayer(playerKey(i, s), false, s.BrowseID)
 	if err != nil {
 		return Player{}, nil, err
 	}
@@ -204,7 +234,7 @@ func HoldPlayer(s Source)    { setBrowsing(s, true) }
 func ReleasePlayer(s Source) { setBrowsing(s, false) }
 
 func setBrowsing(s Source, hold bool) {
-	if s.Kind != "mumu" && s.Kind != "ldplayer" {
+	if s.BrowseID == "" || (s.Kind != "mumu" && s.Kind != "ldplayer") {
 		return
 	}
 	i, err := locate(s)
@@ -212,57 +242,75 @@ func setBrowsing(s Source, hold bool) {
 	if err == nil {
 		key = playerKey(i, s)
 	}
-	browse(key, hold)
+	browse(key, s.BrowseID, hold)
 }
 
-func browse(key Source, hold bool) {
+type playerDialog struct {
+	active int
+	held   bool
+	timer  *time.Timer
+}
+
+func browse(key Source, id string, hold bool) {
 	playerUses.Lock()
-	u := playerUses.bySource[key]
-	if u == nil {
+	if playerUses.dialogs[key][id] == nil {
 		playerUses.Unlock()
 		return
 	}
-	if !hold {
-		// A late successful listing must not resurrect a closed dialog.
-		u.ended = true
-		if u.timer != nil {
-			u.timer.Stop()
-			u.timer = nil
+	d := playerUses.dialogs[key][id]
+	if hold {
+		d.held = true
+	} else {
+		if d.timer != nil {
+			d.timer.Stop()
 		}
-	} else if u.users != 0 && !u.ended {
-		u.hold(key)
+		removeDialog(key, id)
 	}
-	u.finish(key)
+	finishDialogChange(key)
 }
 
-func (u *playerUse) hold(key Source) {
-	if u.timer != nil {
-		u.timer.Stop()
+func removeDialog(key Source, id string) {
+	delete(playerUses.dialogs[key], id)
+	if len(playerUses.dialogs[key]) == 0 {
+		delete(playerUses.dialogs, key)
 	}
-	u.generation++
-	generation := u.generation
-	u.timer = time.AfterFunc(10*time.Minute, func() { u.expire(key, generation) })
 }
 
-func (u *playerUse) expire(key Source, generation uint64) {
-	playerUses.Lock()
-	if u.timer == nil || u.generation != generation || playerUses.bySource[key] != u {
+func finishDialogChange(key Source) {
+	if u := playerUses.bySource[key]; u != nil {
+		u.finish(key)
+	} else {
+		playerUses.Unlock()
+	}
+}
+
+func idle(key Source, id string, d *playerDialog) {
+	var timer *time.Timer
+	timer = time.AfterFunc(10*time.Minute, func() {
+		playerUses.Lock()
+		expire(key, id, timer)
+	})
+	d.timer = timer
+}
+
+func expire(key Source, id string, timer *time.Timer) {
+	d := playerUses.dialogs[key][id]
+	if d == nil || d.timer != timer {
 		playerUses.Unlock()
 		return
 	}
-	u.timer = nil
-	u.finish(key)
+	removeDialog(key, id)
+	finishDialogChange(key)
 }
 
 // finish consumes the registry lock. Count shutdown as a user while it owns
 // the gate; a new browse waits for it before polling the instance.
 func (u *playerUse) finish(key Source) {
 	defer playerUses.Unlock()
-	if u.users != 0 || u.timer != nil {
+	if u.users != 0 || !u.offline && len(playerUses.dialogs[key]) != 0 {
 		return
 	}
 	if u.boot.pid != 0 {
-		u.ended = true
 		u.users++
 		u.gate <- struct{}{}
 		playerUses.Unlock()
@@ -270,10 +318,9 @@ func (u *playerUse) finish(key Source) {
 		u.boot = playerBoot{}
 		playerUses.Lock()
 		<-u.gate
-		u.ended = false
 		u.users--
 	}
-	if u.users == 0 && u.timer == nil {
+	if u.users == 0 && (u.offline || len(playerUses.dialogs[key]) == 0) {
 		delete(playerUses.bySource, key)
 		if u.unlock != nil {
 			u.unlock()

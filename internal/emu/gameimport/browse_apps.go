@@ -24,11 +24,8 @@ func (m *Service) BrowseSourceApps(ctx context.Context, source gamesource.Source
 	if err != nil {
 		return nil, err
 	}
-	defer d.disconnect()
 	apps, err := externalBrowseApps(ctx, d)
-	if err == nil && ctx.Err() == nil && d.offline == nil && !d.direct {
-		gamesource.HoldPlayer(source)
-	}
+	d.finishBrowse(ctx, source, err)
 	return apps, err
 }
 

@@ -135,16 +135,22 @@ export const importing = {
     const lack = notice();
     const total = h('span', { role: 'status' });
     const go = btn('btn btn-primary', T.imp.go, () => {
-      if (go.getAttribute('aria-disabled') === 'true') return;
+      if (!browsing || go.getAttribute('aria-disabled') === 'true') return;
       const all = ticked().map((g) => ({ package: g.pkg, overwrite, data: dataOf(g) }));
+      const source = browsing;
       browsing = null; // the import has the source now
-      void send(names[list.findIndex((p) => keyOf(p) === from)], origin(), all);
+      void send(names[list.findIndex((p) => keyOf(p) === from)], source, all);
     });
     const foot = h('div', { class: 'import-foot' }, lack.el, h('footer', { class: 'pane-foot' }, total, go));
 
     const ticked = () => (games || []).filter((g) => g.on);
     const chosen = () => list?.find((p) => keyOf(p) === from);
-    const origin = () => { const { kind, index, installation } = chosen(); return { player: kind, source: index, installation }; };
+    const origin = () => {
+      const { kind, index, installation } = chosen();
+      const source = { player: kind, source: index, installation };
+      if (kind === 'mumu' || kind === 'ldplayer') source.browse_id = crypto.randomUUID();
+      return source;
+    };
 
     async function chooseFolder() {
       if (reading) return;
@@ -247,7 +253,7 @@ export const importing = {
       ac?.abort();
       ac = new AbortController();
       const mine = ac.signal;
-      const source = origin();
+      const source = browsing || origin();
       games = badGames = sum = null;
       browsing = source;
       now();
@@ -354,7 +360,7 @@ export const importing = {
       const mine = sumAC.signal;
       sum = 'ing';
       try {
-        const got = await request('POST', '/api/game-sources/estimate', { ...origin(), target: i, games: all.map((g) => (g.whole
+        const got = await request('POST', '/api/game-sources/estimate', { ...browsing, target: i, games: all.map((g) => (g.whole
           ? { package: g.pkg, apk_bytes: g.item.apk_bytes, resource_bytes: g.item.resource_bytes } : { package: g.pkg, data: dataOf(g) })) }, { signal: mine });
         if (!mine.aborted) sum = got;
       } catch { if (!mine.aborted) sum = null; }
@@ -372,9 +378,11 @@ export const importing = {
         // of the ones before nothing is shown again
         for (const j of [...S.jobs.values()]) if (j.index === i && KIND.includes(j.kind) && j.id !== job.id) settle(j);
         leaveSource();
-      } else if (from) { // it was refused: what was chosen is still there
-        browsing = origin();
+      } else if (from && !browsing) {
+        browsing = source;
         void count();
+      } else if (source.browse_id) {
+        request('POST', '/api/game-sources/browse/end', source).catch(() => {});
       }
       now();
     }

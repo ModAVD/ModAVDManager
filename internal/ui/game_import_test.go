@@ -153,12 +153,20 @@ func TestGameSourceRequired(t *testing.T) {
 	if len(ended) != 1 || ended[0] != (gamesource.Source{Kind: "modavd", Index: 2}) {
 		t.Fatalf("browse ends = %+v", ended)
 	}
+	expect(t, h.do("POST", "/api/game-sources/browse/end", `{"player":"mumu","source":0,"browse_id":"page-a"}`), 200, nil)
 	var j jobView
-	expect(t, h.do("POST", "/api/instances/3/import-game", `{"player":"mumu","source":0,"games":[{"package":"example.game","data":["files/resources"]}]}`), 202, &j)
+	expect(t, h.do("POST", "/api/instances/3/import-game", `{"player":"mumu","source":0,"browse_id":"page-b","games":[{"package":"example.game","data":["files/resources"]}]}`), 202, &j)
 	if j.Index != 3 || j.Kind != kindGameImport || j.Target != "mumu-0 example.game+files/resources" {
 		t.Fatal(j)
 	}
 	h.waitJob(j.ID, stateIs(stateDone))
+	h.f.mu.Lock()
+	endID := h.f.browseEnds[len(h.f.browseEnds)-1].BrowseID
+	jobID := h.f.imports[len(h.f.imports)-1].BrowseID
+	h.f.mu.Unlock()
+	if endID != "page-a" || jobID != "page-b" {
+		t.Fatalf("end=%q job=%q", endID, jobID)
+	}
 	expect(t, h.do("POST", "/api/instances/3/import-game", `{"player":"modavd","source":2,"games":[{"package":"example.game"}]}`), 202, &j)
 	h.waitJob(j.ID, stateIs(stateDone))
 	// Two installations of an emulator number their instances alike: each is a source of its own.

@@ -12,7 +12,7 @@ import (
 )
 
 func TestPlayerLeaseBetweenProcesses(t *testing.T) {
-	s := Source{Kind: "mumu", Index: 0}
+	s := Source{Kind: "mumu", Index: 0, BrowseID: "dialog"}
 	if len(os.Args) >= 3 && os.Args[len(os.Args)-2] == "--fixture" {
 		alias := installation{kind: s.Kind, exe: filepath.Join(os.Args[len(os.Args)-1], "nx_main", "MuMuManager.exe")}
 		key := playerKey(alias, s)
@@ -35,14 +35,14 @@ func TestPlayerLeaseBetweenProcesses(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := playerKey(i, s)
-	browse(key, true)
+	browse(key, s.BrowseID, true)
 	release()
-	defer browse(key, false)
+	defer browse(key, s.BrowseID, false)
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPlayerLeaseBetweenProcesses$", "--", "--fixture", root)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("probe failed: %v: %s", err, out)
 	}
-	browse(key, false)
+	browse(key, s.BrowseID, false)
 	unlock, err := lockPlayer(key)
 	if err != nil {
 		t.Fatal(err)

@@ -190,7 +190,7 @@ Copies games from MuMu, LDPlayer, a local Android 14 instance or another Android
 
 Good to know:
 
-- When you close the page, switch sources, finish importing or leave the page idle for 10 minutes, the manager tries to shut down the source it started after all requests finish. It leaves previously running instances and unverified processes alone. Listing sources and estimating sizes never start an instance. If listing games failed, refreshing retries the request and may start the source.
+- If the manager starts MuMu or LDPlayer to read a folder, it keeps the source running while you browse. Closing the page, switching sources, finishing an import or leaving the page idle for 10 minutes ends only that page’s session. The manager waits for the last session and all active requests to finish before trying to shut down a source it started. It leaves previously running instances and unverified processes alone. Listing sources and estimating sizes never start an instance. If listing games failed, refreshing retries the request and may start the source.
 - Keep the target running. The manager uses ADB to transfer files and install apps on the target. If preflight cannot read the resources or identify the mounted OBB folder, the manager checks the source again over ADB. Transfers already in progress are never retried automatically.
 - If another process in the same Windows session is using the source, or a disk read is still in progress when the emulator needs to start, wait for it to finish before retrying.
 - Only the installation packages, the `.obb` files under `Android/obb/<package>/` and the public files you ticked are copied, as they are. If unreadable files were skipped, you are told at the end.

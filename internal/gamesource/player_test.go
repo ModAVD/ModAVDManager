@@ -13,9 +13,12 @@ import (
 )
 
 func TestPlayerSharedBrowseAndImport(t *testing.T) {
-	var starts, stops int
+	var starts, stops, polls int
 	var created time.Time
 	engineCreated := func(pid uint32) time.Time {
+		if pid == 91 {
+			return time.Time{}
+		}
 		if pid != 42 {
 			t.Errorf("unexpected engine pid %d", pid)
 		}
@@ -26,6 +29,10 @@ func TestPlayerSharedBrowseAndImport(t *testing.T) {
 		case "info -v all":
 			if starts == 0 {
 				return []byte(mumuOffDict), nil
+			}
+			polls++
+			if polls == 1 {
+				return []byte(`{"index":0,"name":"MuMu","is_process_started":true,"pid":91}`), nil
 			}
 			return []byte(strings.Replace(mumuReadyDict, `"index"`, `"pid":42,"index"`, 1)), nil
 		case "control -v 0 launch":
@@ -38,27 +45,58 @@ func TestPlayerSharedBrowseAndImport(t *testing.T) {
 		}
 		return []byte(`{"errcode":0}`), nil
 	}}
-	s := Source{Kind: "mumu", Install: i.id()}
+	s := Source{Kind: "mumu", Install: i.id(), BrowseID: "first"}
 	if _, _, err := i.acquire(t.Context(), s, false); err == nil || starts != 0 {
 		t.Fatal("estimate started player")
+	}
+	// Both pages first read the stopped source. Neither keeps a disk
+	// handle open when the first folder needs to start the player.
+	key := playerKey(i, s)
+	for _, id := range []string{"first", "second"} {
+		_, release, err := reservePlayer(key, true, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		browse(key, id, true)
+		release()
 	}
 	_, done, err := i.acquire(t.Context(), s, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := playerKey(i, s)
-	browse(key, true)
+	browse(key, s.BrowseID, true)
 	done()
 	done()
 	if starts != 1 || stops != 0 {
 		t.Fatalf("after browsing: starts %d stops %d", starts, stops)
 	}
+	// Successive folder reads and a second page share the same boot.
+	for _, id := range []string{"first", "first"} {
+		s.BrowseID = id
+		_, finish, err := i.acquire(t.Context(), s, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		browse(key, id, true)
+		finish()
+	}
+	browse(key, "first", false)
+	if stops != 0 {
+		t.Fatal("closed another page's player")
+	}
+	s.BrowseID = "second"
+	_, folder, err := i.acquire(t.Context(), s, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	browse(key, s.BrowseID, true)
+	folder()
 	_, next, err := i.acquire(t.Context(), s, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	browse(key, false)
-	browse(key, true) // response arrived after dialog closed
+	browse(key, s.BrowseID, false)
+	browse(key, s.BrowseID, true) // response arrived after dialog closed
 	if stops != 0 {
 		t.Fatal("stopped during import")
 	}
@@ -150,27 +188,36 @@ func TestCancelledPlayerLaunchCleansUpObservedBoot(t *testing.T) {
 
 func TestPlayerIdleDeadlineHonorsRenewal(t *testing.T) {
 	key := Source{Kind: "mumu", Install: "fixture"}
-	u := &playerUse{users: 1}
-	playerUses.Lock()
-	playerUses.bySource[key] = u
-	playerUses.Unlock()
-	browse(key, true)
-	old := u.generation
-	browse(key, true)
-	u.expire(key, old)
-	if u.timer == nil {
-		t.Fatal("older timer ended the new browse")
+	request := func(id string) {
+		t.Helper()
+		_, release, err := reservePlayer(key, false, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		browse(key, id, true)
+		release()
 	}
-	u.timer.Stop()
-	u.expire(key, u.generation)
-	if u.timer != nil {
-		t.Fatal("idle browse still held")
-	}
+	request("first")
+	old := playerUses.dialogs[key]["first"].timer
+	request("second")
+	other := playerUses.dialogs[key]["second"].timer
+	request("first")
 	playerUses.Lock()
-	u.users--
-	u.finish(key)
+	expire(key, "first", old)
+	if playerUses.dialogs[key]["first"] == nil || playerUses.dialogs[key]["second"].timer != other {
+		t.Fatal("incorrect idle renewal")
+	}
+	other.Stop()
+	playerUses.Lock()
+	expire(key, "second", other)
+	if len(playerUses.dialogs[key]) != 1 || playerUses.dialogs[key]["first"] == nil {
+		t.Fatal("expired the wrong dialog")
+	}
+	browse(key, "first", false)
+	playerUses.Lock()
+	defer playerUses.Unlock()
 	if playerUses.bySource[key] != nil {
-		t.Fatal("player retained after expiry")
+		t.Fatal("player retained after last dialog closed")
 	}
 }
 
@@ -258,27 +305,27 @@ func TestCanceledLDAcknowledgmentDoesNotAdoptLaterBoot(t *testing.T) {
 
 func TestPlayerDoesNotLaunchWithOfflineReaders(t *testing.T) {
 	key := Source{Kind: "mumu", Install: "test-offline-readers", Index: 42}
-	_, first, err := reservePlayer(key, true)
+	_, first, err := reservePlayer(key, true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer first()
-	_, other, err := reservePlayer(key, true)
+	_, other, err := reservePlayer(key, true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer other()
 	first()
-	if _, _, err := reservePlayer(key, false); errs.CodeOf(err) != errs.Busy {
+	if _, _, err := reservePlayer(key, false, ""); errs.CodeOf(err) != errs.Busy {
 		t.Fatalf("launch with open disk: %v", err)
 	}
 	other()
-	_, end, err := reservePlayer(key, false)
+	_, end, err := reservePlayer(key, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer end()
-	if _, _, err := reservePlayer(key, true); errs.CodeOf(err) != errs.Busy {
+	if _, _, err := reservePlayer(key, true, ""); errs.CodeOf(err) != errs.Busy {
 		t.Fatalf("disk during launch: %v", err)
 	}
 }

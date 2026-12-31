@@ -141,9 +141,10 @@ func (s *server) handleADBSource(w http.ResponseWriter, r *http.Request) {
 
 // Keep the source index optional on the wire: zero is a real instance.
 type sourceInput struct {
-	Player  string `json:"player"`
-	Index   *int   `json:"source"`
-	Install string `json:"installation,omitempty"`
+	BrowseID string `json:"browse_id,omitempty"`
+	Player   string `json:"player"`
+	Index    *int   `json:"source"`
+	Install  string `json:"installation,omitempty"`
 }
 
 // browseTarget is the instance a browse is for: a local ModAVD source is only started for a target the import can
@@ -164,6 +165,15 @@ func (s *server) selection(in sourceInput) (gamesource.Source, bool) {
 		return gamesource.Source{}, false
 	}
 	source := gamesource.Source{Kind: in.Player, Index: *in.Index, Install: in.Install}
+	if source.Kind == "mumu" || source.Kind == "ldplayer" {
+		if len(in.BrowseID) > 64 {
+			return gamesource.Source{}, false
+		}
+		source.BrowseID = in.BrowseID
+		if source.BrowseID == "" {
+			source.BrowseID = "legacy"
+		}
+	}
 	if source.Install != "" && source.Kind != "modavd" && source.Kind != "adb" {
 		for _, m := range s.folders.snapshot() {
 			if source.Install == m.ID() {

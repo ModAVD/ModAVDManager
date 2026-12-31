@@ -387,10 +387,9 @@ func (m *Service) SourcePackages(ctx context.Context, source gamesource.Source) 
 	if err != nil {
 		return nil, err
 	}
-	if source.Kind != "modavd" {
-		defer d.disconnect()
-	}
-	return packageList(ctx, d, "-3")
+	pkgs, err := packageList(ctx, d, "-3")
+	d.finishBrowse(ctx, source, err)
+	return pkgs, err
 }
 
 func importQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
@@ -474,10 +473,22 @@ func (m *Service) SourceFiles(ctx context.Context, source gamesource.Source, pkg
 		}
 		return listResourceDir(ctx, d, "data/"+pkg, rel)
 	})
-	if err == nil && source.Kind != "modavd" {
-		d.disconnect()
+	if err == nil {
+		d.finishBrowse(ctx, source, nil)
 	}
 	return entries, err
+}
+
+// Register successful page reads before dropping their last device handle.
+// One-shot callers have no browse ID and release their source immediately.
+func (d importDevice) finishBrowse(ctx context.Context, source gamesource.Source, err error) {
+	if source.Kind == "modavd" {
+		return
+	}
+	if err == nil && ctx.Err() == nil && source.BrowseID != "" {
+		gamesource.HoldPlayer(source)
+	}
+	d.disconnect()
 }
 
 var errOfflineRead = errors.New("offline game source unavailable")

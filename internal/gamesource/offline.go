@@ -27,7 +27,7 @@ func OfflinePaths(ctx context.Context, s Source) (data, sdcard string, release f
 	if err != nil {
 		return "", "", nil, err
 	}
-	_, release, err = reservePlayer(playerKey(i, s), true)
+	_, release, err = reservePlayer(playerKey(i, s), true, s.BrowseID)
 	return data, sdcard, release, err
 }
 

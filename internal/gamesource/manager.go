@@ -25,7 +25,8 @@ type Source struct {
 	Index   int    `json:"index"`
 	Install string `json:"installation,omitempty"`
 	// Only the manager can attach a folder picked in its native dialog.
-	Manual *ManualInstall `json:"-"`
+	Manual   *ManualInstall `json:"-"`
+	BrowseID string         `json:"-"` // UI selection only. CLI calls have no browsing lifetime.
 }
 
 func (s Source) Valid() bool {
