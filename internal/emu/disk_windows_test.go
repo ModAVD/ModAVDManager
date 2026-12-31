@@ -586,7 +586,7 @@ func TestE12SetPreflight(t *testing.T) {
 }
 
 func TestE12InterruptedCopyBudget(t *testing.T) {
-	for _, mode := range []string{"owned", "unrecognized", "linked"} {
+	for _, mode := range []string{"owned", "unrecognized", "linked", "preserved"} {
 		t.Run(mode, func(t *testing.T) {
 			m, i, log := nextDiskManager(t)
 			spec, _ := engine.For(engine.Next)
@@ -615,6 +615,10 @@ func TestE12InterruptedCopyBudget(t *testing.T) {
 			switch mode {
 			case "owned":
 				err = os.WriteFile(tmp, read(top), 0o600)
+			case "preserved":
+				if err = os.WriteFile(tmp, read(top), 0o600); err == nil {
+					err = os.WriteFile(tmp+".keep", nil, 0o600)
+				}
 			case "unrecognized":
 				err = os.WriteFile(tmp, []byte("unknown; keep it"), 0o600)
 			case "linked":
@@ -730,7 +734,7 @@ func TestE12ManagedGrowthDirectory(t *testing.T) {
 // the floor even after reclaim: the fake SDK must never reach launch.
 func TestE12PrepareLaunchReclaimsBeforeSpaceCheck(t *testing.T) {
 	spec, _ := engine.For(engine.Next)
-	for _, mode := range []string{"play", "legacy", "off"} {
+	for _, mode := range []string{"play", "legacy", "off", "preserved"} {
 		t.Run(mode, func(t *testing.T) {
 			m, i, _ := nextDiskManager(t)
 			in, err := avd.Get(m.Root, i)
@@ -777,6 +781,14 @@ func TestE12PrepareLaunchReclaimsBeforeSpaceCheck(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer lock.Unlock()
+			if mode == "preserved" {
+				writeTestFile(t, tmp+".keep", "")
+				_, err := m.prepareLaunch(t.Context(), in, settings, false)
+				if errs.DetailsOf(err)[errs.Reason] != "compact_image_changed" || probes != 0 {
+					t.Fatalf("launch ignored disputed copy: err=%v, disk probes=%d", err, probes)
+				}
+				return
+			}
 			if _, err := m.prepareLaunch(t.Context(), in, settings, false); err == nil || probes != 1 {
 				t.Fatalf("launch must stop at host checks: err=%v, disk probes=%d", err, probes)
 			}
@@ -2053,6 +2065,144 @@ func TestDiskTrimEngines(t *testing.T) {
 	}
 }
 
+func TestCloneRejectsPendingDiskRecovery(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	writeTestFile(t, filepath.Join(avd.Dir(m.Root, i), "userdata.cmp.keep"), "")
+	if _, err := m.Clone(t.Context(), i, CloneRequest{}); errs.DetailsOf(err)[errs.Reason] != "compact_image_changed" {
+		t.Fatalf("clone with pending disk recovery: %v", err)
+	}
+}
+
+func TestCompactProtectsSourceUntilReplace(t *testing.T) {
+	m, _, overlay := compactFakeManager(t, compactFakeRequest{OutputSize: 1 << 20})
+	checked := 0
+	_, err := m.diskCompact(t.Context(), 2, func(p Progress) {
+		if p.Done != emudisk.CompactConverted && p.Done != 980 {
+			return
+		}
+		checked++
+		f, err := os.OpenFile(overlay, os.O_WRONLY, 0)
+		if err == nil {
+			f.Close()
+			t.Errorf("original writable at %d", p.Done)
+		} else if !errors.Is(err, syscall.Errno(32)) {
+			t.Errorf("opening original at %d: %v", p.Done, err)
+		}
+	})
+	if err != nil || checked != 2 {
+		t.Fatalf("checked %d times, compact: %v", checked, err)
+	}
+}
+
+func TestCompactReplaceBlocked(t *testing.T) {
+	for _, mode := range []string{"transient", "exclusive", "cancel", "changed"} {
+		t.Run(mode, func(t *testing.T) {
+			m, _, overlay := compactFakeManager(t, compactFakeRequest{OutputSize: 1 << 20})
+			tmp := filepath.Join(filepath.Dir(overlay), userdataCompactTmp)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var finished chan error
+			res, err := m.diskCompact(ctx, 2, func(p Progress) {
+				if p.Done != 980 {
+					return
+				}
+				var hold *os.File
+				var err error
+				if mode == "exclusive" {
+					path, _ := syscall.UTF16PtrFromString(tmp)
+					var h syscall.Handle
+					h, err = syscall.CreateFile(path, syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, 0, 0)
+					if err == nil {
+						hold = os.NewFile(uintptr(h), tmp)
+					}
+				} else {
+					hold, err = os.Open(overlay)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				finished = make(chan error, 1)
+				time.AfterFunc(150*time.Millisecond, func() {
+					defer hold.Close()
+					switch mode {
+					case "cancel":
+						cancel()
+					case "changed":
+						finished <- os.Truncate(overlay, 4096)
+						return
+					}
+					finished <- nil
+				})
+			})
+			if finished == nil {
+				t.Fatalf("did not reach replacement: %v", err)
+			}
+			if e := <-finished; e != nil {
+				t.Fatal(e)
+			}
+			switch mode {
+			case "transient", "exclusive":
+				if err != nil || res == nil || res.Skipped {
+					t.Fatalf("short-lived reader prevented compact: %v", err)
+				}
+			case "cancel":
+				if errs.CodeOf(err) != errs.Canceled {
+					t.Fatalf("expected cancellation: %v", err)
+				}
+				if st, e := os.Stat(overlay); e != nil || st.Size() != 32<<20 {
+					t.Fatalf("lost original: %v %v", st, e)
+				}
+			case "changed":
+				if errs.DetailsOf(err)[errs.Reason] != "compact_image_changed" {
+					t.Fatalf("expected changed image: %v", err)
+				}
+				if st, e := os.Stat(overlay); e != nil || st.Size() != 4096 {
+					t.Fatalf("overwrote changed original: %v %v", st, e)
+				}
+				if st, e := os.Stat(tmp); e != nil || st.Size() != 1<<20 {
+					t.Fatalf("lost verified copy: %v %v", st, e)
+				}
+				if _, e := os.Stat(tmp + ".keep"); e != nil {
+					t.Fatalf("missing recovery marker: %v", e)
+				}
+			}
+		})
+	}
+}
+
+func TestCompactRejectsSwappedCopy(t *testing.T) {
+	m, _, overlay := compactFakeManager(t, compactFakeRequest{OutputSize: 1 << 20})
+	tmp := filepath.Join(filepath.Dir(overlay), userdataCompactTmp)
+	original := compactFileID(t, overlay)
+	var swapped [3]uint32
+	_, err := m.diskCompact(t.Context(), 2, func(p Progress) {
+		if p.Done != 980 {
+			return
+		}
+		st, err := os.Stat(tmp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, tmp+".aside"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(tmp, make([]byte, st.Size()), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(tmp, st.ModTime(), st.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+		swapped = compactFileID(t, tmp)
+	})
+	if errs.DetailsOf(err)[errs.Reason] != "compact_image_changed" {
+		t.Fatalf("expected changed copy: %v", err)
+	}
+	if compactFileID(t, overlay) != original || compactFileID(t, tmp) != swapped {
+		t.Fatal("unexpected replacement or cleanup")
+	}
+}
+
 // ==================== disk_integration_test.go ====================
 // TestDiskCompactIntegration runs compact end to end against a real qemu-img -- the path the fake-manager unit tests
 // cannot reach, and the one the `-T none` bug failed on for every real qcow2 overlay (ModAVD/ModAVD#2 P1-1). It is
@@ -3276,8 +3426,17 @@ func TestDiskReclaimCancelAfterLauncherLeavesForeignQemu(t *testing.T) {
 	}
 }
 
-// The running instance is started again after a failed compaction; the failure
-// stays the result's error.
+func TestDiskReclaimDoesNotRestartChangedDisk(t *testing.T) {
+	failure := errs.WithDetail(errs.New(errs.Busy, "disk changed"), errs.Reason, "compact_image_changed")
+	h := &reclaimHooks{running: true, marked: true, compactErr: failure}
+	h.install(t)
+	m := New(managerTestRoot(t, 3), nil)
+	res, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{Yes: true})
+	if err != failure || !res.Stopped || res.Restarted || len(h.starts) != 0 {
+		t.Fatalf("steps: %s, result %+v, error %v", h.trace(), res, err)
+	}
+}
+
 func TestDiskReclaimRunningRestartedOnCompactFailure(t *testing.T) {
 	h := &reclaimHooks{running: true, marked: true, compactErr: errs.New(errs.Internal, "整理失败")}
 	h.install(t)
@@ -3494,18 +3653,23 @@ func TestWaitTrimDone(t *testing.T) {
 	fastReclaimWait(t)
 	m := New(managerTestRoot(t, 3), nil)
 	g := &guestAnswers{answer: func(cmd string, n int) adb.Result {
-		if !strings.HasPrefix(cmd, `logcat -d -t 1000 -v monotonic -b main,system -s "vold:*"`) {
+		if !strings.HasSuffix(cmd, `-v monotonic -b main,system -s "vold:*"`) {
 			t.Fatalf("command %q", cmd)
 		}
+		start := voldLog(10, 1, 2, "Starting trim of /data") + "\n"
 		if n == 1 {
-			return adb.Result{Code: 0, Out: voldLog(10, 1, 2, "Starting trim of /data") + "\n"}
+			return adb.Result{Code: 0, Out: voldLog(7, 1, 2, "Starting trim of /data") + "\n" +
+				voldLog(8, 1, 2, "Trimmed 4096 bytes on /data in 900ms") + "\n" + start}
 		}
-		return adb.Result{Code: 0, Out: voldLog(10, 1, 2, "Starting trim of /data") + "\n" +
-			voldLog(11, 1, 2, "Trimmed 4096 bytes on /data in 900ms") + "\n"}
+		// A burst of unrelated boot logs pushes the start out of logcat's tail before tag filtering.
+		if strings.Contains(cmd, " -t ") {
+			start = ""
+		}
+		return adb.Result{Code: 0, Out: start + voldLog(11, 1, 2, "Trimmed 4096 bytes on /data in 900ms") + "\n"}
 	}}
 	g.install(t)
 	if got := m.waitTrimDone(t.Context(), 3, 9); !got.Confirmed || got.TimedOut || got.Message != "" {
-		t.Fatalf("wait = %+v after %v", got, g.cmds)
+		t.Fatalf("wait = %+v after %d polls", got, len(g.cmds))
 	}
 	if n := countPrefix(g.cmds, "logcat"); n != 2 {
 		t.Fatalf("logcat polls = %d, want 2", n)
