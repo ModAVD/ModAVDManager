@@ -350,6 +350,40 @@ func TestNextNativeUnits(t *testing.T) {
 	}
 }
 
+func TestNextNativeBuildStatus(t *testing.T) {
+	u := New(&root.Root{Dir: t.TempDir()}, nil, Options{PackagePath: "local.zip"})
+	dir := u.Root.EngineEmulatorDir()
+	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := root.EngineMarker{Version: "0.63.1", BaseCommit: root.DarwinNextBase, SHA256: map[string]string{}}
+	for name, text := range map[string]string{
+		root.EngineProps: "Pkg.Path=modavd;engine-next\nPkg.Revision=" + root.StockPreviewVersion + "\nPkg.BuildId=0.63.1\nModAVD.Build=" + root.DarwinNextBuild + "\n",
+		"emulator":       "ANDROID_EMU_SHARE_VID " + root.DarwinNextBuild, "emulator-check": "probe", root.DarwinNextQEMU: "qemu",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0700); err != nil {
+			t.Fatal(err)
+		}
+		m.SHA256[name] = digestBytes([]byte(text))
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, root.EngineMarkerFile), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := u.status().CurrentBuild; got != m.Version {
+		t.Fatalf("Next build = %q, want %q", got, m.Version)
+	}
+	if err := os.Remove(filepath.Join(dir, "emulator-check")); err != nil {
+		t.Fatal(err)
+	}
+	if got := u.status().CurrentBuild; got != "" {
+		t.Fatalf("incomplete Next reported %q", got)
+	}
+}
+
 func TestNextNativeRecoveryProfile(t *testing.T) {
 	dir := t.TempDir()
 	u := New(&root.Root{Dir: dir}, nil, Options{})

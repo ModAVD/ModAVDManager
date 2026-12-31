@@ -39,15 +39,15 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 		hidden   []string
 		options  map[string]string // the hidden ones of the commands that stay
 	}{
-		{"windows", root.WindowsPlatform(), false, false, "", nil, map[string]string{"start": "wait", "set": "graphics-backend"}},
+		{"windows", root.WindowsPlatform(), false, false, "", nil, map[string]string{"list": "extras", "start": "wait", "set": "graphics-backend"}},
 		{"linux desktop", root.LinuxPlatform(), true, false, ":1", unix("report-config", "collect-info"),
-			map[string]string{"create": create, "set": set, "start": "no-bridge", "components": classic + fetch, "disk": "yes", "keymap": vendorFile, "update": install}},
+			map[string]string{"list": "extras", "create": create, "set": set, "start": "no-bridge", "components": classic + fetch, "disk": "yes", "keymap": vendorFile, "update": install}},
 		{"linux without a display", root.LinuxPlatform(), false, false, "", unix("report-config", "collect-info", "window"),
-			map[string]string{"create": create, "set": set, "start": "window no-bridge wait", "components": classic + fetch, "disk": "yes", "keymap": vendorFile, "update": install}},
+			map[string]string{"list": "extras", "create": create, "set": set, "start": "window no-bridge wait", "components": classic + fetch, "disk": "yes", "keymap": vendorFile, "update": install}},
 		{"macos with a window", root.DarwinPlatform(), true, true, "", unix("device-options"),
 			map[string]string{"create": create, "set": set + mac, "start": "no-bridge", "stop": "force", "components": classic, "disk": "yes", "keymap": vendorFile}},
 		{"macos without cgo", root.DarwinPlatform(), false, false, "", unix("device-options", "update", "report-config", "collect-info", "window"),
-			map[string]string{"create": create, "set": set + mac, "start": "window no-bridge wait", "stop": "force", "components": classic + fetch, "disk": "yes", "keymap": vendorFile}},
+			map[string]string{"list": "extras", "create": create, "set": set + mac, "start": "window no-bridge wait", "stop": "force", "components": classic + fetch, "disk": "yes", "keymap": vendorFile}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("DISPLAY", tc.display)

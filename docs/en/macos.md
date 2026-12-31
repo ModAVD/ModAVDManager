@@ -115,7 +115,7 @@ Later commands need the same manifest. Once all windows are closed, delete it an
 
 ## Shared frames and text input
 
-Only the verified ModAVD build (`modavd-17124834`) receives `-share-vid`. The Google Preview keeps using ADB screenshots. Install the matching signed `extras/libmodavd_extras.dylib` beside the manager. For ad-hoc builds include it in the local registration. After a restart check `live_screenshots` and `live_touch` in `/api/info`. The local MaaFramework 6 export uses a private binding and reattaches on restart. Re-export after replacing the instance or moving its folder.
+Only the verified ModAVD build (`modavd-17124834`) receives `-share-vid`. Patched builds also batch Vulkan descriptor set updates to reduce synchronous waits on render threads. This takes effect on the next cold boot. The Google Preview keeps using ADB screenshots. Install the matching signed `extras/libmodavd_extras.dylib` beside the manager. For ad-hoc builds include it in the local registration. After a restart check `live_screenshots` and `live_touch` in `/api/info`. The local MaaFramework 6 export uses a private binding and reattaches on restart. Re-export after replacing the instance or moving its folder.
 
 For Chinese text, package the exact `extras/modavd-ime.apk` pinned by the manager. Choose an editable field in Android. The manager checks the input method, APK digest and guest socket ownership before forwarding text. While the standalone window is attached, use that window for typing. If a commit cannot be confirmed, check the field before typing again.
 

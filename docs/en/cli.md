@@ -38,6 +38,8 @@ Jump to: [Queries and help](#queries-and-help) · [Instance lifecycle](#instance
 | `mcp` | `modavd mcp` | Starts the stdio [MCP server](mcp.md). |
 | `help` | `modavd help [command]` | Prints help for all commands or a single command. |
 
+On macOS with a patched Next engine, `modavd --json list --extras` includes the same `modavd_extras` object as HTTP `Info` after signature verification. Do not load libraries from the workspace if it is absent. The console token is never returned.
+
 Run `modavd layer-fps 0 --json` on a running instance with an Android image that reports presentation timestamps for one foreground SurfaceView. Keep the same app full screen for about 3 seconds. Retry if the layer changes, the sample has gaps or fewer than two new frames appear.
 
 `present_fps` divides the new presentations (`presented`) by the sample duration (`seconds`). The range from `fps_low` to `fps_high` accounts for endpoint query times and clock precision. `intervals` counts gaps between consecutive new presentations and `p95_ms` gives their 95th percentile in milliseconds. `display_hz`, `render_hz` and `sf_period_hz` report the virtual display rate, system rendering rate and the rate derived from the SurfaceFlinger period. Sampling leaves frame rate settings unchanged. Presentation timestamps cannot tell how often the game updates its logic.

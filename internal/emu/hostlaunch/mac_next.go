@@ -27,7 +27,9 @@ func macNextArgs(avd string, console, memory int, gpu string, o ArgsOptions) ([]
 		"-accel", "on", "-gpu", "host", "-no-netsim", "-no-metrics",
 	}
 	if o.DarwinSharedVideo {
-		args = append(args, "-share-vid")
+		// Heavy Unity titles otherwise allocate Vulkan descriptor sets
+		// synchronously, serializing the guest render threads on the host.
+		args = append(args, "-share-vid", "-feature", "VulkanBatchedDescriptorSetUpdate")
 	}
 	if !o.Sound {
 		args = append(args, "-no-audio")

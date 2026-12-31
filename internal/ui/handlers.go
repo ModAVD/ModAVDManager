@@ -27,29 +27,22 @@ import (
 // Mutations run on a context the browser cannot cancel: a closed tab must not leave half-written instance files.
 func detached(r *http.Request) context.Context { return context.WithoutCancel(r.Context()) }
 
-type extrasView struct {
-	API      int    `json:"api_version"`
-	Library  string `json:"lib"`
-	SHA256   string `json:"sha256"`
-	Producer string `json:"producer_path"`
-}
-
 // infoView is GET /api/info.
 type infoView struct {
-	Version            string       `json:"version"`
-	Protocol           int          `json:"protocol"`
-	APIVersion         int          `json:"api_version"`
-	Root               emu.RootInfo `json:"root"`
-	CustomResolution   bool         `json:"custom_resolution"`
-	LiveScreenshots    bool         `json:"live_screenshots"`
-	ModAVDExtras       *extrasView  `json:"modavd_extras,omitempty"`
-	LiveTouch          bool         `json:"live_touch,omitempty"` // new-engine instances take fingers while they move
-	BugReportSupported bool         `json:"bug_report_supported"`
-	HostGPUSupported   bool         `json:"host_gpu_supported,omitempty"`
-	GameSessions       bool         `json:"game_sessions,omitempty"`
-	InstallNewPackage  bool         `json:"install_new_package,omitempty"`
-	APKDialog          bool         `json:"apk_dialog,omitempty"` // POST …/install/pick works here
-	WindowStart        bool         `json:"window_start"`         // a start without headless opens a window now
+	Version            string           `json:"version"`
+	Protocol           int              `json:"protocol"`
+	APIVersion         int              `json:"api_version"`
+	Root               emu.RootInfo     `json:"root"`
+	CustomResolution   bool             `json:"custom_resolution"`
+	LiveScreenshots    bool             `json:"live_screenshots"`
+	ModAVDExtras       *emu.FrameSource `json:"modavd_extras,omitempty"`
+	LiveTouch          bool             `json:"live_touch,omitempty"` // new-engine instances take fingers while they move
+	BugReportSupported bool             `json:"bug_report_supported"`
+	HostGPUSupported   bool             `json:"host_gpu_supported,omitempty"`
+	GameSessions       bool             `json:"game_sessions,omitempty"`
+	InstallNewPackage  bool             `json:"install_new_package,omitempty"`
+	APKDialog          bool             `json:"apk_dialog,omitempty"` // POST …/install/pick works here
+	WindowStart        bool             `json:"window_start"`         // a start without headless opens a window now
 }
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {

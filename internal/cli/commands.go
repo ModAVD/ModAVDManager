@@ -316,6 +316,8 @@ func init() {
 		{
 			name: "list", summary: "列出全部实例和状态",
 			details: "每台实例的编号、名称、状态、adb 地址、内存、核数、帧率。只对在运行的实例查一次是否开机完成。",
+			flags:   []flagSpec{{"extras", kindBool, "", "在 JSON 中附带通过校验的 macOS 共享画面库信息（可用时）"}},
+			options: map[string]func(hostCaps) bool{"extras": func(h hostCaps) bool { return h.displaySession && h.next.WindowShow }},
 			run:     runList, human: humanOf(formatList),
 		},
 		{
@@ -1245,6 +1247,12 @@ func runList(c *cmdCtx) (any, error) {
 	}
 	if r.Instances == nil {
 		r.Instances = []emu.InstanceInfo{}
+	}
+	if c.inv.json && c.inv.boolOpt("extras") {
+		return struct {
+			*emu.ListResult
+			Extras *emu.FrameSource `json:"modavd_extras,omitempty"`
+		}{r, m.FrameSource()}, nil
 	}
 	return r, nil
 }

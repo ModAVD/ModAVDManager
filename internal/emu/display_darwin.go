@@ -477,9 +477,17 @@ func DarwinFrames(r *root.Root) *darwinFrames {
 	return &darwinFrames{r: r, screens: make(map[string]darwinFrame)}
 }
 
-func (f *darwinFrames) Source() (library, digest, producer string) {
-	library, digest = macos.ExtrasFile()
-	return library, digest, filepath.Join(f.r.EngineEmulatorDir(), root.DarwinNextQEMU)
+func (f *darwinFrames) Source() *FrameSource {
+	library, digest := macos.ExtrasFile()
+	return &FrameSource{API: 5, Library: library, SHA256: digest,
+		Producer: filepath.Join(f.r.EngineEmulatorDir(), root.DarwinNextQEMU)}
+}
+
+func (m *Manager) FrameSource() *FrameSource {
+	if frames := DarwinFrames(m.Root); frames != nil {
+		return frames.Source()
+	}
+	return nil
 }
 
 func (f *darwinFrames) Close() {

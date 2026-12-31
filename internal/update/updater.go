@@ -243,7 +243,7 @@ func (u *Updater) status() *Status {
 		_, st.EngineDamaged = damagedVersion(u.Root)
 	}
 	kind := root.ClassicEngineName
-	if u.Root.NextOnlyPackage() {
+	if u.Root.NextOnlyPackage() || u.Root.DarwinSharedVideo() {
 		kind = root.NextEngineName
 	}
 	if b, ok := u.Root.EmulatorBuildFor(kind); ok {

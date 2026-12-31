@@ -303,6 +303,7 @@
   "写不出 JSON 结果": "Could not write the JSON result",
   "分别显示管理器设置、宿主值和安卓当前值。关机或读不到客体时，当前值留空。语言和时区都只设一次：新建后第一次开机，或 set 改过后的下次开机，之后由安卓自己管。": "Shows the manager setting, the host value and the current Android value separately. When shut down or the guest cannot be read, the current value is left empty. Language and time zone are each set only once: at the first start after creation, or at the next start after set changes them; after that Android manages them.",
   "分辨率 %vp": "Resolution %vp",
+  "在 JSON 中附带通过校验的 macOS 共享画面库信息（可用时）": "Include the verified macOS frame library in the JSON result when available",
   "列出全部实例和状态": "List all instances and their status",
   "列出本机 MuMu、雷电实例；用 --target 指定新引擎实例时，还列出本机的经典 ModAVD 实例": "List local MuMu and LDPlayer instances; with --target set to a new-engine instance, also this root's classic ModAVD instances",
   "删掉 avd\\mas_<i>.avd（含数据盘）、mas_<i>.ini 和 mas-avd.json 里的记录。实例在运行或正在开关机时拒绝。给几个编号就依次删几台：在运行或正在开关机的跳过，一台没删成不影响别的；结果分 results 和 failed，有失败时退出码是第一个失败的退出码。": "Deletes avd\\mas_<i>.avd (including the data disk), mas_<i>.ini and the entry in mas-avd.json. Refused while the instance is running or starting or shutting down. Several numbers delete those instances one after another: running ones, or ones starting or shutting down, are skipped, and one that is not deleted does not stop the others; the result has results and failed, and when something failed the exit code is that of the first failure.",

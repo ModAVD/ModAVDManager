@@ -14,9 +14,7 @@ func configureScreenshots(s *server) {
 		return
 	}
 	s.liveScreenshots = true
-	library, digest, producer := frames.Source()
-	s.extras = &extrasView{API: 5, Library: library, SHA256: digest,
-		Producer: producer}
+	s.extras = frames.Source()
 	context.AfterFunc(s.ctx, frames.Close)
 	s.frame = func(_, serial string, format uint32, reuse func(sharedFrame) bool) (sharedFrame, error) {
 		frame, release, err := frames.Acquire(serial)

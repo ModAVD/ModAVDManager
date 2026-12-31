@@ -115,7 +115,7 @@ PYTHON
 
 ## 共享画面和文字输入
 
-只有验证通过的 ModAVD 自编版本（`modavd-17124834`）才传 `-share-vid`。Google Preview 继续用 ADB 截图。把配套的已签名动态库放在管理器旁的 `extras/libmodavd_extras.dylib`，本机临时签名构建还要把库一起登记。重开管理器后查看 `/api/info` 的 `live_screenshots` 和 `live_touch`。本机导出的 MaaFramework 6 配置使用私有绑定，实例重启会重新连接。更换实例或移动目录后请重新导出。
+只有验证通过的 ModAVD 自编版本（`modavd-17124834`）才传 `-share-vid`。自编引擎同时启用 Vulkan 描述符集批量更新，减少游戏渲染线程同步等待。冷启动实例后生效。Google Preview 继续用 ADB 截图。把配套的已签名动态库放在管理器旁的 `extras/libmodavd_extras.dylib`，本机临时签名构建还要把库一起登记。重开管理器后查看 `/api/info` 的 `live_screenshots` 和 `live_touch`。本机导出的 MaaFramework 6 配置使用私有绑定，实例重启会重新连接。更换实例或移动目录后请重新导出。
 
 输入中文需要与管理器编译时记录的摘要一致的 `extras/modavd-ime.apk`。先点中 Android 输入框。管理器会核对输入法、APK 摘要和客体套接字归属，再转发文字。连接独立窗口期间请在窗口内打字。如果未收到确认，先检查输入框再决定是否重新输入。
 

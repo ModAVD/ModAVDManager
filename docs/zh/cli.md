@@ -38,6 +38,8 @@ modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 | `mcp` | `modavd mcp` | 通过 stdio 启动 [MCP 服务](mcp.md)。 |
 | `help` | `modavd help [命令]` | 显示全部命令或单个命令的帮助说明。 |
 
+macOS 自编 Next 可使用 `modavd --json list --extras`。成功验签时附带与 HTTP `Info.modavd_extras` 完全相同的字段。没有该字段时不要尝试加载工作区中的动态库。此选项不返回控制台令牌。
+
 `modavd layer-fps 0 --json` 在运行中的实例 0 读取一个前台 SurfaceView 的实际呈现时间戳。适用于能提供这些记录的 Android 镜像。一次采样约 3 秒，全程保持同一应用全屏显示。图层切换、时间戳丢失或新增呈现少于两次时会提示重试。
 
 `present_fps` 为新增呈现次数 `presented` 除以采样时长 `seconds`。`fps_low`、`fps_high` 给出计入起止查询耗时和时钟精度的范围。`intervals` 和 `p95_ms` 分别为新增呈现的相邻间隔数及其第 95 百分位（毫秒）。`display_hz`、`render_hz`、`sf_period_hz` 分别来自虚拟屏、系统渲染调度和 SurfaceFlinger 的周期。呈现帧率不能说明游戏逻辑每秒更新多少次。采样不会修改帧率设置。

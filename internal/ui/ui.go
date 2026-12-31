@@ -150,7 +150,7 @@ type server struct {
 	openPath        func(path string) error
 	firewall        func() error // opens the settings of Windows Firewall
 	liveScreenshots bool
-	extras          *extrasView
+	extras          *emu.FrameSource
 	frame           func(rootDir, serial string, format uint32, reuse func(sharedFrame) bool) (sharedFrame, error)
 	launch          func(url string) (*Window, error)
 	desktop         Desktop // nil: none
