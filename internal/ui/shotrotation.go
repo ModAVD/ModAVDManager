@@ -76,6 +76,9 @@ func (e *shotEntry) sampleRotation(now time.Time) (shotRotationSample, bool) {
 		return shotRotationSample{}, false
 	}
 	r.lastUsed = now
+	if !r.known && r.angle != rotationPending {
+		return shotRotationSample{}, false // it has said nothing yet: the same as no watcher
+	}
 	return shotRotationSample{angle: r.angle, revision: e.rotationRevision}, r.known
 }
 

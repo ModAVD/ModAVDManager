@@ -1073,8 +1073,12 @@ func TestTouchWithoutTheRotation(t *testing.T) {
 	var set func(displayRotation)
 	said := make(chan struct{}, 1)
 	var hangUp context.CancelFunc
-	h.s.readDisplayRotation = func(ctx context.Context, _ int, _ string, publish func(displayRotation)) {
+	h.s.readDisplayRotation = func(ctx context.Context, _ int, serial string, publish func(displayRotation)) {
+		if serial != h.s.mgr.Serial(3) {
+			return
+		}
 		if !up.Load() {
+			time.Sleep(time.Millisecond) // it takes adb a moment to say no
 			return
 		}
 		ctx, hangUp = context.WithCancel(ctx)
@@ -1114,6 +1118,21 @@ func TestTouchWithoutTheRotation(t *testing.T) {
 		h.s.shots.entry(3).rotationRetry = time.Time{}
 		h.s.shots.mu.Unlock()
 	}
+	// connect: adb works again. A watcher that adb has just refused may still have to end.
+	connect := func() {
+		t.Helper()
+		up.Store(true)
+		for range 1000 {
+			retry()
+			snap(3)
+			select {
+			case <-said:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		t.Fatal("no watcher has started")
+	}
 
 	// never known: as the instance is set
 	set270 := until("before the first rotation", func(layout, turned string) bool { return layout != "" && turned == "270" })
@@ -1129,10 +1148,7 @@ func TestTouchWithoutTheRotation(t *testing.T) {
 	}
 
 	// known, and then adb goes: the picture stays, under another layout
-	up.Store(true)
-	retry()
-	snap(3)
-	<-said
+	connect()
 	known := until("the watcher", func(layout, turned string) bool { return turned == "90" && !strings.HasPrefix(layout, "h") })
 	expectError(t, input(3, finger, set270), 409, errs.Busy)
 	expect(t, input(3, `{"type":"tap","x":1,"y":1,"layout":%q}`, known), 200, nil)
@@ -1143,13 +1159,28 @@ func TestTouchWithoutTheRotation(t *testing.T) {
 		t.Fatalf("the picture turned to %s when adb went", turned)
 	}
 	expect(t, input(3, finger, held), 200, nil)
+	// a watcher is tried again and again meanwhile, and a finger that is down does not notice
+	frame := h.s.frame
+	h.s.frame = func(root, serial string, format uint32, skip func(sharedFrame) bool) (sharedFrame, error) {
+		for trying := true; trying; { // and it does so while the picture is read
+			h.s.shots.mu.Lock()
+			trying = h.s.shots.entry(3).rotation != nil
+			h.s.shots.mu.Unlock()
+			time.Sleep(100 * time.Microsecond)
+		}
+		return frame(root, serial, format, skip)
+	}
+	for range 50 {
+		retry()
+		if layout, turned := snap(3); layout != held || turned != "90" {
+			t.Fatalf("a new watcher changed the layout: %q turned by %s, was %q", layout, turned, held)
+		}
+	}
+	h.s.frame = frame
 	expectError(t, input(3, `{"type":"tap","x":1,"y":1,"layout":%q}`, held), 409, errs.Busy)
 
 	// it comes back while an app is starting turned: nothing is put on the picture until that is over
-	up.Store(true)
-	retry()
-	snap(3)
-	<-said
+	connect()
 	set(rotationPending)
 	if layout, _ := snap(3); layout != "" {
 		t.Fatalf("a layout in the middle of a turn: %q", layout)
