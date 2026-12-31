@@ -2095,6 +2095,20 @@ func TestCompactProtectsSourceUntilReplace(t *testing.T) {
 	}
 }
 
+type compactRetryContext struct {
+	context.Context
+	onRenameRetryWait chan func()
+}
+
+func (c compactRetryContext) Done() <-chan struct{} {
+	select {
+	case f := <-c.onRenameRetryWait:
+		f()
+	default:
+	}
+	return c.Context.Done()
+}
+
 func TestCompactReplaceBlocked(t *testing.T) {
 	for _, mode := range []string{"transient", "exclusive", "cancel", "changed"} {
 		t.Run(mode, func(t *testing.T) {
@@ -2102,8 +2116,9 @@ func TestCompactReplaceBlocked(t *testing.T) {
 			tmp := filepath.Join(filepath.Dir(overlay), userdataCompactTmp)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			var finished chan error
-			res, err := m.diskCompact(ctx, 2, func(p Progress) {
+			retry := compactRetryContext{ctx, make(chan func(), 1)}
+			retried := false
+			res, err := m.diskCompact(retry, 2, func(p Progress) {
 				if p.Done != 980 {
 					return
 				}
@@ -2122,24 +2137,24 @@ func TestCompactReplaceBlocked(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				finished = make(chan error, 1)
-				time.AfterFunc(150*time.Millisecond, func() {
-					defer hold.Close()
-					switch mode {
-					case "cancel":
+				release := sync.OnceFunc(func() { hold.Close() })
+				t.Cleanup(release)
+				retry.onRenameRetryWait <- func() {
+					retried = true
+					if mode == "cancel" {
 						cancel()
-					case "changed":
-						finished <- os.Truncate(overlay, 4096)
 						return
 					}
-					finished <- nil
-				})
+					if mode == "changed" {
+						if err := os.Truncate(overlay, 4096); err != nil {
+							t.Fatal(err)
+						}
+					}
+					release()
+				}
 			})
-			if finished == nil {
-				t.Fatalf("did not reach replacement: %v", err)
-			}
-			if e := <-finished; e != nil {
-				t.Fatal(e)
+			if !retried {
+				t.Fatalf("did not wait for replacement retry: %v", err)
 			}
 			switch mode {
 			case "transient", "exclusive":

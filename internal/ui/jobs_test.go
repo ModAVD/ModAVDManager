@@ -183,6 +183,34 @@ func TestCancelJob(t *testing.T) {
 		http.StatusForbidden, "forbidden")
 }
 
+func TestCompactJobLateCancel(t *testing.T) {
+	h := newHarness(t, nil)
+	finish := func(result any, failure error) jobView {
+		t.Helper()
+		j, err := h.s.startJob(kindDiskCompact, 3, func(ctx context.Context, _ *job, _ backend) (any, error) {
+			<-ctx.Done()
+			return result, failure
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		expect(t, h.do("POST", "/api/jobs/"+j.ID+"/cancel", nil), http.StatusOK, nil)
+		return h.waitJob(j.ID, func(v jobView) bool { return v.State != stateRunning })
+	}
+	if v := finish(&emu.DiskCompactResult{Index: 3}, nil); v.State != stateDone || v.Result == nil || v.Error != nil {
+		t.Fatalf("completed replacement: %+v", v)
+	}
+	if v := finish(nil, errs.New(errs.Busy, "blocked")); v.State != stateCanceled {
+		t.Fatalf("canceled replacement: %+v", v)
+	}
+	changed := errs.WithDetail(errs.New(errs.Busy, "disk changed").WithAdvice("check both images"), errs.Reason, "compact_image_changed")
+	v := finish(nil, changed)
+	if v.State != stateFailed || v.Error == nil || v.Error.Code != errs.Busy || v.Error.Message != changed.Message ||
+		v.Error.Advice != changed.Advice || v.Error.Details[errs.Reason] != "compact_image_changed" {
+		t.Fatalf("disk recovery: state=%s error=%+v", v.State, v.Error)
+	}
+}
+
 func TestStopCancelCreateOption(t *testing.T) {
 	for _, body := range []string{`{}`, `{"force":true}`, `{"cancel_create":true}`} {
 		t.Run(body, func(t *testing.T) {
