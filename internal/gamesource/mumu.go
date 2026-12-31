@@ -28,7 +28,9 @@ func (n *mumuInt) UnmarshalJSON(b []byte) error {
 type mumuRow struct {
 	Index     *mumuInt `json:"index"`
 	Name      *string  `json:"name"`
-	Running   bool     `json:"is_process_started"`
+	Running   *bool    `json:"is_process_started"`
+	PID       mumuInt  `json:"pid"`
+	Headless  mumuInt  `json:"headless_pid"`
 	Android   bool     `json:"is_android_started"`
 	State     string   `json:"player_state"`
 	LaunchErr mumuInt  `json:"launch_err_code"`
@@ -40,9 +42,25 @@ func (r mumuRow) player() (Player, bool) {
 	if r.Index == nil || r.Name == nil || *r.Index < 0 {
 		return Player{}, false
 	}
+	var enginePID uint32
+	// MuMu 12 reports the device process as pid. Other releases also
+	// expose the headless engine. Prefer the device across startup phases.
+	pid := r.PID
+	if pid <= 0 {
+		pid = r.Headless
+	}
+	if pid > 0 && uint64(pid) <= 1<<32-1 {
+		enginePID = uint32(pid)
+	}
 	// Without administrator rights is_android_started stays false for a running instance.
-	ready := r.Android || (r.Running && r.State == "start_finished" && r.LaunchErr == 0)
-	return Player{Source: Source{Kind: "mumu", Index: int(*r.Index)}, Name: *r.Name, Ready: ready, Running: r.Running, Port: int(r.Port), Error: int(r.Error)}, true
+	running := r.Running != nil && *r.Running
+	ready := r.Android || (running && r.State == "start_finished" && r.LaunchErr == 0)
+	return Player{
+		Source: Source{Kind: "mumu", Index: int(*r.Index)}, Name: *r.Name,
+		Ready: ready, Running: running, Port: int(r.Port), Error: int(r.Error),
+		unknownState: r.Running == nil, enginePID: enginePID,
+		launchFailed: r.LaunchErr != 0 || r.State == "start_failed" || r.State == "stopped" || r.State == "stop_finished",
+	}, true
 }
 
 func mumuRowOf(raw json.RawMessage) (Player, bool) {

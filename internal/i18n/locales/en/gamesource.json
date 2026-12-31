@@ -16,6 +16,8 @@
   "找不到 %s 实例 %d": "Could not find %s instance %d",
   "找不到模拟器 %s 的控制程序": "Could not find the control program for %s",
   "模拟器类型须为 mumu 或 ldplayer": "The emulator type must be mumu or ldplayer",
+  "源模拟器实例 %d 正被其他导入操作使用，请稍后重试": "Source emulator instance %d is in use by another import. Try again later.",
+  "无法确认源模拟器实例是否正在使用": "Cannot check whether the source emulator instance is in use.",
   "源模拟器没有在运行": "The source emulator is not running",
   "请选择源模拟器和实例": "Select a source emulator and instance",
   "厂商方案查找超出文件大小或数量限制": "Vendor profile search exceeded the file size or count limit",

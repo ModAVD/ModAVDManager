@@ -45,19 +45,23 @@ func (s Source) DirectADB() bool {
 
 type Player struct {
 	Source
-	Name      string `json:"name"`
-	Running   bool   `json:"running"`
-	Ready     bool   `json:"ready"`
-	Port      int    `json:"adb_port,omitempty"`
-	Error     int    `json:"error_code,omitempty"`
-	Message   string `json:"error,omitempty"`  // only on the placeholder row of a player that could not be read (Index -1)
-	Output    string `json:"output,omitempty"` // diagnostics for a failed instance listing
-	Edition   string `json:"edition,omitempty"`
-	enginePID uint32
+	Name    string `json:"name"`
+	Running bool   `json:"running"`
+	Ready   bool   `json:"ready"`
+	Port    int    `json:"adb_port,omitempty"`
+	Error   int    `json:"error_code,omitempty"`
+	Message string `json:"error,omitempty"`  // only on the placeholder row of a player that could not be read (Index -1)
+	Output  string `json:"output,omitempty"` // diagnostics for a failed instance listing
+	Edition string `json:"edition,omitempty"`
+
+	enginePID    uint32
+	launchFailed bool
+	unknownState bool // An absent MuMu process flag is not proof the instance is off.
 }
 
 // run replaces the control program in tests. edition is the product name shown next to its instances.
 type installation struct {
+	engineCreated            func(uint32) time.Time
 	kind, exe, data, edition string
 	expandedID               string      // only when Windows expanded an 8.3 path at discovery
 	pinned                   os.FileInfo // identity at the time of a manual selection
@@ -294,8 +298,7 @@ func (i installation) launch(ctx context.Context, index int) error {
 	return nil
 }
 
-// Ready returns the player of s once it is running and ready for adb, starting the instance when it is off.
-// Browsing and the import use it; the estimate uses Connect, which never starts one.
+// Ready starts a stopped source and leaves it running. Imports use AcquirePlayer instead.
 func Ready(ctx context.Context, s Source) (Player, error) {
 	if !s.Valid() {
 		return Player{}, errs.New(errs.InvalidArgument, "请选择源模拟器和实例")
@@ -307,9 +310,7 @@ func Ready(ctx context.Context, s Source) (Player, error) {
 	return i.ready(ctx, s, true)
 }
 
-// Connect is Ready for a source that must not be started: a source that is not running is refused with NotReady
-// instead of being launched, and one that is running is waited for as there. The estimate uses it, so an emulator
-// the user closed stays closed.
+// Connect waits for a running source without starting or stopping it.
 func Connect(ctx context.Context, s Source) (Player, error) {
 	if !s.Valid() {
 		return Player{}, errs.New(errs.InvalidArgument, "请选择源模拟器和实例")
@@ -321,24 +322,58 @@ func Connect(ctx context.Context, s Source) (Player, error) {
 	return i.ready(ctx, s, false)
 }
 
-// ready waits for the player of s to be running and ready for adb. launch: an instance that is off is started once
-// (Ready); without it, one that is off is refused (Connect). A running instance is waited for either way.
+func (i installation) player(ctx context.Context, s Source) (Player, error) {
+	players, err := i.list(ctx)
+	if err != nil {
+		return Player{}, err
+	}
+	pos := sort.Search(len(players), func(n int) bool { return players[n].Index >= s.Index })
+	if pos == len(players) || players[pos].Index != s.Index {
+		return Player{}, errs.Newf(errs.NotFound, "找不到 %s 实例 %d", s.Kind, s.Index)
+	}
+	p := players[pos]
+	if p.Error != 0 {
+		return p, errs.Newf(errs.Internal, "未能读取 %s 实例 %d 的状态", s.Kind, s.Index).WithOutput(strconv.Itoa(p.Error))
+	}
+	return p, nil
+}
+
 func (i installation) ready(ctx context.Context, s Source, launch bool) (Player, error) {
+	return i.waitReady(ctx, s, launch, nil)
+}
+
+func (i installation) waitReady(ctx context.Context, s Source, launch bool, owner *playerUse) (Player, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	launched := false
-	for {
-		players, err := i.list(ctx)
+	p, err := i.player(ctx, s)
+	if err != nil {
+		return Player{}, err
+	}
+	if !p.Running && !p.Ready {
+		if !launch || p.unknownState || p.enginePID != 0 {
+			return Player{}, errs.New(errs.NotReady, "源模拟器没有在运行")
+		}
+		if ctx.Err() != nil {
+			return Player{}, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
+		}
+		if owner != nil {
+			p, err = owner.launchAndObserve(ctx, i, s)
+		} else {
+			err = i.launch(ctx, s.Index)
+		}
 		if err != nil {
 			return Player{}, err
 		}
-		pos := sort.Search(len(players), func(n int) bool { return players[n].Index >= s.Index })
-		if pos == len(players) || players[pos].Index != s.Index {
-			return Player{}, errs.Newf(errs.NotFound, "找不到 %s 实例 %d", s.Kind, s.Index)
+	}
+	for {
+		if ctx.Err() != nil {
+			if ctx.Err() == context.DeadlineExceeded {
+				return Player{}, errs.Newf(errs.Timeout, "未能在规定时间内连接到 %s 实例 %d", s.Kind, s.Index)
+			}
+			return Player{}, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
 		}
-		p := players[pos]
-		if p.Error != 0 {
-			return Player{}, errs.Newf(errs.Internal, "未能读取 %s 实例 %d 的状态", s.Kind, s.Index).WithOutput(strconv.Itoa(p.Error))
+		if owner != nil && owner.boot.pid != 0 && !owner.boot.matches(p) {
+			owner.boot = playerBoot{}
 		}
 		if p.Ready {
 			// ldPort uses the edition tagged by listAll; fresh rows from list need it too.
@@ -350,22 +385,20 @@ func (i installation) ready(ctx context.Context, s Source, launch bool) (Player,
 				return p, nil
 			}
 		}
-		if !p.Running && !launched {
-			if !launch {
-				return Player{}, errs.New(errs.NotReady, "源模拟器没有在运行")
-			}
-			if err := i.launch(ctx, s.Index); err != nil {
-				return Player{}, err
-			}
-			launched = true
-		}
 		select {
 		case <-ctx.Done():
-			if ctx.Err() == context.DeadlineExceeded {
-				return Player{}, errs.Newf(errs.Timeout, "未能在规定时间内连接到 %s 实例 %d", s.Kind, s.Index)
-			}
-			return Player{}, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
+			continue
 		case <-time.After(time.Second):
+		}
+		p, err = i.player(ctx, s)
+		if err != nil {
+			return Player{}, err
+		}
+		if p.launchFailed || (!p.Running && !p.Ready && !p.unknownState) {
+			if owner != nil {
+				owner.boot = playerBoot{}
+			}
+			return Player{}, errs.New(errs.LaunchFailed, "源模拟器未能完成操作")
 		}
 	}
 }
