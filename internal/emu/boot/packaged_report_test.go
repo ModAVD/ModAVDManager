@@ -44,7 +44,8 @@ func TestPackagedBootReportAppendBoundary(t *testing.T) {
 	if r.Reported() {
 		t.Fatal("unterminated marker counted")
 	}
-	writeReportBytes(t, path, "\r", true)
+	// The launcher on Windows ends its lines with CR CR LF.
+	writeReportBytes(t, path, "\r\r", true)
 	if r.Reported() {
 		t.Fatal("CR without newline counted")
 	}

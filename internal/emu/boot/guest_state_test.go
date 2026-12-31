@@ -214,7 +214,7 @@ func TestGuestStatesReadTheLogFirst(t *testing.T) {
 	if ask() || ask() || asked != 0 {
 		t.Errorf("Android still boots: asked %d times", asked)
 	}
-	logged("WARNING | Boot completed in 7000 ms\n")
+	logged("WARNING | Boot completed in 7000 ms\r\r\n") // as the launcher writes it on Windows
 	if !ask() || asked != 1 {
 		t.Errorf("booted: asked %d times", asked)
 	}

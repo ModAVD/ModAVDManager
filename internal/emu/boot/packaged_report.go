@@ -77,8 +77,9 @@ func (r *PackagedBootReport) anchorMatches(f *os.File) bool {
 // Its verbose sink adds HH:MM:SS.ffffff, TID and the originating basename.
 var packagedReportPattern = regexp.MustCompile(`^(?:WARNING|[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6} [0-9]+ WARNING guest_status\.cc(?::[0-9]+)?) \| Boot completed in ([0-9]{1,19}) ms$`)
 
+// The launcher's log on Windows ends its lines with CR CR LF.
 func packagedReportRecord(line []byte) bool {
-	line = bytes.TrimSuffix(line, []byte{'\r'})
+	line = bytes.TrimRight(line, "\r")
 	fields := packagedReportPattern.FindSubmatch(line)
 	if len(fields) != 2 {
 		return false
