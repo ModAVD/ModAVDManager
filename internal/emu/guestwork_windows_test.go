@@ -7,11 +7,17 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"modavd/internal/avd"
+	emudisk "modavd/internal/emu/disk"
+	"modavd/internal/engine"
+	"modavd/internal/errs"
 	"modavd/internal/guestctl"
+	"modavd/internal/host"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
@@ -103,6 +109,104 @@ func TestAfterBootGuestWorkOneWay(t *testing.T) {
 	}
 }
 
+// What the launch asks the guest program for reaches the engine's command line.
+func TestLaunchAsksForGuestWork(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	inst := nextBootInstance(t, m, CreateRequest{})
+	if err := r.UpdateInstanceMeta(inst.Index, map[string]*jsonord.Value{"initialized": jsonord.NewBool(true),
+		avd.DataEncryptionKey: jsonord.NewString(avd.DataEncryptionNone)}); err != nil {
+		t.Fatal(err)
+	}
+	withVar(t, &guestProgram, func() []byte { return []byte("program") })
+	withVar(t, &signingKey, func() string { return "key" })
+	withVar(t, &launchRamdisk, func(*Manager, string) (string, error) { return "ksu.img", nil })
+	ctx := context.WithValue(t.Context(), launchAppKey{}, "com.example.game")
+	for _, control := range []string{"on", "off"} {
+		settings := instsettings.Defaults()
+		settings.NextControl = control
+		plan, err := m.launchPlanFor(ctx, inst, settings, 3072, false)
+		if errs.CodeOf(err) == errs.Busy {
+			t.Skipf("test ports in use: %v", err)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := slices.Index(plan.args, "-append")
+		if at < 0 {
+			t.Fatalf("no kernel arguments: %v", plan.args)
+		}
+		var work string
+		for _, arg := range strings.Fields(plan.args[at+1]) {
+			if strings.HasPrefix(arg, guestctl.WorkArg) {
+				work = arg
+			}
+		}
+		if work != plan.work.Arg() || (work != "") != (control == "on") {
+			t.Errorf("next_control %s: %q on the command line, %+v in the plan", control, work, plan.work)
+		}
+		if control == "on" && (plan.work.NetProbe != "on" || plan.work.App != "com.example.game") {
+			t.Errorf("asked for %+v", plan.work)
+		}
+	}
+}
+
+// A whole start: the launch hears which app comes next, and the setup afterwards reads what the guest program did
+// instead of doing it again through adb.
+func TestStartLeavesWorkToGuest(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	noQemuProcesses(t)
+	fastDebloatWait(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	if err := writeInitMetaFixture(r, inst.Index, true, "pixel", "", false, "host", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.guestTune().RecordPreinstalledVersion(inst.Index)
+	t.Setenv(fakeAdbEnv, "") // else the processes below are adb clients and end at once
+	launcher, _ := startSleeper(t)
+	q, _ := startSleeper(t)
+	launched := false
+	withVar(t, &startFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, launched, nil })
+	withVar(t, &waitBootFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, true, nil })
+	withVar(t, &afterBootFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, true, nil })
+	withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) { return true, true })
+	withVar(t, &guestBootRead, func(int, bool) (bool, string, bool) { return true, testBootA, false })
+	withVar(t, &spawnBootProcess, func(exe string, _ []string, _ host.StartOptions) (host.Process, error) {
+		if exe == launcherExe(r, engine.Next) {
+			launched = true
+			return launcher, nil
+		}
+		return host.Process{}, nil
+	})
+	asked := guestctl.WorkPlan{DownloadDisk: "on", ResourceWatch: "on", Prefetch: "0123456789abcdef", NetProbe: "on"}
+	withVar(t, &startPrepareLaunch, func(_ *Manager, ctx context.Context, _ *avd.Instance, _ instsettings.Settings, _ bool, _ ...string) (*launchPlan, error) {
+		if app, _ := ctx.Value(launchAppKey{}).(string); app != "com.example.game" {
+			t.Errorf("the launch was told to expect %q", app)
+		}
+		return &launchPlan{engine: engine.Next, args: []string{"-no-window"}, logPath: filepath.Join(r.LogsDir(), "launch.log"), work: asked}, nil
+	})
+	reads := 0
+	withVar(t, &readGuestWork, func(context.Context, string, time.Duration, time.Duration) (guestctl.WorkResult, error) {
+		reads++
+		return guestctl.WorkResult{guestctl.DownloadDisk: {}, guestctl.ResourceWatch: {}, guestctl.Prefetch: {}, guestctl.NetProbe: {}}, nil
+	})
+	f := &nextBootFake{}
+	m.ADB.Exec = f.exec
+	res, err := m.Start(t.Context(), inst.Index, StartOptions{NoBridge: true, Timeout: 30 * time.Second, prefetchPackage: "com.example.game"})
+	if err != nil || !res.Launched {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if reads != 1 {
+		t.Errorf("asked the guest %d times", reads)
+	}
+	for _, script := range []string{"modavd-dldisk.sh", "modavd-reswatch.sh", "modavd-prefetch.sh", "modavd-netprobe.sh"} {
+		if n := f.count(script); n != 0 {
+			t.Errorf("%s: %d commands through adb as well", script, n)
+		}
+	}
+}
+
 func TestGuestWorkPlan(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	m := New(r, nil)
@@ -124,6 +228,18 @@ func TestGuestWorkPlan(t *testing.T) {
 	if err := r.UpdateInstanceMeta(inst.Index, map[string]*jsonord.Value{"initialized": jsonord.NewBool(true)}); err != nil {
 		t.Fatal(err)
 	}
+	// The download disk judges the space on /data, so it has to wait while the host may still grow that.
+	check("the size of /data was never read", guestctl.WorkPlan{Prefetch: guestctl.ToolID(tool), NetProbe: "on", App: "com.example.game"})
+	gb, _ := inst.DataPartitionGB()
+	size := func(gb int, behind bool) {
+		bytes := int64(gb) << 30
+		m.diskService().RecordDataSpace(inst.Index, emudisk.DataSize{Device: bytes, FSSize: bytes, FreeBytes: bytes / 2, TotalBytes: bytes}, behind)
+	}
+	size(gb/2, false)
+	check("the disk was made larger", guestctl.WorkPlan{Prefetch: guestctl.ToolID(tool), NetProbe: "on", App: "com.example.game"})
+	size(gb, true)
+	check("/data did not grow all the way", guestctl.WorkPlan{Prefetch: guestctl.ToolID(tool), NetProbe: "on", App: "com.example.game"})
+	size(gb, false)
 	full := guestctl.WorkPlan{DownloadDisk: "on", ResourceWatch: "on", Prefetch: guestctl.ToolID(tool), NetProbe: "on", App: "com.example.game"}
 	check("defaults", full)
 

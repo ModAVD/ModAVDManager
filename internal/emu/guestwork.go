@@ -30,9 +30,13 @@ func (m *Manager) guestWorkPlan(ctx context.Context, inst *avd.Instance, setting
 	if !ok || len(guestProgram()) == 0 || !m.initialized(i) || m.creationAttempt().IsCreating(i) {
 		return guestctl.WorkPlan{}
 	}
-	p := guestctl.WorkPlan{ResourceWatch: guestctl.Switch(settings.ResourceWatch), Prefetch: m.prefetcher().GuestPlan(inst, settings)}
-	if spec.Disk.DownloadDisk {
-		p.DownloadDisk = guestctl.Switch(settings.DownloadDisk)
+	p := guestctl.WorkPlan{Prefetch: m.prefetcher().GuestPlan(inst, settings)}
+	// The disk has to wait until the host has grown /data, and the watch comes after the disk.
+	if !m.diskService().DataGrowthDue(inst) {
+		p.ResourceWatch = guestctl.Switch(settings.ResourceWatch)
+		if spec.Disk.DownloadDisk {
+			p.DownloadDisk = guestctl.Switch(settings.DownloadDisk)
+		}
 	}
 	if captivePortalFallback(true, inst.NextPlay(), settings) {
 		p.NetProbe = guestctl.Switch(true)

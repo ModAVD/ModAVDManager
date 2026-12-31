@@ -151,11 +151,7 @@ func (s *Service) RecordDataSpace(i int, size DataSize, behind bool) {
 	}
 	rec := DataSpaceRecord{FreeBytes: size.FreeBytes, TotalBytes: size.TotalBytes, FSBehind: behind, At: time.Now().Unix()}
 	if in, err := avd.Get(s.Root, i); err == nil {
-		gb, ok := in.DataPartitionGB()
-		if hdr, hostOK := NextDiskHeader(in); hostOK {
-			gb, ok = int(hdr.VirtualSize>>30), true
-		}
-		if ok && size.Device >= int64(gb)<<30-DataSizeSlack {
+		if gb, ok := dataDiskGB(in); ok && size.Device >= int64(gb)<<30-DataSizeSlack {
 			rec.SizeGB = gb
 		}
 	}
@@ -166,6 +162,22 @@ func (s *Service) RecordDataSpace(i int, size DataSize, behind bool) {
 		d := DataSpaceInfo(i, s.Root.InstanceMeta(i), rec.SizeGB, -1)
 		s.log().Warnf("实例 %d %s；%s", i, d.Message, d.Advice)
 	}
+}
+
+// dataDiskGB is the size of the data disk that the guest gets.
+func dataDiskGB(in *avd.Instance) (int, bool) {
+	if hdr, ok := NextDiskHeader(in); ok {
+		return int(hdr.VirtualSize >> 30), true
+	}
+	return in.DataPartitionGB()
+}
+
+// DataGrowthDue: the next CheckDataSpace may still have to grow /data to the size of its disk. The download disk must
+// come after it: with too little space it gives up for the whole boot within seconds.
+func (s *Service) DataGrowthDue(in *avd.Instance) bool {
+	gb, ok := dataDiskGB(in)
+	last, known := ReadDataSpace(s.Root.InstanceMeta(in.Index))
+	return !ok || !known || last.SizeGB != gb || last.FSBehind
 }
 
 // HostDataBytes sums allocated host bytes across an instance's engine data disk files; -1 if unreadable.
