@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"modavd/internal/avd"
+	"modavd/internal/emu/disk"
 	"modavd/internal/emu/instancearchive"
 	"modavd/internal/emu/provision"
 	"modavd/internal/errs"
@@ -30,6 +31,27 @@ func TestInstanceArchiveRefusesBusySourceBeforeExport(t *testing.T) {
 	}
 	if _, e = os.Lstat(dest); !errors.Is(e, os.ErrNotExist) {
 		t.Fatal("export touched destination while starting")
+	}
+}
+
+func TestInstanceArchiveRefusesPendingDiskRecovery(t *testing.T) {
+	m, _, i, dir, _ := nextCloneSetup(t)
+	files := []string{"userdata.img", "userdata.img.qcow2", "encryptionkey.img.qcow2", "userdata.cmp", "userdata.cmp.keep"}
+	for _, name := range files {
+		writeTestFile(t, filepath.Join(dir, name), name)
+	}
+	dest := filepath.Join(t.TempDir(), "one.modavd")
+	_, err := m.ExportInstance(t.Context(), i, dest, nil)
+	if errs.CodeOf(err) != errs.Busy || errs.DetailsOf(err)[errs.Reason] != disk.CompactImageChanged {
+		t.Fatalf("export with pending disk recovery: %v", err)
+	}
+	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected export destination: %v", err)
+	}
+	for _, name := range files {
+		if data, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(data) != name {
+			t.Errorf("source %s after refused export: %q, %v", name, data, err)
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -15,12 +16,33 @@ func TestCompactKeepsDisputedCopy(t *testing.T) {
 	if err := os.WriteFile(tmp, []byte("verified"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	preserveCompactCopy(tmp, errs.New(errs.Busy, "disk changed"))
+	if err := os.WriteFile(tmp+".keep", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := (&Service{}).clearStrayCompactTmp(tmp); errs.CodeOf(err) != errs.Busy {
 		t.Errorf("wanted manual recovery, got %v", err)
 	}
 	if data, err := os.ReadFile(tmp); err != nil || string(data) != "verified" {
 		t.Fatalf("copy after cleanup = %q, %v", data, err)
+	}
+}
+
+func TestCompactRecoveryRecord(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("compact uses Windows write-through replacement")
+	}
+	tmp := filepath.Join(t.TempDir(), "userdata.cmp")
+	err := preserveCompactCopy(tmp, errs.New(errs.Busy, "disk changed"))
+	if data, readErr := os.ReadFile(tmp + ".keep"); readErr != nil || string(data) != CompactImageChanged {
+		t.Fatalf("recovery record = %q, %v (advice %q)", data, readErr, errs.As(err).Advice)
+	}
+}
+
+func TestCompactRecoveryRecordFailure(t *testing.T) {
+	tmp := filepath.Join(t.TempDir(), "missing", "userdata.cmp")
+	err := preserveCompactCopy(tmp, errs.New(errs.Busy, "disk changed"))
+	if !strings.Contains(errs.As(err).Advice, "请勿开机") {
+		t.Fatalf("missing backup warning: %s", errs.As(err).Advice)
 	}
 }
 
