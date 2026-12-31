@@ -171,7 +171,7 @@ func TestShortcutShortPath(t *testing.T) {
 	}
 }
 
-// A shortcut that cannot be shown leaves nothing hidden behind, new or written over.
+// A shortcut that cannot be shown leaves nothing hidden behind, and the one it was to replace as it was.
 func TestShortcutNotShown(t *testing.T) {
 	h, desk, _ := shortcutHarness(t, nil, appicons.App{Package: "com.example.a", Name: "A"})
 	real := setFileAttributes
@@ -181,10 +181,17 @@ func TestShortcutNotShown(t *testing.T) {
 	expectError(t, h.do("POST", "/api/instances/3/shortcut", `{"app":"com.example.a"}`), http.StatusInternalServerError, errs.Internal)
 	wantFiles(t, desk)
 	setFileAttributes = real
-	send(t, h, "com.example.a")
+	file := filepath.Join(desk, send(t, h, "com.example.a")+".lnk")
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
 	setFileAttributes = fail
 	expectError(t, h.do("POST", "/api/instances/3/shortcut", `{"app":"com.example.a"}`), http.StatusInternalServerError, errs.Internal)
-	wantFiles(t, desk)
+	wantFiles(t, desk, filepath.Base(file))
+	if after, err := os.ReadFile(file); err != nil || !bytes.Equal(after, before) {
+		t.Fatal("changed", err)
+	}
 }
 
 // Arguments come back as they were given, whatever a command line makes of them.
