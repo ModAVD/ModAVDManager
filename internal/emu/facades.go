@@ -276,7 +276,6 @@ type (
 	bootDiagItem           = emudiag.BootDiagItem
 	bootDiagRun            = emudiag.BootDiagRun
 	hgDownload             = emudiag.HGDownload
-	clocksourceRecord      = emudiag.ClocksourceRecord
 )
 
 // Test hooks kept in package emu and bridged live into internal/emu/diag.
@@ -500,6 +499,14 @@ func (m *Manager) collectBootFailure(i int, cause error) string {
 func (m *Manager) recordBeforeShutdown(i int, budget time.Duration, run func(command string, timeout time.Duration) adb.Result, now func() time.Time) {
 	m.diagService().RecordBeforeShutdown(i, budget, run, now)
 }
+
+// ClocksourceRecord is the boot sample read by the diagnostic report.
+type ClocksourceRecord emudiag.ClocksourceRecord
+
+func (r ClocksourceRecord) Fallback() bool {
+	return emudiag.ClocksourceRecord(r).Fallback()
+}
+
 func (m *Manager) recordClocksource(ctx context.Context, inst *avd.Instance) {
 	m.diagService().RecordClocksource(ctx, inst)
 }

@@ -1,6 +1,7 @@
 package diag
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"modavd/internal/adb"
@@ -66,7 +68,7 @@ type fakeClockGuest struct {
 	ran            []string
 }
 
-func (g *fakeClockGuest) run(command string, _ time.Duration) adb.Result {
+func (g *fakeClockGuest) run(_ context.Context, _ int, command string, _ time.Duration) adb.Result {
 	g.ran = append(g.ran, command)
 	switch command {
 	case ClocksourceScript:
@@ -126,7 +128,8 @@ var clockNow = time.Date(2026, 11, 15, 10, 20, 30, 0, time.UTC)
 func TestCheckClocksourceTSC(t *testing.T) {
 	s, lines := clockService(t)
 	g := &fakeClockGuest{status: adb.Result{Out: "tsc\n---\ntsc hpet acpi_pm\n---\nx86_64\n"}}
-	rec := s.CheckClocksource(1, nil, g.run, clockNow)
+	s.Shell = g.run
+	rec := s.CheckClocksource(t.Context(), 1, nil, clockNow)
 	if len(g.ran) != 1 {
 		t.Fatalf("ran %q", g.ran)
 	}
@@ -143,10 +146,82 @@ func TestCheckClocksourceTSC(t *testing.T) {
 	}
 }
 
+func TestEarlyClocksource(t *testing.T) {
+	for _, c := range []struct {
+		name, second, want        string
+		classic, cancel, fallback bool
+	}{
+		{name: "calibrated", second: "tsc", want: "tsc"},
+		{name: "still provisional", second: "tsc-early", want: "tsc-early"},
+		{name: "actual fallback", second: "hpet", want: "hpet", fallback: true},
+		{name: "retry offline", second: "offline"},
+		{name: "classic", classic: true, second: "tsc", want: "tsc"},
+		{name: "canceled", cancel: true, want: "tsc-early"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, lines := clockService(t)
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				start := time.Now()
+				reads := 0
+				s.Shell = func(callCtx context.Context, _ int, command string, timeout time.Duration) adb.Result {
+					if command == NextClocksourceKernelCommand {
+						return adb.Result{Out: "clocksource: Switched to clocksource hpet\n"}
+					}
+					if command != ClocksourceScript {
+						t.Fatalf("unexpected command %q", command)
+					}
+					reads++
+					source := "tsc-early"
+					if reads == 2 {
+						deadline, ok := callCtx.Deadline()
+						if !ok || time.Until(deadline) != timeout || timeout != 2*time.Second {
+							t.Errorf("retry timeout = %s, deadline = %v", timeout, deadline)
+						}
+						if c.second == "offline" {
+							return adb.Result{Code: 1, Out: "error: device offline"}
+						}
+						source = c.second
+					}
+					if c.cancel {
+						cancel()
+					}
+					return adb.Result{Out: source + "\n---\ntsc hpet\n---\nx86_64\n"}
+				}
+				inst := &avd.Instance{Index: 1}
+				if c.classic {
+					s.RecordClocksource(ctx, inst)
+				} else {
+					s.RecordNextClocksource(ctx, inst, true, "")
+				}
+				wantReads, wait := 2, time.Second
+				if c.cancel {
+					wantReads, wait = 1, 0
+				}
+				if at := readClockRecord(t, s, 1).At; at != start.Add(wait).Format(time.RFC3339) {
+					t.Errorf("sample timestamp = %s", at)
+				}
+				if reads != wantReads || time.Since(start) != wait {
+					t.Errorf("%d reads in %s, want %d in %s", reads, time.Since(start), wantReads, wait)
+				}
+			})
+			rec := readClockRecord(t, s, 1)
+			if rec.Clocksource != c.want || rec.Fallback() != c.fallback || (rec.KernelLog != "") != c.fallback {
+				t.Errorf("record = %+v", rec)
+			}
+			if len(*lines) != 1 || ((*lines)[0].level == logx.Warn) != (c.fallback || c.want == "") {
+				t.Errorf("log = %+v", *lines)
+			}
+		})
+	}
+}
+
 func TestCheckClocksourceArm64(t *testing.T) {
 	s, lines := clockService(t)
 	g := &fakeClockGuest{status: adb.Result{Out: "arch_sys_counter\n---\narch_sys_counter\n---\naarch64\n"}}
-	rec := s.CheckClocksource(2, nil, g.run, clockNow)
+	s.Shell = g.run
+	rec := s.CheckClocksource(t.Context(), 2, nil, clockNow)
 	if len(g.ran) != 1 || len(*lines) != 1 || (*lines)[0].level != logx.Info || rec.X86 || rec.Fallback() {
 		t.Fatalf("ran %q, log %+v, record %+v", g.ran, *lines, rec)
 	}
@@ -163,7 +238,8 @@ func TestCheckClocksourceFallbackSavesKernelLog(t *testing.T) {
 		"11-15 10:19:21.002     0     0 I         : clocksource: Switched to clocksource hpet",
 	}, "\r\n") + "\r\n"
 	g := &fakeClockGuest{status: adb.Result{Out: "hpet\n---\ntsc hpet acpi_pm\n---\nx86_64\n"}, kernel: adb.Result{Out: kernel}}
-	rec := s.CheckClocksource(3, nil, g.run, clockNow)
+	s.Shell = g.run
+	rec := s.CheckClocksource(t.Context(), 3, nil, clockNow)
 	if len(g.ran) != 2 || g.ran[1] != "su 0 logcat -b kernel -d" {
 		t.Fatalf("ran %q", g.ran)
 	}
@@ -206,8 +282,9 @@ func TestClocksourceKernelLogBoundedAndPruned(t *testing.T) {
 	if err := os.WriteFile(other, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	s.Shell = g.run
 	for k := 0; k < ClocksourceKernelKeep+2; k++ {
-		s.CheckClocksource(3, nil, g.run, clockNow.Add(time.Duration(k)*time.Second))
+		s.CheckClocksource(t.Context(), 3, nil, clockNow.Add(time.Duration(k)*time.Second))
 	}
 	names := clockLogs(t, s)
 	if len(names) != ClocksourceKernelKeep+1 {
@@ -230,7 +307,8 @@ func TestClocksourceKernelLogBoundedAndPruned(t *testing.T) {
 func TestCheckClocksourceFailures(t *testing.T) {
 	s, lines := clockService(t)
 	g := &fakeClockGuest{status: adb.Result{Code: 1, Out: "error: device 'emulator-5554' not found"}}
-	rec := s.CheckClocksource(1, nil, g.run, clockNow)
+	s.Shell = g.run
+	rec := s.CheckClocksource(t.Context(), 1, nil, clockNow)
 	if len(g.ran) != 1 || len(*lines) != 1 || (*lines)[0].level != logx.Warn ||
 		!strings.HasPrefix((*lines)[0].msg, "实例 1 读不到客体时钟源（error: device") || rec.Clocksource != "" ||
 		readClockRecord(t, s, 1).Error == "" {
@@ -240,7 +318,8 @@ func TestCheckClocksourceFailures(t *testing.T) {
 	s, lines = clockService(t)
 	g = &fakeClockGuest{status: adb.Result{Out: "hpet\n---\ntsc hpet\n---\nx86_64\n"},
 		kernel: adb.Result{Code: 1, Out: "su: not found"}}
-	rec = s.CheckClocksource(1, nil, g.run, clockNow)
+	s.Shell = g.run
+	rec = s.CheckClocksource(t.Context(), 1, nil, clockNow)
 	if len(*lines) != 1 || (*lines)[0].level != logx.Warn ||
 		!strings.Contains((*lines)[0].msg, "客体内核日志没存下: 无法读取安卓内核日志\nlogcat -b kernel -d: su: not found") ||
 		rec.KernelLog != "" || rec.Clocksource != "hpet" || len(clockLogs(t, s)) != 0 {
@@ -254,7 +333,8 @@ func TestCheckClocksourceRecordUnwritable(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := &fakeClockGuest{status: adb.Result{Out: "tsc\n---\ntsc\n---\nx86_64\n"}}
-	s.CheckClocksource(1, nil, g.run, clockNow)
+	s.Shell = g.run
+	s.CheckClocksource(t.Context(), 1, nil, clockNow)
 	var warned int
 	for _, l := range *lines {
 		if l.level >= logx.Warn {
@@ -392,14 +472,14 @@ func TestCheckNextClocksource(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s, lines := clockService(t)
 			var ran []string
-			run := func(command string, _ time.Duration) adb.Result {
+			s.Shell = func(_ context.Context, _ int, command string, _ time.Duration) adb.Result {
 				ran = append(ran, command)
 				if command == NextClocksourceKernelCommand {
 					return c.dmesg
 				}
 				return c.answer
 			}
-			rec := s.CheckNextClocksource(1, nil, c.rooted, consoleFile(t, c.console), run, clockNow)
+			rec := s.CheckNextClocksource(t.Context(), 1, nil, c.rooted, consoleFile(t, c.console), clockNow)
 			if !slices.Equal(ran, c.ran) {
 				t.Errorf("ran %q, want %q", ran, c.ran)
 			}

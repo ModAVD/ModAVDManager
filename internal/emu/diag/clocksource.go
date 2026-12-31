@@ -84,7 +84,7 @@ type ClocksourceRecord struct {
 
 // Fallback reports whether an x86 guest fell back from tsc to another clocksource.
 func (r ClocksourceRecord) Fallback() bool {
-	return r.X86 && r.Clocksource != "" && r.Clocksource != "tsc"
+	return r.X86 && r.Clocksource != "" && r.Clocksource != "tsc" && r.Clocksource != "tsc-early"
 }
 
 // ClocksourcePath is <avd>/.mas_<i>.clocksource.json.
@@ -134,41 +134,59 @@ func X86Guest(arch string, cfg *avd.Ini) bool {
 // RecordClocksource reads and records the guest clocksource after boot.
 func (s *Service) RecordClocksource(ctx context.Context, inst *avd.Instance) {
 	i := inst.Index
-	s.CheckClocksource(i, inst.Config, func(command string, timeout time.Duration) adb.Result {
-		return s.Shell(ctx, i, command, timeout)
-	}, time.Now())
+	s.CheckClocksource(ctx, i, inst.Config, time.Now())
 }
 
 // RecordNextClocksource is RecordClocksource for the new engine (ModAVD/ModAVD#821). rooted says whether this boot has
 // su; emulatorLog is its emulator log, where the guest's kernel console goes (-show-kernel).
 func (s *Service) RecordNextClocksource(ctx context.Context, inst *avd.Instance, rooted bool, emulatorLog string) {
 	i := inst.Index
-	s.CheckNextClocksource(i, inst.Config, rooted, emulatorLog, func(command string, timeout time.Duration) adb.Result {
-		return s.Shell(ctx, i, command, timeout)
-	}, time.Now())
+	s.CheckNextClocksource(ctx, i, inst.Config, rooted, emulatorLog, time.Now())
 }
 
-// CheckClocksource reads the clocksource via run, logs it, saves kernel logs on fallback, and writes the record.
-func (s *Service) CheckClocksource(i int, cfg *avd.Ini, run func(command string, timeout time.Duration) adb.Result,
-	now time.Time) ClocksourceRecord {
-	return s.checkClocksource(i, cfg, run(ClocksourceScript, ClocksourceTimeout), "", now,
-		func(rec ClocksourceRecord) (string, []string, error) {
-			return s.SaveClocksourceKernelLog(i, rec, run, now)
-		})
+// tsc-early is provisional. Give calibration one more second, but don't hold
+// up a canceled boot or wait a full adb timeout again (ModAVD/ModAVD#1097).
+func (s *Service) readClocksource(ctx context.Context, i int, script string, now time.Time) (adb.Result, time.Time) {
+	res := s.Shell(ctx, i, script, ClocksourceTimeout)
+	if current, _, _, _ := ParseClocksource(res.Out); current != "tsc-early" {
+		return res, now
+	}
+	select {
+	case <-ctx.Done():
+		return res, now
+	case <-time.After(time.Second):
+	}
+	// Include starting the private adb server in the retry budget.
+	const timeout = 2 * time.Second
+	retry, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	res = s.Shell(retry, i, script, timeout)
+	return res, time.Now()
+}
+
+// CheckClocksource reads the clocksource, logs it, saves kernel logs on fallback, and writes the record.
+func (s *Service) CheckClocksource(ctx context.Context, i int, cfg *avd.Ini, now time.Time) ClocksourceRecord {
+	res, now := s.readClocksource(ctx, i, ClocksourceScript, now)
+	return s.checkClocksource(i, cfg, res, "", now, func(rec ClocksourceRecord) (string, []string, error) {
+		return s.SaveClocksourceKernelLog(i, rec, func(command string, timeout time.Duration) adb.Result {
+			return s.Shell(ctx, i, command, timeout)
+		}, now)
+	})
 }
 
 // CheckNextClocksource is CheckClocksource for the new engine. What the guest does not tell (no su and SELinux in the
 // way) is taken from its kernel console in emulatorLog.
-func (s *Service) CheckNextClocksource(i int, cfg *avd.Ini, rooted bool, emulatorLog string,
-	run func(command string, timeout time.Duration) adb.Result, now time.Time) ClocksourceRecord {
+func (s *Service) CheckNextClocksource(ctx context.Context, i int, cfg *avd.Ini, rooted bool, emulatorLog string,
+	now time.Time) ClocksourceRecord {
 	script := NextClocksourceScript
 	if rooted {
 		script = ClocksourceScript
 	}
-	return s.checkClocksource(i, cfg, run(script, ClocksourceTimeout), emulatorLog, now,
+	res, now := s.readClocksource(ctx, i, script, now)
+	return s.checkClocksource(i, cfg, res, emulatorLog, now,
 		func(rec ClocksourceRecord) (string, []string, error) {
 			if rooted {
-				res := run(NextClocksourceKernelCommand, ClocksourceKernelTimeout)
+				res := s.Shell(ctx, i, NextClocksourceKernelCommand, ClocksourceKernelTimeout)
 				if res.Code == 0 && strings.TrimSpace(res.Out) != "" {
 					source, lines := "adb shell "+NextClocksourceKernelCommand, contract.OutputLines(res.Out)
 					if !slices.ContainsFunc(lines, isClocksourceReason) {
@@ -193,7 +211,7 @@ func (s *Service) CheckNextClocksource(i int, cfg *avd.Ini, rooted bool, emulato
 }
 
 // checkClocksource judges what the guest answered in res; with an emulatorLog, the guest's kernel console there answers
-// for a guest that did not. save stores the guest's kernel log when an x86 guest is not on tsc.
+// for a guest that did not. save stores the kernel log on fallback.
 func (s *Service) checkClocksource(i int, cfg *avd.Ini, res adb.Result, emulatorLog string, now time.Time,
 	save func(ClocksourceRecord) (path string, reasons []string, err error)) ClocksourceRecord {
 	rec := ClocksourceRecord{At: now.Format(time.RFC3339)}
@@ -205,19 +223,17 @@ func (s *Service) checkClocksource(i int, cfg *avd.Ini, res adb.Result, emulator
 			available, rec.Available = "", "" // cat's error at most
 		}
 	}
+	rec.Clocksource = current
 	switch {
 	case !ok:
 		rec.Available = ""
 		rec.Error = contract.OrText(contract.Tail(strings.Join(strings.Fields(res.Out), " "), 200), fmt.Sprintf("退出码 %d", res.Code))
 		s.log().Warnf("实例 %d 读不到客体时钟源（%s），这次开机不判断", i, rec.Error)
-	case (!rec.X86 || current == "tsc") && rec.Console:
-		rec.Clocksource = current
+	case !rec.Fallback() && rec.Console:
 		s.log().Infof("实例 %d 客体时钟源: %s（客体里读不到，取自模拟器日志里的内核输出）", i, current)
-	case !rec.X86 || current == "tsc":
-		rec.Clocksource = current
+	case !rec.Fallback():
 		s.log().Infof("实例 %d 客体时钟源: %s（可选 %s，客体 %s）", i, current, contract.OrText(available, "?"), contract.OrText(arch, "?"))
 	default:
-		rec.Clocksource = current
 		path, reasons, err := save(rec)
 		msg := fmt.Sprintf("实例 %d 客体时钟源是 %s，不是 tsc（可选 %s，客体 %s）：这次开机读时钟都要退出到模拟器，"+
 			"整体会慢；%s", i, current, contract.OrText(available, "?"), contract.OrText(arch, "?"), clocksourceAdvice(reasons))

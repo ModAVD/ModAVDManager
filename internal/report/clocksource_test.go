@@ -46,6 +46,8 @@ func TestCollectInstanceClocksource(t *testing.T) {
 	}{
 		{"tsc", `{"at":"2026-11-15T10:20:30Z","clocksource":"tsc","available":"tsc hpet acpi_pm","arch":"x86_64","x86":true}`,
 			"  时钟源（最近一次开机，2026-11-15 10:20:30 读）：tsc"},
+		{"provisional", `{"at":"2026-11-15T10:20:30Z","clocksource":"tsc-early","x86":true}`,
+			"  时钟源（最近一次开机，2026-11-15 10:20:30 读）：tsc-early"},
 		{"fallback", `{"at":"2026-11-15T10:20:30Z","clocksource":"hpet","available":"tsc hpet acpi_pm","arch":"x86_64","x86":true,"kernel_log":"mas_1-20261115-102030-clocksource.txt"}`,
 			`  时钟源（最近一次开机，2026-11-15 10:20:30 读）：hpet，不是 tsc（可选 tsc hpet acpi_pm），内核日志 logs\mas_1-20261115-102030-clocksource.txt`},
 		{"fallback without log", `{"at":"2026-11-15T10:20:30Z","clocksource":"hpet","x86":true,"error":"su: not found"}`,

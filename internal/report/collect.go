@@ -1050,16 +1050,7 @@ func clocksourceLine(avdDir, name string) (line, kernelLog string) {
 	if err != nil {
 		return "", ""
 	}
-	var rec struct {
-		At          string `json:"at"`
-		Clocksource string `json:"clocksource"`
-		Available   string `json:"available"`
-		Arch        string `json:"arch"`
-		X86         bool   `json:"x86"`
-		KernelLog   string `json:"kernel_log"`
-		Error       string `json:"error"`
-		Console     bool   `json:"console"`
-	}
+	var rec emu.ClocksourceRecord
 	if json.Unmarshal(b, &rec) != nil || rec.At == "" {
 		return "", ""
 	}
@@ -1074,7 +1065,7 @@ func clocksourceLine(avdDir, name string) (line, kernelLog string) {
 	switch {
 	case rec.Clocksource == "":
 		return line + "读不到", ""
-	case !rec.X86 || rec.Clocksource == "tsc":
+	case !rec.Fallback():
 		return line + rec.Clocksource, ""
 	}
 	line += rec.Clocksource + "，不是 tsc（可选 " + orDash(rec.Available) + "）"
