@@ -109,7 +109,7 @@ func TestShortcutCreate(t *testing.T) {
 	got := readBack(t, filepath.Join(desk, "明日方舟 - emu-3.lnk"))
 	want := []string{"--root", h.s.root.Dir, "--start", "3", "--launch", "com.example.game"}
 	ico := filepath.Join(h.s.root.AppIconsDir(), hash+".ico")
-	if got.Target != exe || !slices.Equal(got.Args, want) || got.Dir != h.s.root.Dir || got.Icon != ico || got.IconIndex != 0 {
+	if !sameFile(t, got.Target, exe) || !slices.Equal(got.Args, want) || got.Dir != h.s.root.Dir || got.Icon != ico || got.IconIndex != 0 {
 		t.Fatalf("%+v", got)
 	}
 	if _, err := os.Stat(ico); err != nil {
@@ -118,7 +118,7 @@ func TestShortcutCreate(t *testing.T) {
 
 	// no icon stored: the manager's own
 	send(t, h, "com.example.plain")
-	if got := readBack(t, filepath.Join(desk, "无图标 - emu-3.lnk")); got.Icon != exe || got.IconIndex != 0 {
+	if got := readBack(t, filepath.Join(desk, "无图标 - emu-3.lnk")); !sameFile(t, got.Icon, exe) || got.IconIndex != 0 {
 		t.Fatalf("%+v", got)
 	}
 	// the stored picture is gone: the same
@@ -126,10 +126,65 @@ func TestShortcutCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	send(t, h, "com.example.game")
-	if got := readBack(t, filepath.Join(desk, "明日方舟 - emu-3.lnk")); got.Icon != exe {
+	if got := readBack(t, filepath.Join(desk, "明日方舟 - emu-3.lnk")); !sameFile(t, got.Icon, exe) {
 		t.Fatalf("%+v", got)
 	}
 	wantFiles(t, desk, "明日方舟 - emu-3.lnk", "无图标 - emu-3.lnk")
+}
+
+// sameFile: a path that was read back may be spelled out where ours has a short name.
+func sameFile(t *testing.T, a, b string) bool {
+	t.Helper()
+	x, err := os.Stat(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	y, err := os.Stat(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return os.SameFile(x, y)
+}
+
+// A program whose path has short (8.3) names is stored spelled out, and is still known as the same.
+func TestShortcutShortPath(t *testing.T) {
+	h, desk, exe := shortcutHarness(t, nil, appicons.App{Package: "com.example.a", Name: "A"})
+	long, err := windows.UTF16PtrFromString(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]uint16, 32768)
+	if _, err := windows.GetShortPathName(long, &buf[0], uint32(len(buf))); err != nil {
+		t.Fatal(err)
+	}
+	short := windows.UTF16ToString(buf)
+	if short == exe {
+		t.Skip("this drive makes no short names")
+	}
+	h.s.executable = func() (string, error) { return short, nil }
+	if a, again := send(t, h, "com.example.a"), send(t, h, "com.example.a"); a != "A - emu-3" || again != a {
+		t.Fatal(a, again)
+	}
+	wantFiles(t, desk, "A - emu-3.lnk")
+	if got := readBack(t, filepath.Join(desk, "A - emu-3.lnk")); !sameFile(t, got.Target, exe) {
+		t.Fatal(got.Target)
+	}
+}
+
+// A shortcut that cannot be shown leaves nothing hidden behind, new or written over.
+func TestShortcutNotShown(t *testing.T) {
+	h, desk, _ := shortcutHarness(t, nil, appicons.App{Package: "com.example.a", Name: "A"})
+	real := setFileAttributes
+	t.Cleanup(func() { setFileAttributes = real })
+	fail := func(*uint16, uint32) error { return windows.ERROR_ACCESS_DENIED }
+	setFileAttributes = fail
+	expectError(t, h.do("POST", "/api/instances/3/shortcut", `{"app":"com.example.a"}`), http.StatusInternalServerError, errs.Internal)
+	wantFiles(t, desk)
+	setFileAttributes = real
+	send(t, h, "com.example.a")
+	setFileAttributes = fail
+	expectError(t, h.do("POST", "/api/instances/3/shortcut", `{"app":"com.example.a"}`), http.StatusInternalServerError, errs.Internal)
+	wantFiles(t, desk)
 }
 
 // Arguments come back as they were given, whatever a command line makes of them.
@@ -141,7 +196,8 @@ func TestShortcutQuoting(t *testing.T) {
 	if err := writeShortcut(file, want); err != nil {
 		t.Fatal(err)
 	}
-	if got := readBack(t, file); got.Target != want.Target || got.Dir != want.Dir || got.Icon != want.Icon || !slices.Equal(got.Args, want.Args) {
+	// the target is not there, so its path is stored as given when the folder's own is
+	if got := readBack(t, file); !strings.EqualFold(filepath.Base(got.Target), filepath.Base(want.Target)) || got.Dir != want.Dir || got.Icon != want.Icon || !slices.Equal(got.Args, want.Args) {
 		t.Fatalf("%+v", got)
 	}
 }

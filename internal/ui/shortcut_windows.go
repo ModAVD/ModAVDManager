@@ -2,6 +2,7 @@ package ui
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -88,8 +89,10 @@ func newShortcutTemp(dir string) (string, error) {
 	return path, windows.CloseHandle(h)
 }
 
+var setFileAttributes = windows.SetFileAttributes // for tests
+
 // publishShortcut renames temp to file and shows it. A file that is there is replaced only with replace, otherwise the
-// error is fs.ErrExist.
+// error is fs.ErrExist. One that cannot be shown gets the name temp again, so that no hidden file stays.
 func publishShortcut(temp, file string, replace bool) error {
 	from, err := windows.UTF16PtrFromString(temp)
 	if err != nil {
@@ -106,7 +109,10 @@ func publishShortcut(temp, file string, replace bool) error {
 	if err := windows.MoveFileEx(from, to, flags); err != nil {
 		return err
 	}
-	return windows.SetFileAttributes(to, windows.FILE_ATTRIBUTE_NORMAL)
+	if err := setFileAttributes(to, windows.FILE_ATTRIBUTE_NORMAL); err != nil {
+		return errors.Join(err, windows.MoveFileEx(to, from, 0))
+	}
+	return nil
 }
 
 // writeShortcut writes path, over a file that is there.

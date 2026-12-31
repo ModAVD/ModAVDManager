@@ -140,6 +140,10 @@ func saveShortcut(dir, name string, want shortcut) (string, error) {
 	if err := writeShortcut(temp, want); err != nil {
 		return "", shortcutFailed(err)
 	}
+	// Compared as Windows stores it: saving spells a path out, for one a short (8.3) name of the target.
+	if want, err = readShortcut(temp); err != nil {
+		return "", shortcutFailed(err)
+	}
 	for try := 1; ; try++ {
 		file, own, err := shortcutFile(dir, name, want)
 		if err != nil {

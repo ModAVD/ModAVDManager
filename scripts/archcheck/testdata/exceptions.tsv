@@ -63,6 +63,8 @@ internal/ui/phone.go	server.handleRemoteImport	os.RemoveAll	1	1	1
 internal/ui/playstore.go	receiveImport	os.RemoveAll	1	1	1
 internal/ui/playstore.go	saveImportPart	os.OpenFile	1	1	1
 internal/ui/playstore.go	server.handleImportPlayStore	os.RemoveAll	2	2	2
+
+[adapter] The UI publishes a desktop shortcut and removes its own temporary file, written on the desktop before it has its name.
 internal/ui/shortcut.go	saveShortcut	os.Remove	1	1	1
 
 [N2] Legacy acceleration probes, component advice and per-host preflight checks.
