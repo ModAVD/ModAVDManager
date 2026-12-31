@@ -521,7 +521,16 @@ func TestRestoreBootTransport(t *testing.T) {
 	if attempted, sent := f.c.RestoreBootTransport(t.Context(), serial, q); !attempted || !sent {
 		t.Fatal("missing transport not registered")
 	}
-	if ports := f.registered(); !slices.Equal(ports, []string{"registered:" + strconv.Itoa(plan.Console(0)+1)}) {
+	// The fake server appends the record asynchronously. Wait for any entry,
+	// so a wrong entry still reaches the exact check below.
+	ports := f.registered()
+	poll := time.NewTicker(20 * time.Millisecond)
+	defer poll.Stop()
+	for deadline := time.Now().Add(5 * time.Second); len(ports) == 0 && time.Now().Before(deadline); {
+		<-poll.C
+		ports = f.registered()
+	}
+	if !slices.Equal(ports, []string{"registered:" + strconv.Itoa(plan.Console(0)+1)}) {
 		t.Fatalf("registered ports: %q", ports)
 	}
 	if f.c.GetState(t.Context(), serial, time.Second) != "device" {
