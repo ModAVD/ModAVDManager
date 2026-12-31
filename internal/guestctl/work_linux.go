@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -53,7 +54,13 @@ func (w *bootWork) run() {
 		w.do(ResourceWatch, w.resourceWatch)
 	})
 	parts.Go(func() { w.do(Prefetch, w.prefetch) })
-	parts.Go(func() { w.do(NetProbe, w.netProbe) })
+	parts.Go(func() {
+		var probe func()
+		w.do(NetProbe, func() (part WorkPart, err error) { probe, err = w.netProbe(); return part, err })
+		if probe != nil {
+			probe() // nobody waits for it
+		}
+	})
 	parts.Wait()
 }
 
@@ -111,17 +118,40 @@ func (w *bootWork) prefetch() (WorkPart, error) {
 	return runScript(scripts.LaunchPrefetch, true, args...)
 }
 
-// The probe runs as shell, like through adb: what it changes are settings a shell may change.
-func (w *bootWork) netProbe() (WorkPart, error) {
+// netProbe returns what starts the probe, nil when it is off. The script judges Wi-Fi if there is one, else mobile
+// data, and reconnects only what it finds. Through adb it comes seconds after the host has saved or restored the Wi-Fi
+// network. Here it would find mobile data alone, and Wi-Fi would come up later and fail for good (ModAVD/ModAVD#897).
+func (w *bootWork) netProbe() (func(), error) {
 	if w.plan.NetProbe == off {
-		return WorkPart{}, nil
+		return nil, nil
 	}
 	path, err := putScript(scripts.NetProbe)
 	if err != nil {
-		return WorkPart{}, err
+		return nil, err
 	}
-	out, code := asAdb("su", "2000", "sh", path, "daemon", scripts.FallbackProbeURL)
-	return WorkPart{Code: code, Out: out}, nil
+	return func() {
+		down := func() bool { return getprop("sys.shutdown.requested") != "" }
+		wait(wifiWait, time.Second, func() bool { return down() || wifiReady() })
+		if down() {
+			return
+		}
+		// As shell, like through adb: what it changes are settings a shell may change.
+		if out, code := asAdb("su", "2000", "sh", path, "daemon", scripts.FallbackProbeURL); code != 0 {
+			kmsg("connectivity check not started: " + strings.TrimSpace(out))
+		}
+	}, nil
+}
+
+// wifiWait is for a slow computer. A guest whose user has turned Wi-Fi off waits for all of it.
+const wifiWait = 30 * time.Second
+
+// wifiReady: Wi-Fi is connected, or this boot has none. The kernel module makes wlan0 on top of another device.
+func wifiReady() bool {
+	if lower, _ := filepath.Glob("/sys/class/net/wlan0/lower_*"); len(lower) == 0 {
+		return true
+	}
+	out, _ := run(10*time.Second, androidEnv(), "/system/bin/dumpsys", "connectivity")
+	return hasWiFi(out)
 }
 
 // runScript runs a script as root, then its "status".

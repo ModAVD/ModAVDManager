@@ -44,6 +44,17 @@ func TestWorkArg(t *testing.T) {
 	}
 }
 
+func TestHasWiFi(t *testing.T) {
+	const cell = "  NetworkAgentInfo{network{100}  lp{...}  nc{[ Transports: CELLULAR Capabilities: MMS&INTERNET&NOT_METERED ]}}\n"
+	const wifi = "  NetworkAgentInfo{network{101}  lp{...}  nc{[ Transports: WIFI Capabilities: NOT_METERED&INTERNET ]}}\n"
+	for text, want := range map[string]bool{"": false, cell: false, cell + wifi: true, wifi: true,
+		cell + "NetworkRequest [ REQUEST id=3, [ Transports: WIFI Capabilities: INTERNET ] ]\n": false} {
+		if got := hasWiFi(text); got != want {
+			t.Errorf("%v for %q", got, text)
+		}
+	}
+}
+
 func TestWorkPartText(t *testing.T) {
 	for _, p := range []WorkPart{{}, {Pending: true}, {Code: 1, Out: "a b=c\n下载盘", Status: "watchers: 12\nboot: none\n"}} {
 		text := p.String()

@@ -113,6 +113,17 @@ func validApp(name string) bool {
 		strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._") == ""
 }
 
+// hasWiFi: the output of `dumpsys connectivity` has a Wi-Fi network for the internet. modavd-netprobe.sh looks for the
+// same line.
+func hasWiFi(connectivity string) bool {
+	for line := range strings.Lines(connectivity) {
+		if strings.Contains(line, "NetworkAgentInfo{") && strings.Contains(line, "INTERNET") && strings.Contains(line, "Transports: WIFI") {
+			return true
+		}
+	}
+	return false
+}
+
 // WorkPart is how one part went.
 type WorkPart struct {
 	Pending bool   // not finished
