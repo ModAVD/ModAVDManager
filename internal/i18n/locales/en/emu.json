@@ -250,6 +250,8 @@
   "无法读取 Windows 显示语言": "The Windows display language could not be read",
   "无法读取原实例文件": "The source instance file could not be read",
   "无法读取原实例的文件夹": "The source instance folder could not be read",
+  "无法以读写方式打开原文件，已停止复制": "Copy stopped because the source file could not be opened for reading and writing.",
+  "无法确认原文件已写入磁盘，已停止复制": "Copy stopped because the source file could not be flushed to disk.",
   "无法读取原文件": "The original file could not be read",
   "无法读取实例的转译设置": "The translation settings for the instance could not be read",
   "无法读取应用安装器的系统文件备份记录": "The package installer's system file backup record could not be read",

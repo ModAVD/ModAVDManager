@@ -6,7 +6,7 @@
 
 - [plan.go](plan.go)：`Copier.Plan` 遍历源实例目录，生成复制与后备链处理计划。
 - [copy.go](copy.go)：`Copier.Copy` 按计划执行复制，普通文件持久化复用 `disk.CopyFileSync`。
-- [sparse_windows.go](sparse_windows.go) / [sparse_other.go](sparse_other.go)：按平台处理稀疏文件复制。
+- [sparse_windows.go](sparse_windows.go) / [sparse_other.go](sparse_other.go)：按平台处理稀疏文件复制。Windows 在查询已分配区间前先将源文件刷盘，避免漏掉刚写入的数据。刷盘失败时停止复制。
 
 ## 边界
 

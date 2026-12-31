@@ -55,6 +55,8 @@ Deleting an instance removes its own data folder, so back it up first. An interr
 
 To move data to another drive, shut down the source and clone it to the new location. Check the copy before deciding whether to keep the original. The copy has a new index but shares device identifiers and login sessions with the source. Export omits the host storage path. Import creates a new instance in the bundle’s `avd` folder.
 
+On Windows, the manager flushes pending writes to each sparse file before copying it. If the file is read-only, another program blocks access, or the flush fails, the copy stops. Keep the original instance and check file permissions and open handles before trying again.
+
 ## Data disk
 
 Choose `--data-gb auto|N` when creating an instance. Growing an existing disk and offline compaction below apply to Windows. Growing preserves game data; shrinking is not supported.

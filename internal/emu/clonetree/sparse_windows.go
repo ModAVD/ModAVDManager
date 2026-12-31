@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"syscall"
 
 	"golang.org/x/sys/windows"
 
@@ -24,11 +25,22 @@ func KeepsHoles() bool { return true }
 // sparse or the volume cannot do it: the caller then does the ordinary copy. A plain file never takes this path, so
 // the classic instance's disks are copied exactly as before.
 func CopySparse(ctx context.Context, from, to string, logical int64, buf []byte, added func(int64)) (handled bool, err error) {
-	in, err := os.Open(from)
+	st, err := os.Stat(from)
 	if err != nil {
 		return false, errs.Wrap(errs.Internal, err, "无法读取原文件").WithOutput(fmt.Sprintf("%s: %v", from, err))
 	}
+	if st.Sys().(*syscall.Win32FileAttributeData).FileAttributes&windows.FILE_ATTRIBUTE_SPARSE_FILE == 0 {
+		return false, nil
+	}
+	in, err := os.OpenFile(from, os.O_RDWR, 0)
+	if err != nil {
+		return false, errs.Wrap(errs.Internal, err, "无法以读写方式打开原文件，已停止复制").WithOutput(fmt.Sprintf("%s: %v", from, err))
+	}
 	defer in.Close()
+	// Right after shutdown NTFS can omit dirty ranges even though their data is already readable.
+	if err := in.Sync(); err != nil {
+		return false, errs.Wrap(errs.Internal, err, "无法确认原文件已写入磁盘，已停止复制").WithOutput(fmt.Sprintf("%s: %v", from, err))
+	}
 	ranges, err := win.FileAllocatedRanges(in, logical)
 	if err != nil {
 		if err == windows.ERROR_INVALID_FUNCTION || err == windows.ERROR_NOT_SUPPORTED {
@@ -41,7 +53,7 @@ func CopySparse(ctx context.Context, from, to string, logical int64, buf []byte,
 		allocated += r.Length
 	}
 	if allocated >= logical {
-		return false, nil // not sparse: the ordinary copy
+		return false, nil // no holes to preserve
 	}
 	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
