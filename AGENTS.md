@@ -25,6 +25,7 @@
 - CI（`.github/workflows/ci.yml`）在 Windows 上还会跑 `scripts/` 里的一部分 Node 测试、`build.ps1`、隐私扫描和 Python 脚本测试，在 macOS、Ubuntu 上跑 `go vet`、`go test`。改了 `internal/ui/web/` 或手机页 `internal/ui/phone/web/` 的脚本，就在本地跑对应的 `node --experimental-vm-modules --test scripts/test_*.mjs`。
 - PR 的检查因为网络或机器偶发失败时，组织成员在 PR 下评论 `/rerun`（只写这一句），会重跑当前提交上失败和被取消的任务，不需要 Write 权限。先看日志，确认不是改动引起的再重跑。
 - Windows GUI、更新、签名和问题包路径的改动要在 PR 里写清实际运行过的检查。
+- 按[PR 模板](.github/pull_request_template.md)区分模拟测试和真实实例的结果。涉及引擎、窗口或旧实例时，说明能否搭配旧版、配套 PR 的发布顺序以及升级中断后如何恢复。
 
 ## 做事
 

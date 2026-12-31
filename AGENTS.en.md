@@ -25,6 +25,7 @@ Shared skills live in `.AGENT/skills/<name>/SKILL.md`. When preparing a manager 
 - On Windows, CI (`.github/workflows/ci.yml`) also runs some of the Node tests in `scripts/`, `build.ps1`, the privacy scan and the Python script tests; on macOS and Ubuntu it runs `go vet` and `go test`. If you change page scripts in `internal/ui/web/` or in the phone page `internal/ui/phone/web/`, run the matching `node --experimental-vm-modules --test scripts/test_*.mjs` locally.
 - When a pull request's checks fail by chance, because of the network or a runner, a member of the organization can comment `/rerun` (nothing else) on the pull request: the failed and canceled jobs of the current commit run again, without write access. Read the log first and make sure your change is not the cause.
 - For changes to the Windows GUI, updates, signing and problem reports, say in the PR which checks you actually ran.
+- Use the [PR template](.github/pull_request_template.md) to distinguish simulated tests from real instance results. For engine, window or existing instance changes, cover compatibility with older versions, release order for companion PRs and recovery after an interrupted upgrade.
 
 ## Working
 
