@@ -209,40 +209,43 @@ func stringPool(b buf, pos, headerSize int) pool {
 	result := make(pool, 0, min(uint64(count), uint64(len(b)/4)))
 	for i := uint32(0); i < count; i++ {
 		off := b.at(start, b.u32(pos+headerSize+4*int(i)))
-		if utf8 {
-			// the UTF-16 length, then the UTF-8 byte length, 1 or 2 bytes each
-			if b.u8(off)&0x80 != 0 {
-				off += 2
-			} else {
-				off++
-			}
-			n := b.u8(off)
-			if n&0x80 != 0 {
-				n = (n&0x7F)<<8 | b.u8(off+1)
-				off += 2
-			} else {
-				off++
-			}
-			result = append(result, strings.ToValidUTF8(string(b.span(off, n)), "�"))
-		} else {
-			n := b.u16(off)
-			off += 2
-			if n&0x8000 != 0 {
-				n = (n&0x7FFF)<<16 | b.u16(off)
-				off += 2
-			}
-			raw := b.span(off, 2*n)
-			units := make([]uint16, n)
-			for k := range units {
-				units[k] = binary.LittleEndian.Uint16(raw[2*k:])
-			}
-			if !validUTF16(units) {
-				fail("字符串 %d 不是合法的 UTF-16", i) // Python's strict utf-16-le decode raises here
-			}
-			result = append(result, string(utf16.Decode(units)))
-		}
+		result = append(result, b.poolText(off, utf8, i))
 	}
 	return result
+}
+
+func (b buf) poolText(off int, utf8 bool, i uint32) string {
+	if utf8 {
+		// the UTF-16 length, then the UTF-8 byte length, 1 or 2 bytes each
+		if b.u8(off)&0x80 != 0 {
+			off += 2
+		} else {
+			off++
+		}
+		n := b.u8(off)
+		if n&0x80 != 0 {
+			n = (n&0x7F)<<8 | b.u8(off+1)
+			off += 2
+		} else {
+			off++
+		}
+		return strings.ToValidUTF8(string(b.span(off, n)), "�")
+	}
+	n := b.u16(off)
+	off += 2
+	if n&0x8000 != 0 {
+		n = (n&0x7FFF)<<16 | b.u16(off)
+		off += 2
+	}
+	raw := b.span(off, 2*n)
+	units := make([]uint16, n)
+	for k := range units {
+		units[k] = binary.LittleEndian.Uint16(raw[2*k:])
+	}
+	if !validUTF16(units) {
+		fail("字符串 %d 不是合法的 UTF-16", i) // Python's strict utf-16-le decode raises here
+	}
+	return string(utf16.Decode(units))
 }
 
 // validUTF16: every surrogate is part of a high-low pair.

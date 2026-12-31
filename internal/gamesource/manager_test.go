@@ -37,6 +37,19 @@ func TestConnectRefusesAClosedSourceWithoutLaunching(t *testing.T) {
 	}
 }
 
+func TestReadyWithUnknownMuMuState(t *testing.T) {
+	i := installation{kind: "mumu", run: func(_ context.Context, args ...string) ([]byte, error) {
+		if strings.Join(args, " ") != "info -v all" {
+			t.Fatalf("unexpected command %v", args)
+		}
+		return []byte(`{"index":0,"name":"MuMu"}`), nil
+	}}
+	_, err := i.ready(t.Context(), Source{Kind: "mumu"}, true)
+	if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "手动") {
+		t.Fatalf("expected manual start guidance, got %v", err)
+	}
+}
+
 func TestReadyAfterSlowLaunch(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

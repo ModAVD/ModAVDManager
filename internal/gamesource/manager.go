@@ -366,7 +366,10 @@ func (i installation) waitReady(ctx context.Context, s Source, launch bool, owne
 	}
 	progress := launchProgress{seenRunning: p.Running || p.Ready}
 	if !progress.seenRunning {
-		if !launch || p.unknownState || p.enginePID != 0 {
+		if p.unknownState {
+			return Player{}, errs.New(errs.NotReady, "无法确认 MuMu 实例的运行状态，请先手动打开该实例再试")
+		}
+		if !launch || p.enginePID != 0 {
 			return Player{}, errs.New(errs.NotReady, "源模拟器没有在运行")
 		}
 		if ctx.Err() != nil {

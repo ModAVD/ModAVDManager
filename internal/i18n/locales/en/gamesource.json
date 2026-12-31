@@ -19,6 +19,7 @@
   "源模拟器实例 %d 正被其他导入操作使用，请稍后重试": "Source emulator instance %d is in use by another import. Try again later.",
   "无法确认源模拟器实例是否正在使用": "Cannot check whether the source emulator instance is in use.",
   "源模拟器没有在运行": "The source emulator is not running",
+  "无法确认 MuMu 实例的运行状态，请先手动打开该实例再试": "Could not determine whether the MuMu instance is running. Start it manually and try again.",
   "请选择源模拟器和实例": "Select a source emulator and instance",
   "厂商方案查找超出文件大小或数量限制": "Vendor profile search exceeded the file size or count limit",
   "厂商方案路径含链接或非常规文件": "The vendor profile path contains a link or a special file",

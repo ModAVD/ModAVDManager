@@ -5,12 +5,15 @@ import (
 	"context"
 	_ "embed"
 	"encoding/base64"
+	"io"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"modavd/internal/apk"
 	"modavd/internal/gamesource"
+	"modavd/internal/i18n"
 )
 
 // BrowseSourceApps enriches only the dialog. CLI output and the original browse
@@ -63,16 +66,26 @@ func browseAppNames(ctx context.Context, d importDevice, pkgs []string) (map[str
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if d.offline != nil || len(pkgs) == 0 {
+	if len(pkgs) == 0 {
 		return nil, nil
 	}
 	lookup, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	known := make(map[string]string, len(pkgs))
+	if d.offline != nil {
+		lang, _, _ := strings.Cut(i18n.Current(), "-")
+		for _, pkg := range pkgs {
+			if lookup.Err() != nil {
+				break
+			}
+			known[pkg] = cleanLabel(pkg, d.offline.appLabel(lookup, pkg, lang))
+		}
+		return known, ctx.Err()
+	}
 	out, err := d.shell(lookup, labelCommand())
 	if err != nil {
 		return nil, ctx.Err()
 	} // canceled dialog vs optional lookup failed
-	known := make(map[string]string, len(pkgs))
 	for _, pkg := range pkgs {
 		known[pkg] = ""
 	}
@@ -82,21 +95,65 @@ func browseAppNames(ctx context.Context, d importDevice, pkgs []string) (map[str
 			continue
 		}
 		raw, err := base64.StdEncoding.DecodeString(value)
-		if err != nil || !utf8.Valid(raw) {
+		if err != nil {
 			continue
 		}
-		name := strings.TrimSpace(strings.Map(func(r rune) rune {
-			if unicode.IsSpace(r) {
-				return ' '
-			}
-			if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
-				return -1
-			}
-			return r
-		}, string(raw)))
-		if name != "" && name != pkg {
+		if name := cleanLabel(pkg, string(raw)); name != "" {
 			known[pkg] = name
 		}
 	}
 	return known, ctx.Err()
+}
+
+// The disk stays open for the whole browse request, but optional label
+// reads have a shorter deadline, including while scanning the ZIP directory.
+type labelReader struct {
+	ctx context.Context
+	io.ReaderAt
+}
+
+func (r labelReader) ReadAt(p []byte, off int64) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.ReaderAt.ReadAt(p, off)
+}
+
+func (o *offlineSource) appLabel(ctx context.Context, pkg, lang string) string {
+	for _, file := range o.apps[pkg] {
+		if !strings.HasSuffix(file, "/base.apk") {
+			continue
+		}
+		f, err := o.data.Open(strings.TrimPrefix(file, "/data/"))
+		if err != nil {
+			return ""
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		r, ok := f.(io.ReaderAt)
+		if err != nil || !ok || !st.Mode().IsRegular() {
+			return ""
+		}
+		return apk.ReadLabel(labelReader{ctx, r}, st.Size(), pkg, lang)
+	}
+	return ""
+}
+
+func cleanLabel(pkg, raw string) string {
+	if len(raw) > 3072 || !utf8.ValidString(raw) {
+		return ""
+	}
+	name := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return ' '
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		return r
+	}, raw))
+	if name == pkg {
+		return ""
+	}
+	return name
 }
