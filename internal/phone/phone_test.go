@@ -1730,6 +1730,8 @@ func TestTheLogSaysNoSecrets(t *testing.T) {
 	h.want(200, "", "POST", "/r/instances/0/input", `{"type":"text","text":"my password"}`)
 	h.want(202, "", "POST", "/r/instances/0/start", "")
 	f.phone("203.0.113.9").send("GET", "/", "")
+	// The connection is closed before the line is written.
+	eventually(t, "the refused connection is in the log", func() bool { return strings.Contains(f.logged(), "拒绝了不是从同一网络来的连接") })
 	id := f.s.View().Devices[0].ID
 	f.s.Remove(id)
 	log := f.logged()
