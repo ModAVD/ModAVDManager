@@ -26,11 +26,12 @@ func CheckCompactRecovery(tmp string) error {
 
 func preserveCompactCopy(tmp string, cause error) error {
 	e := errs.As(cause).WithAdvice(compactRecoveryAdvice).WithOutput(tmp)
-	f, err := os.OpenFile(tmp+".keep", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err == nil {
-		err = f.Close()
+	marker := tmp + ".keep"
+	_, err := os.Lstat(marker)
+	if os.IsNotExist(err) {
+		err = WriteRecoveryRecord(marker, CompactImageChanged)
 	}
-	if err != nil && !os.IsExist(err) {
+	if err != nil {
 		e.WithAdvice("无法标记需要保留的副本，请勿开机或重试整理。请先备份整个实例目录").WithOutput(err.Error())
 	}
 	return e

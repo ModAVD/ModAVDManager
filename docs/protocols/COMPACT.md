@@ -65,8 +65,9 @@ the original intact.
 Transient Windows sharing errors use the same bounded, cancellable retry as
 other file replacements. If the two files cannot be verified after a failure,
 compact returns `compact_image_changed` as the error reason and keeps the copy.
-The adjacent `.cmp.keep` marker prevents cleanup, startup and cloning pending
-[manual verification](../en/cli.md#disk-management). The marker does not certify
+ModAVD flushes the recovery record before publishing it as `.cmp.keep` with
+a write-through rename. The marker blocks cleanup, startup, cloning and export
+pending [manual verification](../en/cli.md#disk-management). The marker does not certify
 that either image contains a healthy Android file system.
 CLI and GUI distinguish growth from savings; the GUI job offers cancellation
 during a long compact.

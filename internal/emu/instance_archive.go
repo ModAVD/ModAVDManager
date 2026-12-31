@@ -151,6 +151,9 @@ func (m *Manager) ExportInstance(ctx context.Context, i int, file string, progre
 		if !disk.TrustedNextGrowthDir(in.Dir, avd.Dir(m.Root, i)) {
 			return nil, empty, errs.New(errs.PrecheckFailed, "实例目录不是普通目录")
 		}
+		if e = disk.CheckCompactRecovery(disk.CompactTempPath(in, spec)); e != nil {
+			return nil, empty, e
+		}
 		for _, name := range []string{spec.DataDiskBacking(), spec.DataDiskOverlay(), "encryptionkey.img.qcow2"} {
 			p := filepath.Join(in.Dir, name)
 			st, e := os.Lstat(p)
