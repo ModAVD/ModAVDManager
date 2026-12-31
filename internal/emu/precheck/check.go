@@ -662,7 +662,7 @@ type EmulatorFacts struct {
 // sdk\emulator exactly as before, the new engine its own directory and marker.
 func (c *Checker) EmulatorFactsFor(k engine.Kind) EmulatorFacts {
 	if k.Runtime().Setup == engine.SetupStock {
-		return EmulatorFacts{Next: true, Present: c.Root.StockPreviewReady(), Version: c.Root.EmulatorVersionFor(root.NextEngineName)}
+		return EmulatorFacts{Next: true, Present: c.Root.NextProgramReady(), Version: c.Root.EmulatorVersionFor(root.NextEngineName)}
 	}
 	if k.Runtime().Launch == engine.LaunchPackage {
 		f := EmulatorFacts{
@@ -1041,7 +1041,7 @@ func (c *Checker) checkAcceleration(ctx context.Context, useCache bool, k engine
 	spec, _ := engine.For(k)
 	exe := c.AccelCheckExe(spec)
 	if spec.Process == engine.DarwinNextProcess {
-		if !c.Root.StockPreviewReady() {
+		if !c.Root.NextProgramReady() {
 			return AccelResult{}, errors.New(root.MacOSNextProgramAdvice)
 		}
 		if err := c.Root.PrepareNextHome(); err != nil {

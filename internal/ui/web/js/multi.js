@@ -236,7 +236,7 @@ function boot(bare) {
   const list = looks();
   // the bridge that has to be put back asks a question first; that is not for several at once
   const go = list.filter(({ s, inst }) => s.power.act === 'start' && !s.power.off && !(inst.bridge_recovery && !inst.bridge_retry));
-  for (const { i } of go) void A.start(i, bare);
+  for (const { i } of go) void A.start(i, bare ? { headless: true } : {});
   const rest = list.filter((x) => !go.includes(x));
   const same = rest.every(({ v }) => v.key === 'online' && !v.held);
   if (go.length) return leave(go.length, rest.length, same ? T.multi.onSame : T.multi.onSkip, bare ? 'monitorOff' : 'power');

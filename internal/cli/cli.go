@@ -20,7 +20,7 @@
 //	clone <i> [--title T]                                 emu.CloneResult {source,instance,copied_bytes}
 //	export <i> <file.modavd>                               emu.InstanceArchiveResult {path,instance}
 //	import <file.modavd> [--title T]                       emu.InstanceArchiveResult {path,instance}
-//	start <i> --window --launch PKG[/ACTIVITY] [--wait]  emu.StartResult with game window and optional session outcome (play is an alias)
+//	start <i> --window --launch PKG[/ACTIVITY] [--wait]  emu.StartResult with game window and optional session outcome
 //	start <i> [--window|--headless] [--timeout 300] [--launch PKG[/ACTIVITY]]   emu.StartResult (running the other way
 //	                                                      than asked: busy; with --launch the result has "app", and a
 //	                                                      failure to open the app is the exit code of its error:
@@ -176,6 +176,7 @@ type manager interface {
 	EndSourceBrowse(context.Context, gamesource.Source)
 	ImportGames(context.Context, int, gamesource.Source, []emu.ImportGame, func(emu.Progress)) ([]emu.GameImportResult, error)
 	List(ctx context.Context) (*emu.ListResult, error)
+	FrameSource() *emu.FrameSource
 	DeviceOptions(ctx context.Context, i int) (*emu.DeviceOptions, error)
 	Info(ctx context.Context, i int) (*emu.InstanceInfo, error)
 	Regional(ctx context.Context, i int) (*emu.RegionalResult, error)
@@ -297,6 +298,8 @@ func writerIsTerminal(w io.Writer) bool {
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
+		case emu.IMERelayArg:
+			return emu.RunIMERelay()
 		case emu.SaveUserOrientationArg:
 			return emu.RunSaveUserOrientation(args[1:], stderr)
 		case host.SpawnHelperArg:

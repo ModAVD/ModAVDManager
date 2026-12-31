@@ -10,6 +10,8 @@ import (
 	"modavd/internal/root"
 )
 
+func (*Manager) FrameSource() *FrameSource { return nil }
+
 type nextDisplay struct{}
 
 func configuredNextDisplay() *nextDisplay { return nil }

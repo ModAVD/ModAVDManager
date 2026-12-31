@@ -205,6 +205,10 @@ func (p hostImePlan) commands() []string {
 // meets minVersion (zero on classic). Failures are warnings. onInstall is called just before the package is
 // installed or replaced (the one step of a take-over that is real work: status then waits for it, see emuboot.go).
 func Run(log *logx.Logger, i int, apkPath string, apkVersion, minVersion int64, apkSHA string, g IO, onInstall ...func()) bool {
+	return run(log, i, apkPath, apkVersion, minVersion, apkSHA, g, true, onInstall...)
+}
+
+func run(log *logx.Logger, i int, apkPath string, apkVersion, minVersion int64, apkSHA string, g IO, replaceSigner bool, onInstall ...func()) bool {
 	started := time.Now()
 	out := g.Shell(ProbeCommand, 0).Out
 	probe, ok := parseHostImeProbe(out)
@@ -234,6 +238,10 @@ func Run(log *logx.Logger, i int, apkPath string, apkVersion, minVersion int64, 
 		}
 		res := g.ADB(installTimeout, "install", "-r", apkPath)
 		signerChanged := strings.Contains(res.Out, "INSTALL_FAILED_UPDATE_INCOMPATIBLE")
+		if signerChanged && !replaceSigner {
+			// A local Mac build must never uninstall an existing signed IME.
+			return false
+		}
 		if signerChanged {
 			// the uninstall takes the default away from it: drop the marker first, so the next boot puts it back
 			// even when the install below fails

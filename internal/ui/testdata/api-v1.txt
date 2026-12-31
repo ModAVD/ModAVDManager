@@ -298,6 +298,11 @@ Info.host_gpu_supported? bool
 Info.install_new_package? bool
 Info.live_screenshots bool
 Info.live_touch? bool
+Info.modavd_extras.api_version number
+Info.modavd_extras.lib string
+Info.modavd_extras.producer_path string
+Info.modavd_extras.sha256 string
+Info.modavd_extras? object
 Info.protocol number
 Info.root RootInfo
 Info.version string

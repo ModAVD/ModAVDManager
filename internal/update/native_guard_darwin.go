@@ -69,12 +69,13 @@ func (u *Updater) nativeProcessesUsing(programs bool) ([]processUse, error) {
 	}
 	key := func(p string) string { return strings.ToLower(realOrSame(p)) }
 	var prefixes []string
-	for _, p := range []string{u.l.emulator(), u.nativeBackup("sdk/emulator")} {
+	for _, p := range []string{u.l.emulator(), u.nativeBackup(nativeClassic), u.l.at(nativeNext), u.nativeBackup(nativeNext)} {
 		prefixes = append(prefixes, key(p)+string(filepath.Separator))
 	}
 	if programs {
-		for _, p := range []string{"ModAVD.app", "tools"} {
+		for _, p := range []string{"ModAVD.app", "tools", nativeDisplay, "extras"} {
 			prefixes = append(prefixes, key(u.l.at(p))+string(filepath.Separator))
+			prefixes = append(prefixes, key(u.nativeBackup(p))+string(filepath.Separator))
 		}
 	}
 	var uses []processUse
@@ -85,7 +86,7 @@ func (u *Updater) nativeProcessesUsing(programs bool) ([]processUse, error) {
 		image, err := p.ImagePath()
 		if err != nil {
 			name := strings.ToLower(p.Name)
-			if p.Alive() && (strings.HasPrefix(name, "qemu-system") || strings.HasPrefix(name, "emulator") || strings.HasPrefix(name, "netsimd") || programs && strings.HasPrefix(name, "modavd")) {
+			if p.Alive() && (strings.HasPrefix(name, "qemu-system") || strings.HasPrefix(name, "emulator") || strings.HasPrefix(name, "netsimd") || programs && (strings.HasPrefix(name, "modavd") || strings.HasPrefix(name, "nextdisplay"))) {
 				uses = append(uses, processUse{PID: p.PID, Name: p.Name, Unknown: true})
 			}
 			continue
@@ -146,4 +147,25 @@ func (u *Updater) lockNativeSwap(verb string) (func(), error) {
 		return nil, err
 	}
 	return release, nil
+}
+
+// Check before staging and under the swap lock. During recovery an engine
+// may be temporarily absent after moving the old unit into its backup.
+func (u *Updater) checkNativeProfile(m *nativeManifest) error {
+	next := m.unit(nativeNext) != ""
+	if next != lexists(u.l.at(nativeNext)) {
+		return badUpdateArchive("更新包缺少必需组件或包含无效组件").WithOutput("macOS engine layout mismatch")
+	}
+	if next {
+		for _, unit := range []string{nativeClassic, nativeNext} {
+			st, err := os.Lstat(u.l.at(unit))
+			if err != nil || !st.IsDir() {
+				return badUpdateArchive("更新包缺少必需的模拟器文件")
+			}
+		}
+		if st, err := os.Lstat(u.l.at("sdk/emulator/qemu-img")); err != nil || !st.Mode().IsRegular() || st.Mode()&0o100 == 0 {
+			return badUpdateArchive("更新包缺少必需的模拟器文件")
+		}
+	}
+	return nil
 }

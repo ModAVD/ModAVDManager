@@ -20,7 +20,7 @@ func TestMacNextArgs(t *testing.T) {
 		if err != nil || !slices.Equal(got, want) {
 			t.Fatalf("sound %v: %q, %v", sound, got, err)
 		}
-		for _, flag := range []string{"-no-qt", "-share-vid", "-qemu", "-ramdisk", "-show-kernel", "-grpc-use-jwt"} {
+		for _, flag := range []string{"-no-qt", "-share-vid", "-qemu", "-ramdisk", "-show-kernel", "-grpc-use-jwt", "VulkanBatchedDescriptorSetUpdate"} {
 			if slices.Contains(got, flag) {
 				t.Errorf("unexpected switch %s", flag)
 			}
@@ -53,5 +53,13 @@ func TestNextProcessArgumentsStaySeparate(t *testing.T) {
 			slices.Contains(args, "-no-qt") != (p == engine.LinuxNextProcess) || slices.Contains(args, "-qemu") != (p == engine.WindowsNextProcess) {
 			t.Fatalf("process %v: %q, %v", p, args, err)
 		}
+	}
+}
+
+func TestMacNextVerifiedSharedVideo(t *testing.T) {
+	got, err := nextArgsFor(engine.DarwinNextProcess, "mas_1", 21210, 4096, ArgsOptions{GPUMode: "host", NextPlay: true, Headless: true, DarwinSharedVideo: true})
+	if err != nil || !slices.Contains(got, "-share-vid") || !slices.Contains(got, "-grpc-use-token") ||
+		!strings.Contains(strings.Join(got, " "), "-feature VulkanBatchedDescriptorSetUpdate") {
+		t.Fatalf("%v %v", got, err)
 	}
 }

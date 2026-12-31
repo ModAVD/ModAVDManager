@@ -129,3 +129,35 @@ func TestTCPStaleProcess(t *testing.T) {
 		t.Fatal("unowned PCB must block adoption", pid, up, err)
 	}
 }
+
+func TestAcceptedLoopbackIsConnectionSpecific(t *testing.T) {
+	server, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	client, err := net.Dial("tcp4", server.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	socket, err := server.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	p, ok := FindProcess(uint32(os.Getpid()))
+	if !ok {
+		t.Fatal("self")
+	}
+	port := server.Addr().(*net.TCPAddr).Port
+	peer := client.LocalAddr().(*net.TCPAddr).Port
+	if !AcceptedLoopback(p.PID, p.Created, port, peer) || AcceptedLoopback(p.PID, p.Created+1, port, peer) ||
+		AcceptedLoopback(p.PID, p.Created, port, port) || AcceptedLoopback(p.PID, p.Created, port, 0) {
+		t.Fatal("wrong endpoint identity")
+	}
+	socket.Close()
+	if AcceptedLoopback(p.PID, p.Created, port, peer) {
+		t.Fatal("accepted a listener after close")
+	}
+}

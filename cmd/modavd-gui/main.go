@@ -67,6 +67,8 @@ func main() {
 	// Main).
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case emu.IMERelayArg:
+			os.Exit(emu.RunIMERelay())
 		case emu.SaveUserOrientationArg:
 			os.Exit(emu.RunSaveUserOrientation(os.Args[2:], os.Stderr))
 		case host.SpawnHelperArg:

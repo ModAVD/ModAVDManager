@@ -208,13 +208,13 @@ func (u *Updater) notUpdatable() string {
 		return "这个根目录在 mas-avd.json 里设了 sdkRoot（开发用的本地 SDK），不更新"
 	}
 	// Either engine's launcher: the classic one, or the new engine's under engine-next (ENGINE-DESIGN §7.2). The
-	// engine package says where each is; the new engine is Windows-only, so a host that cannot run it must not
+	// engine package says where each is. A host that cannot run it must not
 	// accept its launcher as the root's emulator.
 	next, nextOK := engine.For(engine.Next)
 	platform := root.CurrentPlatform()
 	classic := filepath.Join(u.l.emulator(), platform.Emulator)
 	// A root whose package lists a launcher that is gone (an antivirus quarantined it) needs the update to get it back.
-	if !isFile(classic) && !(nextOK && isFile(filepath.Join(u.l.emulator(), next.Dir, next.Launcher))) &&
+	if !isFile(classic) && !(nextOK && isFile(filepath.Join(u.Root.EngineEmulatorDir(), next.Launcher))) &&
 		!(platform.Windows() && u.Root.PackageListsEmulator()) {
 		return `这个根目录里没有 sdk\emulator，请先放好 ModAVD`
 	}
@@ -243,7 +243,7 @@ func (u *Updater) status() *Status {
 		_, st.EngineDamaged = damagedVersion(u.Root)
 	}
 	kind := root.ClassicEngineName
-	if u.Root.NextOnlyPackage() {
+	if u.Root.NextOnlyPackage() || u.Root.DarwinSharedVideo() {
 		kind = root.NextEngineName
 	}
 	if b, ok := u.Root.EmulatorBuildFor(kind); ok {

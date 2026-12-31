@@ -114,5 +114,12 @@ func (s Service) SetupAPK(ctx context.Context, i int, apkPath string, minVersion
 	if s.OnInstall != nil {
 		onInstall = append(onInstall, s.OnInstall)
 	}
-	return Run(s.Log, i, apkPath, man.VersionCode, minVersion, FileSHA256(apkPath), g, onInstall...)
+	hash := FileSHA256(apkPath)
+	if minVersion > 0 && root.NativeDarwin {
+		if hash == "" || hash != DarwinIMESHA256 {
+			return false
+		}
+		return run(s.Log, i, apkPath, man.VersionCode, minVersion, hash, g, false, onInstall...)
+	}
+	return Run(s.Log, i, apkPath, man.VersionCode, minVersion, hash, g, onInstall...)
 }

@@ -25,6 +25,12 @@ The ZIP root must contain `modavd-update-manifest.json` directly, with no extra 
 }
 ```
 
+### Next layout
+
+A Next transaction requires `sdk/engine-next`, `ModAVD.app`, `tools`, `NextDisplay.app` and `modavd-manifest.json`. Its runtime profile is `custom-next`. Its non-legacy engine build must match the stamped marker and cannot exceed the package version. The updater verifies the launcher's shared-video and build markers, the four program digests, ARM64 binaries, the hypervisor entitlement on `bin/qemu-system-aarch64` and each signing role. The optional `extras` unit must include the signed `org.modavd.extras` library. Install and recovery reject mixed profiles. Keep SDK tools, images and user files outside the transaction. A trusted local registration must be renewed when the paired signatures change.
+
+### Classic layout and common checks
+
 The example only shows the structure; it is not a complete file list you could install. Apart from the transport manifest itself, every non-directory entry in the package must appear in the manifest exactly once. A regular file's digest is computed from its content bytes; a symbolic link's digest is computed from the raw UTF-8 bytes of its target string. Modes are decimal Unix permission bits, for example 493 for octal 0755. Regular files must have no group-write, other-write or special permission bits. For symbolic links, omit the mode from the manifest or set it to zero. Staging and recovery enforce the same rules, so older archives that violate them must be repackaged. Only regular files and symbolic links are accepted; directories follow from the entry paths. The optional field `xattrs` maps the supported `com.apple.cs.*` signature extended attributes to the base64 encoding of their values; when the signature uses these attributes, packaging must keep them. Quarantine attributes and unrelated extended attributes are not copied.
 
 The four update units above are all required; the other allowed unit names are listed explicitly in `nativeAllowedUnits`. Guest data, root folder settings, platform-tools and system-images can never be update units. Paths must be normalized ASCII paths with no case ambiguity. A symbolic link must resolve entirely inside its own unit, with no dangling target, no loop and no path through a regular file. The ZIP contents must match the manifest entries in type, mode, size, digest and link target.

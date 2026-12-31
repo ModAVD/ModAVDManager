@@ -9,6 +9,7 @@ import (
 	"debug/macho"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -27,6 +28,9 @@ import (
 
 const nativeFormat = "modavd-macos-update-v1"
 const nativeManifestName = "modavd-update-manifest.json"
+const nativeNext = "sdk/engine-next"
+const nativeClassic = "sdk/emulator"
+const nativeDisplay = "NextDisplay.app"
 
 type nativeFile struct {
 	Type   string            `json:"type"`
@@ -47,7 +51,8 @@ type nativeManifest struct {
 }
 
 var nativeAllowedUnits = map[string]bool{
-	"sdk/emulator": true, "ModAVD.app": true, "tools": true,
+	nativeClassic: true, nativeNext: true, nativeDisplay: true, "extras": true,
+	"ModAVD.app": true, "tools": true,
 	"components": true, "licenses": true, "provenance": true,
 	"modavd-manifest.json": true, "PACKAGE-MANIFEST.json": true,
 	"BUILD-RECEIPT.json": true, "README.md": true, "README.zh-CN.txt": true,
@@ -56,7 +61,35 @@ var nativeAllowedUnits = map[string]bool{
 }
 
 func nativeDirectoryUnit(p string) bool {
-	return p == "sdk/emulator" || p == "ModAVD.app" || p == "tools" || p == "components" || p == "licenses" || p == "provenance"
+	switch p {
+	case nativeClassic, nativeNext, nativeDisplay, "extras", "ModAVD.app", "tools", "components", "licenses", "provenance":
+		return true
+	}
+	return false
+}
+
+// The SDK emulator is a separately sealed dependency of Next. Its unit
+// must never be replaced by a Next update, even during crash recovery.
+func missingNativeUnit(units map[string]bool) string {
+	required := []string{"ModAVD.app", "tools", manifestName}
+	if units[nativeNext] {
+		required = append(required, nativeDisplay)
+	} else {
+		required = append(required, nativeClassic)
+	}
+	for _, name := range required {
+		if !units[name] {
+			return name
+		}
+	}
+	return ""
+}
+
+func mixedNativeProfile(units map[string]bool) bool {
+	if units[nativeNext] {
+		return units[nativeClassic] || units["components"]
+	}
+	return units[nativeDisplay] || units["extras"]
 }
 
 func nativeCleanPath(p string) bool {
@@ -95,10 +128,11 @@ func validateNativeManifest(m *nativeManifest) (Version, error) {
 		}
 		units[u] = true
 	}
-	for _, u := range []string{"sdk/emulator", "ModAVD.app", "tools", manifestName} {
-		if !units[u] {
-			return Version{}, badUpdateArchive("更新包缺少必需组件或包含无效组件").WithOutput(fmt.Sprintf("更新缺少单元: %s", u))
-		}
+	if unit := missingNativeUnit(units); unit != "" {
+		return Version{}, badUpdateArchive("更新包缺少必需组件或包含无效组件").WithOutput(fmt.Sprintf("更新缺少单元: %s", unit))
+	}
+	if mixedNativeProfile(units) {
+		return Version{}, badUpdateArchive("更新包缺少必需组件或包含无效组件")
 	}
 	graph := map[string]string{}
 	fold := map[string]string{}
@@ -542,11 +576,35 @@ func verifyDarwinPackageAt(m *nativeManifest, target Version, at func(string) st
 	return verifyDarwinPackageAtContext(context.Background(), m, target, at)
 }
 
+func checkDarwinNext(m *nativeManifest, target Version, at func(string) string) error {
+	invalid := badUpdateArchive("更新包缺少必需的模拟器文件")
+	b, err := nativeReadFile(at(manifestName), 16<<20)
+	var meta struct {
+		Platform string        `json:"platform"`
+		Profile  string        `json:"profile"`
+		Build    root.EmuBuild `json:"build"`
+	}
+	if err != nil || json.Unmarshal(b, &meta) != nil || meta.Platform != m.Platform || meta.Profile != "custom-next" ||
+		meta.Build != m.Build || m.Build.Legacy || m.Build.Compare(root.EmuBuild{Major: target.Major, Minor: target.Minor, Patch: target.Patch}) > 0 {
+		return invalid.WithOutput("macOS Next package identity mismatch")
+	}
+	marker, ok := root.DarwinNextMarker(at(nativeNext))
+	if !ok || marker.Version != m.Build.String() {
+		return invalid.WithOutput("macOS Next engine marker mismatch")
+	}
+	return nil
+}
+
 func verifyDarwinPackageAtContext(ctx context.Context, m *nativeManifest, target Version, at func(string) string) error {
 	if err := verifyNativeTreeAt(ctx, m, at); err != nil {
 		return err
 	}
-	if err := checkEmulator(at("sdk/emulator"), m.Build, target); err != nil {
+	next := m.unit(nativeNext) != ""
+	if next {
+		if err := checkDarwinNext(m, target, at); err != nil {
+			return err
+		}
+	} else if err := checkEmulator(at(nativeClassic), m.Build, target); err != nil {
 		return err
 	}
 	// Staging and recovery both hash the full tree before starting the
@@ -557,6 +615,13 @@ func verifyDarwinPackageAtContext(ctx context.Context, m *nativeManifest, target
 	dir := "sdk/emulator/qemu/" + platform.QemuDir + "/"
 	windowed, headless := dir+platform.QEMU, dir+platform.QEMUHeadless
 	required := append(managerPaths(), "sdk/emulator/"+platform.Emulator, windowed, headless)
+	bundles := []string{"ModAVD.app", nativeClassic}
+	if next {
+		windowed, headless = nativeNext+"/"+root.DarwinNextQEMU, ""
+		required = append(managerPaths(), nativeNext+"/emulator", nativeNext+"/emulator-check", windowed,
+			nativeDisplay+"/Contents/MacOS/NextDisplay")
+		bundles[1] = nativeDisplay
+	}
 	machos := map[string]bool{}
 	for p, s := range m.Files {
 		if ctx.Err() != nil {
@@ -592,7 +657,29 @@ func verifyDarwinPackageAtContext(ctx context.Context, m *nativeManifest, target
 	if err != nil || strings.TrimSpace(string(out)) != "ModAVD" {
 		return badUpdateArchive("更新包未正确指定要启动的应用").WithOutput("应用包 CFBundleExecutable 不正确")
 	}
-	for _, p := range []string{"ModAVD.app", "sdk/emulator"} {
+	if next {
+		roles := map[string]string{
+			"ModAVD.app": macos.ManagerIdentifier, nativeDisplay: macos.DisplayIdentifier,
+			"tools/modavd": macos.CLIIdentifier, "tools/modavd-manager": macos.ManagerCLIIdentifier,
+		}
+		if m.unit("extras") != "" {
+			const dylib = "extras/libmodavd_extras.dylib"
+			if !machos[dylib] || m.Files[dylib].Mode&0o100 == 0 {
+				return badUpdateArchive("更新包缺少适用于 Apple 芯片的程序")
+			}
+			roles[dylib] = "org.modavd.extras"
+		}
+		for name, role := range roles {
+			if _, err := nativeCommandOutput(ctx, "/usr/bin/codesign", "--verify", "--strict", "-R=identifier \""+role+"\"", at(name)); err != nil {
+				return badUpdateArchive("更新包中的程序未通过签名校验").WithOutput(name)
+			}
+		}
+		out, err := nativeCommandOutput(ctx, "/usr/libexec/PlistBuddy", "-c", "Print :CFBundleExecutable", at(nativeDisplay+"/Contents/Info.plist"))
+		if err != nil || strings.TrimSpace(string(out)) != "NextDisplay" {
+			return badUpdateArchive("更新包未正确指定要启动的应用")
+		}
+	}
+	for _, p := range bundles {
 		out, err := nativeCommandOutput(ctx, "/usr/bin/codesign", "--verify", "--deep", "--strict", at(p))
 		if err != nil {
 			return badUpdateArchive("更新包中的程序未通过签名校验").WithOutput(fmt.Sprintf("签名完整性核对失败 %s: %s", p, strings.TrimSpace(string(out))))

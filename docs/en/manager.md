@@ -142,7 +142,7 @@ Use `ModAVD.exe` on Windows, `ModAVD` on macOS, or `modavd-gui` on Linux.
 | `--no-tray` | Windows | Show no tray icon and register no boss keys. The manager exits 60 seconds after the last page was closed, once running jobs are done. For third-party front ends with their own tray icon. |
 | `--dev` | All | Expose the mock backend under `/dev/` for UI styling. |
 | `--start <index>` | All | Start instance `index` with a window once ready (useful for desktop shortcuts). |
-| `--launch <pkg[/Activity]>` | All | Used with `--start` to open an app once the instance is ready. |
+| `--launch <pkg[/Activity]>` | All | Used with `--start` to open an app once the instance is ready. On macOS and Linux with game session support, the emulator window must be ready before the app opens. |
 | `--chrome-window` | macOS (arm64) | Open a separate Chrome app window, falling back to the default browser. |
 | `--browser` | Linux x64 | Open in the default browser instead of FlutterUI, also when the manager reopens after an update. |
 

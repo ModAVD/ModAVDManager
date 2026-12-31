@@ -53,8 +53,16 @@ type displayReply struct {
 type DisplayOffer struct {
 	QEMU       Process
 	Heartbeat  *os.File
+	IME        *os.File
 	Credential func() (int, []byte, error)
 	Sent       bool // true once the complete offer was sent, even when the reply was lost
+}
+
+func (o *DisplayOffer) CloseStreams() {
+	o.Heartbeat.Close()
+	if o.IME != nil {
+		o.IME.Close()
+	}
 }
 
 func DisplayID() string {
@@ -169,6 +177,11 @@ func sendOffer(c *net.UnixConn, r displayRequest, offer *DisplayOffer, verify fu
 	packet = strconv.AppendUint(packet, offer.QEMU.Created, 10)
 	packet = append(packet, `,"grpc_port":`...)
 	packet = strconv.AppendInt(packet, int64(port), 10)
+	fds := []int{int(offer.Heartbeat.Fd())}
+	if offer.IME != nil {
+		fds = append(fds, int(offer.IME.Fd()))
+		packet = append(packet, `,"ime_stream":"commit-v1"`...)
+	}
 	packet = append(packet, `,"grpc_token":"`...)
 	packet = append(packet, secret...)
 	packet = append(packet, '"', '}')
@@ -177,7 +190,7 @@ func sendOffer(c *net.UnixConn, r displayRequest, offer *DisplayOffer, verify fu
 		return ErrDisplayPeer
 	}
 	binary.BigEndian.PutUint32(packet, uint32(len(packet)-4))
-	rights := unix.UnixRights(int(offer.Heartbeat.Fd()))
+	rights := unix.UnixRights(fds...)
 	n, oob, err := c.WriteMsgUnix(packet, rights, nil)
 	if n == len(packet) && oob == len(rights) {
 		offer.Sent = true

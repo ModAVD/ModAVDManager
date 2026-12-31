@@ -107,7 +107,7 @@ static int modavd_tcp_table(struct modavd_tcp_listener **out, size_t *count) {
 
 // A descriptor can also reveal a listener omitted from the PCB snapshot.
 // Missing descriptors never remove an entry from that snapshot.
-static int modavd_tcp_process(int pid, struct modavd_tcp_listener **out, size_t *count) {
+static int modavd_tcp_process(int pid, int peer, struct modavd_tcp_listener **out, size_t *count) {
     *out = NULL;
     *count = 0;
     for (int attempt = 0; attempt < 4; attempt++) {
@@ -146,9 +146,12 @@ static int modavd_tcp_process(int pid, struct modavd_tcp_listener **out, size_t 
             if (info.psi.soi_kind != SOCKINFO_TCP || info.psi.soi_type != SOCK_STREAM ||
                 info.psi.soi_protocol != IPPROTO_TCP ||
                 (info.psi.soi_family != AF_INET && info.psi.soi_family != AF_INET6) ||
-                info.psi.soi_proto.pri_tcp.tcpsi_state != TSI_S_LISTEN)
+                info.psi.soi_proto.pri_tcp.tcpsi_state != (peer ? TSI_S_ESTABLISHED : TSI_S_LISTEN))
                 continue;
             struct in_sockinfo *in = &info.psi.soi_proto.pri_tcp.tcpsi_ini;
+            if (peer && (info.psi.soi_family != AF_INET || ntohs(in->insi_fport) != peer ||
+                in->insi_laddr.ina_46.i46a_addr4.s_addr != htonl(INADDR_LOOPBACK) ||
+                in->insi_faddr.ina_46.i46a_addr4.s_addr != htonl(INADDR_LOOPBACK))) continue;
             if (in->insi_lport == 0) continue;
             rows[used++] = (struct modavd_tcp_listener){
                 info.psi.soi_so, in->insi_gencnt, ntohs((uint16_t)in->insi_lport)
@@ -216,9 +219,29 @@ func stableTCPTable(read func() ([]darwinTCPListener, error)) ([]darwinTCPListen
 // A process may disappear or deny access. Such descriptors cannot augment
 // the PCB view, but never discard a listener already seen in that view.
 func visitTCPDescriptors(pid uint32, visit func(darwinTCPListener)) error {
+	return visitTCPSockets(pid, 0, visit)
+}
+
+// AcceptedLoopback verifies the actual established server endpoint before
+// sending the isolated home credential. A listening socket alone is insufficient.
+func AcceptedLoopback(pid uint32, created uint64, port, peer int) bool {
+	if peer < 1 || peer > 65535 || port < 1 || port > 65535 || created == 0 {
+		return false
+	}
+	p, ok := FindProcess(pid)
+	if !ok || p.Created != created {
+		return false
+	}
+	found := false
+	err := visitTCPSockets(pid, peer, func(row darwinTCPListener) { found = found || row.port == port })
+	p, ok = FindProcess(pid)
+	return err == nil && found && ok && p.Created == created
+}
+
+func visitTCPSockets(pid uint32, peer int, visit func(darwinTCPListener)) error {
 	var found *C.struct_modavd_tcp_listener
 	var count C.size_t
-	if code := C.modavd_tcp_process(C.int(pid), &found, &count); code != 0 {
+	if code := C.modavd_tcp_process(C.int(pid), C.int(peer), &found, &count); code != 0 {
 		if code == C.ENOMEM {
 			return errs.Wrap(errs.Internal, syscall.ENOMEM, "无法读取程序正在使用的网络端口").WithOutput(fmt.Sprintf("读不到进程 %d 的 TCP 监听端口: %v", pid, syscall.ENOMEM))
 		}

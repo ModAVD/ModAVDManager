@@ -203,10 +203,21 @@ func (r *Root) nextOnlyManifest() (installedWindowManifest, bool) {
 // versionFromNextPackage selects the Next package version without treating
 // an ordinary manual overlay of Next onto Classic as a finished update.
 func (r *Root) versionFromNextPackage(classic EmuBuild, haveClassic, refreshIDs bool) (v PackageVersion, handled, valid bool) {
+	host := CurrentPlatform()
+	if host.AppleSilicon() {
+		o, _ := r.readPackageManifest()
+		if profile, _ := o.Get("profile").Str(); profile == "custom-next" {
+			platform, _ := o.Get("platform").Str()
+			marker, ok := DarwinNextMarker(r.EngineEmulatorDir())
+			build, valid := ParseEmuBuild(marker.Version)
+			v, matched := MatchingManifestVersion(o, build)
+			return v, true, ok && valid && matched && platform == host.PackageSuffix
+		}
+	}
 	var sdk string
 	var proof retainedProof
 	if haveClassic {
-		if !CurrentPlatform().Windows() || r.LocalSDKRoot() != "" {
+		if !host.Windows() || r.LocalSDKRoot() != "" {
 			return PackageVersion{}, false, false
 		}
 		sdk = filepath.Join(r.RuntimeSDK(), "emulator")

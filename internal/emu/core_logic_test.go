@@ -305,7 +305,7 @@ func TestEngineCapsOfEveryHost(t *testing.T) {
 		{"linux next", root.LinuxPlatform(), ":1", false, engine.Next, append([]string{"window_show", "window_detach"}, linuxNext...)},
 		{"linux next without display", root.LinuxPlatform(), "", true, engine.Next, linuxNext},
 		{"linux classic", root.LinuxPlatform(), ":1", false, engine.Classic, nil},
-		{"macos next", root.DarwinPlatform(), "", true, engine.Next, []string{"known", "boot", "resume", "window_show", "window_hide", "window_detach", "disk.info"}},
+		{"macos next", root.DarwinPlatform(), "", true, engine.Next, []string{"known", "boot", "resume", "window_show", "window_hide", "window_detach", "window_fps", "disk.info"}},
 		{"macos next without cgo", root.DarwinPlatform(), "", false, engine.Next, []string{"known", "boot", "resume", "disk.info"}},
 		{"macos classic", root.DarwinPlatform(), "", true, engine.Classic, nil},
 	} {

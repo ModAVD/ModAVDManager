@@ -12,6 +12,7 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	emudiag "modavd/internal/emu/diag"
+	"modavd/internal/emu/guestime"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostsched"
 	"modavd/internal/emu/ksu"
@@ -435,9 +436,13 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			}
 		}
 		steps, tail = nil, []func(){firstBoot, orient, refresh}
+		if inst.Engine.Runtime().Process == engine.DarwinNextProcess && m.Root.DarwinSharedVideo() {
+			if path := guestime.DarwinAPK(); path != "" {
+				tail = append(tail, func() { r.HostIME = m.hostImeService(prog).SetupAPK(ctx, i, path, guestime.NextMinVersion) })
+			}
+		}
 		if inst.Engine.Runtime().Process == engine.LinuxNextProcess {
-			// The optional settings of every completed boot, as on Windows (afterBootNextHostIme). macOS keeps the
-			// guest as it comes.
+			// The optional settings of every completed boot, as on Windows (afterBootNextHostIme).
 			adbAuth := func() { m.disableNextADBAuthExpiry(ctx, i) }
 			tail = append(tail, persistent, adbAuth, installSources)
 		}

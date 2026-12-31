@@ -130,6 +130,30 @@ func TestNextLeaseRejectsConflictingTargets(t *testing.T) {
 	}
 }
 
+func TestNextHomeResolvesOnlyTheSelectedRoot(t *testing.T) {
+	r := leaseFixture(t)
+	alias := filepath.Join(t.TempDir(), "linked workspace")
+	if err := os.Symlink(r.Dir, alias); err != nil {
+		t.Fatal(err)
+	}
+	linked, err := Resolve(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linked.Dir != r.Dir || linked.NextTemp() != r.NextTemp() || linked.NextLeasePath(0) != r.NextLeasePath(0) {
+		t.Fatalf("linked root produced different private paths: %s vs %s", linked.Dir, r.Dir)
+	}
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), alias); err != nil {
+		t.Fatal(err)
+	}
+	if linked.NextHome() != r.NextHome() || linked.PrepareNextHome() != nil {
+		t.Fatal("retargeting a link changed the running workspace")
+	}
+}
+
 func TestNextHomeIsolation(t *testing.T) {
 	r := leaseFixture(t)
 	if r.ShareDefaultAdbServer() {

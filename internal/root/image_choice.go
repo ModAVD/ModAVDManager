@@ -41,7 +41,7 @@ func (r *Root) NextEngineAvailable() bool {
 		if !p.Linux() && !darwinSDKTools(r.CoreDir()) {
 			return false
 		}
-		return r.EmulatorPresent() && OfficialEmulatorVersionSupported(r.EmulatorVersion()) && r.StockPreviewReady()
+		return r.EmulatorPresent() && OfficialEmulatorVersionSupported(r.EmulatorVersion()) && r.NextProgramReady()
 	}
 	if !CurrentPlatform().Windows() || !r.EmulatorPresentFor(NextEngineName) {
 		return false

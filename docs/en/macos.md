@@ -4,7 +4,7 @@
 
 The macOS version is in development. There is no full ModAVD package to download yet, so you assemble one yourself. It runs on Apple Silicon only, with the Android 17 new engine (`next`, `arm64-v8a`).
 
-Only the back end is shipped here: the CLI, the HTTP API, MCP and the manager page, which opens in the browser. Desktop front ends come from the community. On macOS, use [ModAVD-Mac-UI](https://github.com/ModAVD/ModAVD-Mac-UI).
+This repository provides the CLI, HTTP API, MCP and browser manager. For the Apple Silicon desktop app, see the [ModAVD-FlutterUI connection guide](https://github.com/ModAVD/ModAVD-FlutterUI/blob/main/docs/macos-flutter.en.md).
 
 ## Preparing the root folder
 
@@ -13,7 +13,7 @@ Follow [Headless Next test package](https://github.com/ModAVD/ModAVD/blob/main/d
 | Folder | Contents |
 | --- | --- |
 | `sdk/emulator/` | SDK tools 37.3.10 |
-| `sdk/engine-next/` | Launcher, acceleration check and QEMU from Android Emulator 37.1.11 (`emulators;17204250`) |
+| `sdk/engine-next/` | ModAVD Next or Android Emulator Preview 37.1.11 (`emulators;17204250`) |
 | `sdk/platform-tools/` | `adb` |
 | `sdk/system-images/` | Android 17 Google Play `arm64-v8a` system image |
 
@@ -58,7 +58,9 @@ The `modavd.toml` template of an instance lists only the switches that work on m
 
 The macOS NextDisplay window accepts at most 2400 pixels per edge and 2,592,000 pixels in total. Larger sizes such as 2560×1440 can run headless. If the window refuses to open, use `--headless` or reduce the size and cold boot. Attaching to a running instance checks the current hardware dimensions when available.
 
-The manager does not include the window program `NextDisplay.app`. Build it with the [NextDisplay instructions](https://github.com/ModAVD/ModAVD/blob/main/ports/macos/next-display/README.md) in the ModAVD repository, then bind it to the CLI. The CLI must be a native cgo build for Apple Silicon.
+The standalone Manager component ships separately from [NextDisplay](https://github.com/ModAVD/ModAVD/blob/main/ports/macos/next-display/README.md). Install a matching `NextDisplay.app` beside `ModAVD.app` and `tools/`. The controllers use `org.modavd.manager`, `org.modavd.manager-cli` and `org.modavd.cli`. Same-team Developer ID builds discover and authenticate the window automatically, including HTTP requests from FlutterUI. For a local ad-hoc installation, verify the source first and register all four signatures with `next_display.py` as described in the display guide. Repeat after moving or upgrading the programs. If signature checks time out on removable storage, install the programs internally and select external data using `--root`.
+
+To pair an individual CLI for development, use a native Apple Silicon cgo build.
 
 1. Put `NextDisplay.app` in the folder of the CLI executable or in one of its subfolders.
 2. Set the environment variable `MODAVD_NEXT_DISPLAY` to its path relative to the CLI's folder, for example `NextDisplay.app`.
@@ -102,6 +104,8 @@ Later commands need the same manifest. Once all windows are closed, delete it an
 
 ### Window commands
 
+With a matching NextDisplay build, `set <i> --show-window-fps on` shows the number of new frames presented by Metal each second. This applies when opening a new window. Use the Window menu to toggle it for the current session. A static screen can show zero.
+
 | Command | Behavior and result |
 | --- | --- |
 | `start <i> --window` | Starts the instance headlessly or adopts it, verifies the process, lease, boot ID and first heartbeat, then opens the window. An open window is only activated. On success `data.instance.window=true` and `window_pid` is the window process. |
@@ -111,11 +115,15 @@ Later commands need the same manifest. Once all windows are closed, delete it an
 | `start <i> --window --launch <package> [--wait]` | Opens the app once the window is ready. See [`start`](cli.md#start) in the CLI reference. |
 | `stop <i>` | Revokes the window's grant, then syncs and shuts down. |
 
+## Shared frames and text input
+
+Only the verified ModAVD build (`modavd-17124834`) receives `-share-vid`. Patched builds also batch Vulkan descriptor set updates to reduce synchronous waits on render threads. This takes effect on the next cold boot. The Google Preview keeps using ADB screenshots. Install the matching signed `extras/libmodavd_extras.dylib` beside the manager. For ad-hoc builds include it in the local registration. After a restart check `live_screenshots` and `live_touch` in `/api/info`. The local MaaFramework 6 export uses a private binding and reattaches on restart. Re-export after replacing the instance or moving its folder.
+
+For Chinese text, package the exact `extras/modavd-ime.apk` pinned by the manager. Choose an editable field in Android. The manager checks the input method, APK digest and guest socket ownership before forwarding text. While the standalone window is attached, use that window for typing. If a commit cannot be confirmed, check the field before typing again.
+
 ## Updates
 
-There is no full macOS package, so `modavd update check` returns `update_unavailable`.
-
-The [local update package](../macos/MACOS.en.md) contains `sdk/emulator` but cannot carry `sdk/engine-next`, so it cannot update the root folder described above yet.
+Use a [Next update ZIP](../macos/MACOS.en.md) with `sdk/engine-next`, `NextDisplay.app` and the manager. Keep the existing SDK tools in `sdk/emulator`. A Classic archive cannot update this layout. Remote checks depend on a compatible published asset. Verify and renew the local registration after an ad-hoc update changes any paired signature.
 
 In a compatible root folder, pass `--package ZIP --sha256 HEX` together when specifying a signed local full package for `update prepare` or `update install`. `ZIP` is the file path. `HEX` is the 64-character hexadecimal SHA-256 digest obtained from an independent, trusted source.
 
@@ -135,8 +143,8 @@ Each boot pins its folders, programs and ports, then records `intent`, `launchin
 The engine always starts headless. The standalone window connects after the boot:
 
 - **Signature checks**: `start --window` verifies the signature before the boot and confirms the binding again before it launches a new window. `window show` verifies once, before it launches a window or sends a command to an open one. `list` and `status` do not scan the app bundle; they check the live process, the lease and a mutual signature challenge.
-- **Folder permissions**: The selected root folder may be a symbolic link. Links below it are rejected. All five levels of `Library/Caches/TemporaryItems/avd/running`, which holds the discovery records, must belong to the current user. At startup, old 0755 folders are tightened to 0700. Folders writable by other users, links and a shared private home block the start.
+- **Folder permissions**: The selected root folder may be a symbolic link. The Manager resolves it when opening the workspace. Private files and directories in the runtime tree cannot be symbolic links. All five levels of `Library/Caches/TemporaryItems/avd/running`, which holds the discovery records, must belong to the current user. At startup, old 0755 folders are tightened to 0700. Folders writable by other users, links and a shared private home block the start.
 - **Opening a window**: The window first replies `Preparing`. The manager polls `Status` until `Ready`, saves the grant and then commits it. An expired wait returns `timeout`, and canceling returns `canceled`. A failure before the handoff clears this launch's unsent record, so you can retry at once. If a receipt is lost, the manager queries the original session and never sends the credentials again.
-- **Connection**: `window_protocol=1` uses private Unix sockets. Every connection authenticates both sides by audit token and code signature. The first handoff sends the credentials and one read-only heartbeat descriptor once. After the CLI exits, a separate `/bin/cat -u` forwards only the fixed boot ID output stream.
+- **Connection**: `window_protocol=1` uses private Unix sockets. Every connection authenticates both sides by audit token and code signature. The first handoff carries a one-time credential and a read-only heartbeat descriptor. The optional `commit-v1` stream uses a separate private socket for text and acknowledgments. After the CLI exits, a separate `/bin/cat -u` forwards only the fixed boot ID output stream.
 - **Disconnection**: Input is bound to one process and boot. The window closes when the stream ends or when no valid heartbeat arrives for 3 seconds while the host is awake. If the connection dropped during sleep, reopen the window with `window <i> show`. After a window was force-quit, reopening it or stopping the instance reclaims the sockets and input lock it left behind. While the picture reconnects, input is paused until the first new frame.
 - **Shutdown**: `stop` sends `Revoke` to the window. If this cannot be confirmed, it logs a warning and continues to sync and shut down. Afterwards it removes only the records of windows from this boot that have exited.

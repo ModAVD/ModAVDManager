@@ -251,6 +251,14 @@ type (
 	Progress       = contract.Progress
 )
 
+// FrameSource identifies verified programs. No console secrets cross the CLI or UI boundary.
+type FrameSource struct {
+	API      int    `json:"api_version"`
+	Library  string `json:"lib"`
+	SHA256   string `json:"sha256"`
+	Producer string `json:"producer_path"`
+}
+
 type ListResult struct {
 	RootInfo
 	Instances []InstanceInfo `json:"instances"` // never null

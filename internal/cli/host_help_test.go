@@ -24,7 +24,7 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 	const (
 		create     = "data-encryption language timezone"
 		set        = "data-gb language timezone diagnostics app-keepalive smart-memory-optimization next-installer frame-generation frame-multiplier super-resolution boss-key"
-		mac        = " next-translator graphics-backend show-window-fps device-profile soc-manufacturer soc-model gl-vendor gl-renderer"
+		mac        = " next-translator graphics-backend device-profile soc-manufacturer soc-model gl-vendor gl-renderer"
 		classic    = "play-store kernelsu lkm-sha256 frame-generation"
 		fetch      = " accept-license keep-downloads mirror mirror-url connect-timeout stall-timeout manifest-timeout test-free-space-mb"
 		vendorFile = "source-install source-index source-file source-hash"
@@ -39,15 +39,15 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 		hidden   []string
 		options  map[string]string // the hidden ones of the commands that stay
 	}{
-		{"windows", root.WindowsPlatform(), false, false, "", nil, map[string]string{"start": "wait", "set": "graphics-backend"}},
+		{"windows", root.WindowsPlatform(), false, false, "", nil, map[string]string{"list": "extras", "start": "wait", "set": "graphics-backend"}},
 		{"linux desktop", root.LinuxPlatform(), true, false, ":1", unix("report-config", "collect-info"),
-			map[string]string{"create": create, "set": set, "start": "no-bridge", "components": classic + fetch, "disk": "yes", "keymap": vendorFile, "update": install}},
+			map[string]string{"list": "extras", "create": create, "set": set, "start": "no-bridge", "components": classic + fetch, "disk": "yes", "keymap": vendorFile, "update": install}},
 		{"linux without a display", root.LinuxPlatform(), false, false, "", unix("report-config", "collect-info", "window"),
-			map[string]string{"create": create, "set": set, "start": "window no-bridge wait", "components": classic + fetch, "disk": "yes", "keymap": vendorFile, "update": install}},
+			map[string]string{"list": "extras", "create": create, "set": set, "start": "window no-bridge wait", "components": classic + fetch, "disk": "yes", "keymap": vendorFile, "update": install}},
 		{"macos with a window", root.DarwinPlatform(), true, true, "", unix("device-options"),
 			map[string]string{"create": create, "set": set + mac, "start": "no-bridge", "stop": "force", "components": classic, "disk": "yes", "keymap": vendorFile}},
 		{"macos without cgo", root.DarwinPlatform(), false, false, "", unix("device-options", "update", "report-config", "collect-info", "window"),
-			map[string]string{"create": create, "set": set + mac, "start": "window no-bridge wait", "stop": "force", "components": classic + fetch, "disk": "yes", "keymap": vendorFile}},
+			map[string]string{"list": "extras", "create": create, "set": set + mac + " show-window-fps", "start": "window no-bridge wait", "stop": "force", "components": classic + fetch, "disk": "yes", "keymap": vendorFile}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("DISPLAY", tc.display)
@@ -56,16 +56,17 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 				c := &h.info.Capabilities
 				c.Reports, c.ComponentsFetch, c.Update = tc.native, tc.native, tc.native
 				h.next.WindowShow, h.next.WindowDetach = tc.native, tc.native
+				h.next.WindowFPS = tc.native
 			}
 			// The Linux problem report comes and goes with its own declaration.
 			if h.info.Capabilities.Reports && tc.platform.Linux() {
 				tc.hidden = slices.DeleteFunc(tc.hidden, func(s string) bool { return s == "report-config" || s == "collect-info" })
 			}
 			for _, c := range commands {
-				if got, want := c.listed(h), !slices.Contains(tc.hidden, c.name) && c.name != "play"; got != want {
+				if got, want := c.offered(h), !slices.Contains(tc.hidden, c.name); got != want {
 					t.Errorf("%s: listed %v, want %v", c.name, got, want)
 				}
-				if !c.listed(h) {
+				if !c.offered(h) {
 					continue
 				}
 				e, hidden := commandHelp(c, h), strings.Fields(tc.options[c.name])
@@ -164,7 +165,7 @@ func TestHiddenCommandsStillAnswer(t *testing.T) {
 		{"ksu", "1", "status"}, {"gles32", "1", "status"}, {"bridge", "1", "verify"}, {"forget-storage", "1", "--yes"},
 		{"game-sources"}, {"report-config"}, {"collect-info"}, {"components", "fetch"}, {"components", "fetch", "--accept-license"},
 	} {
-		if args[0] == "components" && hasFetch(h) || args[0] != "components" && findCommand(args[0]).listed(h) {
+		if args[0] == "components" && hasFetch(h) || args[0] != "components" && findCommand(args[0]).offered(h) {
 			continue // works here
 		}
 		var out, log bytes.Buffer

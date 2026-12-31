@@ -19,6 +19,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/host"
+	"modavd/internal/root"
 	"modavd/internal/typing"
 )
 
@@ -121,10 +122,14 @@ func (m *Manager) TypingDone(i int) {
 // Finger is one that is on the screen (Touch).
 type Finger = livetouch.Finger
 
-// CanTouch: Touch works on an instance of this engine here. The new engine's console passes touches on since 0.53.0;
-// the macOS one has its input elsewhere.
+// CanTouch covers the ordinary console. An isolated Mac needs a verified
+// custom engine and uses its own authenticated connection.
 func CanTouch(engineName string) bool {
 	return engineName == string(engine.Next) && !engine.Next.Runtime().UsesDisplaySession()
+}
+
+func CanTouchInstance(r *root.Root, name string) bool {
+	return CanTouch(name) || name == string(engine.Next) && r != nil && r.DarwinSharedVideo()
 }
 
 // Touch says which fingers of source are on the screen of instance i now (livetouch.Screens.Set); none lifts them all.
@@ -136,7 +141,7 @@ func (m *Manager) Touch(ctx context.Context, i int, source string, fingers []liv
 		if err != nil {
 			return err
 		}
-		if !CanTouch(string(in.Engine)) {
+		if !CanTouchInstance(m.Root, string(in.Engine)) {
 			return errs.New(errs.Unsupported, "这台实例不支持实时触摸")
 		}
 		if len(fingers) == 0 {
@@ -318,3 +323,7 @@ func (m *Manager) guestIO(ctx context.Context, i int) guestIO {
 		},
 	}
 }
+
+const IMERelayArg = guestime.DisplayRelayArg
+
+func RunIMERelay() int { return guestime.RunDisplayRelay() }

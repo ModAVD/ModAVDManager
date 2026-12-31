@@ -34,6 +34,10 @@ func credentialData(parent int, name string) ([]byte, error) {
 // Return a view into the mutable input. No secret is converted to a Go
 // string. This is also the build pin for the v1 display contract.
 func credentialField(data []byte) []byte {
+	return credentialForBuild(data, root.StockPreviewBuild)
+}
+
+func credentialForBuild(data []byte, expected string) []byte {
 	var token []byte
 	var build bool
 	for line := range bytes.SplitSeq(data, []byte("\n")) {
@@ -43,7 +47,7 @@ func credentialField(data []byte) []byte {
 		}
 		switch strings.ToLower(string(bytes.TrimSpace(key))) {
 		case "emulator.build":
-			if build || !bytes.Equal(value, []byte(root.StockPreviewBuild)) {
+			if build || !bytes.Equal(value, []byte(expected)) {
 				return nil
 			}
 			build = true
@@ -80,7 +84,11 @@ func (s *NextSession) DisplayCredential() (int, []byte, error) {
 	}
 	defer clear(data)
 	rt, ok := macRegistration(data, r, s.index)
-	token := credentialField(data)
+	build := root.StockPreviewBuild
+	if r.DarwinSharedVideo() {
+		build = root.DarwinNextBuild
+	}
+	token := credentialForBuild(data, build)
 	if !ok || token == nil || rt.Grpc < 1024 || rt.Grpc > 65535 || !s.valid() {
 		return 0, nil, nextIdentityError()
 	}

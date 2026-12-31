@@ -99,12 +99,34 @@ type consoleSession struct {
 
 // greet waits for the banner and gives the token when there is one.
 func (s consoleSession) greet(port int, ioFailed func(error) error) error {
+	return s.authenticate(port, ioFailed, nil)
+}
+
+func (s consoleSession) authenticate(port int, ioFailed func(error) error, isolated func() ([]byte, error)) error {
 	ok, text, err := s.readUntilStatus()
 	if err != nil {
 		return ioFailed(err)
 	}
 	if !ok {
 		return errs.Newf(errs.Internal, "控制台 %d 没有就绪: %s", port, text)
+	}
+	if isolated != nil {
+		data, err := isolated()
+		if err != nil || len(data) == 0 {
+			return nextIdentityError()
+		}
+		defer clear(data)
+		line := append(make([]byte, 0, 7+len(data)), "auth "...)
+		line = append(line, data...)
+		line = append(line, '\r', '\n')
+		defer clear(line)
+		if n, err := s.w.Write(line); err != nil || n != len(line) {
+			return nextIdentityError()
+		}
+		if ok, _, err := s.readUntilStatus(); err != nil || !ok {
+			return nextIdentityError()
+		}
+		return nil
 	}
 	token := ConsoleToken()
 	if token == "" {
@@ -131,6 +153,10 @@ type ConsoleConn struct {
 
 // OpenConsole connects as Console does, within timeout.
 func OpenConsole(ctx context.Context, port int, timeout time.Duration) (*ConsoleConn, error) {
+	return openConsole(ctx, port, timeout, nil)
+}
+
+func openConsole(ctx context.Context, port int, timeout time.Duration, token func(net.Conn) ([]byte, error)) (*ConsoleConn, error) {
 	d := net.Dialer{Timeout: timeout}
 	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	c := &ConsoleConn{conn: conn, port: port}
@@ -139,7 +165,11 @@ func OpenConsole(ctx context.Context, port int, timeout time.Duration) (*Console
 	}
 	conn.SetDeadline(time.Now().Add(timeout))
 	c.s = consoleSession{w: conn, r: bufio.NewReader(conn)}
-	if err := c.s.greet(port, c.failed); err != nil {
+	var isolated func() ([]byte, error)
+	if token != nil {
+		isolated = func() ([]byte, error) { return token(conn) }
+	}
+	if err := c.s.authenticate(port, c.failed, isolated); err != nil {
 		conn.Close()
 		return nil, err
 	}

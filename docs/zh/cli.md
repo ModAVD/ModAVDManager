@@ -38,6 +38,8 @@ modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 | `mcp` | `modavd mcp` | 通过 stdio 启动 [MCP 服务](mcp.md)。 |
 | `help` | `modavd help [命令]` | 显示全部命令或单个命令的帮助说明。 |
 
+macOS 自编 Next 可使用 `modavd --json list --extras`。成功验签时附带与 HTTP `Info.modavd_extras` 完全相同的字段。没有该字段时不要尝试加载工作区中的动态库。此选项不返回控制台令牌。
+
 `modavd layer-fps 0 --json` 在运行中的实例 0 读取一个前台 SurfaceView 的实际呈现时间戳。适用于能提供这些记录的 Android 镜像。一次采样约 3 秒，全程保持同一应用全屏显示。图层切换、时间戳丢失或新增呈现少于两次时会提示重试。
 
 `present_fps` 为新增呈现次数 `presented` 除以采样时长 `seconds`。`fps_low`、`fps_high` 给出计入起止查询耗时和时钟精度的范围。`intervals` 和 `p95_ms` 分别为新增呈现的相邻间隔数及其第 95 百分位（毫秒）。`display_hz`、`render_hz`、`sf_period_hz` 分别来自虚拟屏、系统渲染调度和 SurfaceFlinger 的周期。呈现帧率不能说明游戏逻辑每秒更新多少次。采样不会修改帧率设置。
@@ -124,7 +126,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `--boss-key` | 仅 Windows：全局快捷键（如 `Ctrl+Alt+Shift+1`）或 `none`（立即生效）。详见[老板键](manager.md#老板键和托盘)。 |
 | `--next-translator` | Windows 和 Linux 新引擎的 ARM64 转译层，下次冷启动生效。默认值和要求见[高级设置](advanced.md#modavdtoml)。 |
 | `--graphics-backend` | 仅 Linux 新引擎的 Google Play 实例，需要硬件渲染：`vulkan`（默认）或 `opengl`，下次冷启动生效。`opengl` 会加载 KernelSU，允许客体 `adb shell` 使用 root。见[高级设置](advanced.md#modavdtoml)。 |
-| `--show-window-fps` | 仅 Windows 和 Linux 新引擎：`off`（默认）或 `on`，在窗口里显示 Android 帧率，重新打开窗口后生效。 |
+| `--show-window-fps` | 新引擎可设为 `off`（默认）或 `on`，重新打开窗口后生效。Windows 和 Linux 显示 Android 帧率。macOS 的 NextDisplay 显示最近一秒由 Metal 实际呈现的新帧数。 |
 | `--smart-memory-optimization` | 仅 Windows 新引擎：`off`（默认）或 `on`，立即生效。减少内存占用，但游戏可能卡顿。 |
 | `--next-installer` | Windows 新引擎 Google Play 实例的应用安装器：`installerx` 安装 InstallerX-Revived（已安装时更新到整包里的版本），`stock` 卸载它并换回安卓自带的，`auto` 目前和 `stock` 一样。下次冷启动生效，见[应用安装器](instances.md#应用安装器新引擎)。 |
 | `--frame-generation`、`--frame-multiplier` | 测试功能，仅 Windows 新引擎：补帧和倍率（2–6，默认 2），重新打开窗口后生效。要先下载对应的[补帧组件](#components)。详见[补帧和超分辨率](manager.md#补帧和超分辨率测试)。 |
@@ -186,7 +188,7 @@ modavd start 0 --headless --launch com.hypergryph.arknights
 
 在 Linux x64 的 X11/XWayland、已绑定 NextDisplay 的 Apple Silicon macOS 中，同时指定 `--window` 和 `--launch` 会先核对窗口并报告游戏会话。Windows 和无头启动应用的行为不变。
 
-旧写法 `modavd play <i> <包名[/Activity]> [--timeout 秒] [--wait]` 仍是 `start <i> --window --launch <包名[/Activity]>` 的兼容别名。
+旧的 `modavd play` 命令已移除。脚本请改用 `modavd start <i> --window --launch <包名[/Activity]> [--timeout 秒] [--wait]`。
 
 - **窗口**：实例未开机时先开机，已在运行时打开或复用它的窗口。确认不了模拟器窗口时不启动应用，返回 `launch_failed`（退出码 `7`），刚开机的实例会继续运行。
   - Linux x64 需要 Fishtank，以及 X11 或 XWayland，见 [Linux x64 指南](linux.md#实例窗口和图形设置)。

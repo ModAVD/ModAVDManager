@@ -98,6 +98,21 @@ func (f *fakeManager) EndSourceBrowse(_ context.Context, source gamesource.Sourc
 	f.record("end-source-browse " + itoa(source.Index))
 }
 
+func (f *fakeManager) FrameSource() *emu.FrameSource {
+	return &emu.FrameSource{API: 5, Library: "/test/lib.dylib", SHA256: strings.Repeat("a", 64), Producer: "/test/qemu"}
+}
+
+func TestListExtrasIsOptIn(t *testing.T) {
+	for _, keys := range [][]string{{"list", "--json"}, {"list", "--json", "--extras"}} {
+		r := newHarness().run(t, nil, keys...)
+		data := envelope(t, r.stdout)["data"].(map[string]any)
+		spec, ok := data["modavd_extras"].(map[string]any)
+		if ok != (len(keys) == 3) || ok && (spec["lib"] != "/test/lib.dylib" || len(spec) != 4) {
+			t.Fatalf("list %q returned %v", keys, spec)
+		}
+	}
+}
+
 func (f *fakeManager) List(ctx context.Context) (*emu.ListResult, error) {
 	f.record("list")
 	f.log.Infof("扫描实例")
@@ -1054,7 +1069,7 @@ func TestHelp(t *testing.T) {
 	}
 	listed := 0
 	for _, c := range commands {
-		if !c.listed(thisHost()) {
+		if !c.offered(thisHost()) {
 			continue
 		}
 		listed++

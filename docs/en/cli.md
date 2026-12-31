@@ -38,6 +38,8 @@ Jump to: [Queries and help](#queries-and-help) · [Instance lifecycle](#instance
 | `mcp` | `modavd mcp` | Starts the stdio [MCP server](mcp.md). |
 | `help` | `modavd help [command]` | Prints help for all commands or a single command. |
 
+On macOS with a patched Next engine, `modavd --json list --extras` includes the same `modavd_extras` object as HTTP `Info` after signature verification. Do not load libraries from the workspace if it is absent. The console token is never returned.
+
 Run `modavd layer-fps 0 --json` on a running instance with an Android image that reports presentation timestamps for one foreground SurfaceView. Keep the same app full screen for about 3 seconds. Retry if the layer changes, the sample has gaps or fewer than two new frames appear.
 
 `present_fps` divides the new presentations (`presented`) by the sample duration (`seconds`). The range from `fps_low` to `fps_high` accounts for endpoint query times and clock precision. `intervals` counts gaps between consecutive new presentations and `p95_ms` gives their 95th percentile in milliseconds. `display_hz`, `render_hz` and `sf_period_hz` report the virtual display rate, system rendering rate and the rate derived from the SurfaceFlinger period. Sampling leaves frame rate settings unchanged. Presentation timestamps cannot tell how often the game updates its logic.
@@ -124,7 +126,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `--boss-key` | Windows only: global shortcut (e.g. `Ctrl+Alt+Shift+1`) or `none` (immediate). See [Boss keys](manager.md#boss-keys-and-the-system-tray). |
 | `--next-translator` | ARM64 translator for Next on Windows and Linux. Takes effect on the next cold boot. See [advanced settings](advanced.md#modavdtoml) for defaults and requirements. |
 | `--graphics-backend` | Google Play instances of Next on Linux only, with hardware rendering: `vulkan` (default) or `opengl`. Takes effect on the next cold boot. `opengl` loads KernelSU, which gives the guest `adb shell` root access. See [advanced settings](advanced.md#modavdtoml). |
-| `--show-window-fps` | Next on Windows and Linux only: `off` (default) or `on`, shows the Android frame rate in the window. Takes effect when the window is reopened. |
+| `--show-window-fps` | Next accepts `off` (default) or `on`. A newly opened window shows the Android frame rate on Windows and Linux. NextDisplay on macOS counts new frames actually presented by Metal in the last second. |
 | `--smart-memory-optimization` | Next on Windows only: `off` (default) or `on` (immediate). Uses less memory, but games may stutter. |
 | `--next-installer` | Package installer of Google Play instances on the Windows Next engine: `installerx` installs InstallerX-Revived (or updates an installed one to the package's version), `stock` uninstalls it and goes back to Android's own; `auto` is the same as `stock` for now. Takes effect on the next cold boot. See [Package installer](instances.md#package-installer-next-engine). |
 | `--frame-generation`, `--frame-multiplier` | Test, Next on Windows only: frame generation and its multiplier (2–6, default 2). Takes effect when the window is reopened and needs the matching [component](#components). See [frame generation and super resolution](manager.md#frame-generation-and-super-resolution-test). |
@@ -186,7 +188,7 @@ modavd start 0 --headless --launch com.hypergryph.arknights
 
 On Linux x64 with X11 or XWayland, and on Apple Silicon macOS with a bound NextDisplay, using both `--window` and `--launch` also checks the window and reports its game session. Windows and headless app launching keep their existing behavior.
 
-The old spelling `modavd play <i> <PKG[/ACTIVITY]> [--timeout seconds] [--wait]` remains a compatible alias for `start <i> --window --launch <PKG[/ACTIVITY]>`.
+The `modavd play` command has been removed. Update scripts to use `modavd start <i> --window --launch <PKG[/ACTIVITY]> [--timeout seconds] [--wait]`.
 
 - **Window**: Boots the instance if it is off, or opens or reuses the window of a running one. If the emulator window cannot be confirmed, the app is not opened; the command reports `launch_failed` (exit `7`), and an instance that was just booted keeps running.
   - Linux x64 needs Fishtank and X11 or XWayland. See the [Linux x64 guide](linux.md#instance-windows-and-graphics).

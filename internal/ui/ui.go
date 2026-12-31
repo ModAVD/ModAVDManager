@@ -137,23 +137,25 @@ const (
 
 // server is one running manager. Fields above mu never change after newServer.
 type server struct {
-	root       *root.Root
-	log        *logx.Logger // the file log
-	mgr        backend      // requests outside jobs; its messages also go to the event stream
-	poll       backend      // the instance poller: file log only, it runs every few seconds
-	newBackend func(log *logx.Logger) backend
-	diag       diagBackend                        // requests outside jobs (component status, license, config text)
-	newDiag    func(log *logx.Logger) diagBackend // one per diagnostic job, with the job's logger
-	token      string
-	dev        bool
-	files      map[string]*staticFile
-	openPath   func(path string) error
-	firewall   func() error // opens the settings of Windows Firewall
-	frame      func(rootDir, serial string, format uint32, reuse func(sharedFrame) bool) (sharedFrame, error)
-	launch     func(url string) (*Window, error)
-	desktop    Desktop // nil: none
-	removeOld  func(log *logx.Logger)
-	mux        *http.ServeMux
+	root            *root.Root
+	log             *logx.Logger // the file log
+	mgr             backend      // requests outside jobs; its messages also go to the event stream
+	poll            backend      // the instance poller: file log only, it runs every few seconds
+	newBackend      func(log *logx.Logger) backend
+	diag            diagBackend                        // requests outside jobs (component status, license, config text)
+	newDiag         func(log *logx.Logger) diagBackend // one per diagnostic job, with the job's logger
+	token           string
+	dev             bool
+	files           map[string]*staticFile
+	openPath        func(path string) error
+	firewall        func() error // opens the settings of Windows Firewall
+	liveScreenshots bool
+	extras          *emu.FrameSource
+	frame           func(rootDir, serial string, format uint32, reuse func(sharedFrame) bool) (sharedFrame, error)
+	launch          func(url string) (*Window, error)
+	desktop         Desktop // nil: none
+	removeOld       func(log *logx.Logger)
+	mux             *http.ServeMux
 
 	readDisplayRotation func(context.Context, int, string, func(displayRotation))
 	picturesDir         func() (dir, why string) // the user's Pictures folder; "" and why when there is none
@@ -265,29 +267,30 @@ func newServer(opt Options) (*server, error) {
 		idle = defaultIdleExit
 	}
 	s := &server{
-		root:       opt.Root,
-		log:        lg,
-		poll:       newBackend(lg),
-		newBackend: newBackend,
-		diag:       newDiagBackend(lg),
-		newDiag:    newDiagBackend,
-		token:      token,
-		dev:        opt.Dev,
-		files:      files,
-		openPath:   opt.openPath,
-		firewall:   openFirewall,
-		launch:     opt.launch,
-		removeOld:  opt.removeOld,
-		pollEvery:  pollInterval,
-		pingEvery:  pingInterval,
-		exitEvery:  exitTick,
-		idleExit:   idle,
-		closeGrace: windowCloseGrace,
-		stopWait:   startStopWait,
-		proxyEvery: proxyEvery,
-		hub:        newHub(),
-		marks:      newProxyMarks(),
-		frame:      shmFrame,
+		root:            opt.Root,
+		log:             lg,
+		poll:            newBackend(lg),
+		newBackend:      newBackend,
+		diag:            newDiagBackend(lg),
+		newDiag:         newDiagBackend,
+		token:           token,
+		dev:             opt.Dev,
+		files:           files,
+		openPath:        opt.openPath,
+		firewall:        openFirewall,
+		launch:          opt.launch,
+		removeOld:       opt.removeOld,
+		pollEvery:       pollInterval,
+		pingEvery:       pingInterval,
+		exitEvery:       exitTick,
+		idleExit:        idle,
+		closeGrace:      windowCloseGrace,
+		stopWait:        startStopWait,
+		proxyEvery:      proxyEvery,
+		hub:             newHub(),
+		marks:           newProxyMarks(),
+		frame:           shmFrame,
+		liveScreenshots: sharedMemoryScreenshots,
 
 		managerWindows:      func(toggle bool) (bool, error) { return changeManagerWindows(opt.Root.Dir, toggle) },
 		closeWindow:         func() error { return closeManagerWindows(opt.Root.Dir) },
@@ -362,6 +365,7 @@ func newServer(opt Options) (*server, error) {
 	s.mgr = newBackend(lg.Tee(s.eventLogSink("")))
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.jobCtx, s.jobCancel = context.WithCancel(context.Background())
+	configureScreenshots(s)
 	if s.phone, err = newPhone(s, opt.phone); err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "读不出打包的手机页面")
 	}
@@ -432,11 +436,7 @@ func Run(ctx context.Context, opt Options) error {
 	}
 	var startErr error
 	if opt.Start != nil {
-		var launch *string
-		if opt.Start.Launch != "" {
-			launch = &opt.Start.Launch
-		}
-		if _, err := s.startInstanceJob(opt.Start.Index, launch, false, false); err != nil {
+		if _, err := s.startShortcut(*opt.Start, emu.GameSessionsSupported()); err != nil {
 			s.log.Errorf("按命令行要求开实例 %d，管理器没有受理: %v", opt.Start.Index, err)
 			startErr = &StartRefusedError{Index: opt.Start.Index, Err: err}
 		}

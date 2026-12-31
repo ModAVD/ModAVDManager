@@ -184,7 +184,7 @@ export function powerRow(inst) {
   const mend = !!inst.bridge_recovery && !inst.bridge_retry;
   const disabled = power.act !== 'start' || !!power.off || mend;
   return { force: false, disabled, title: !disabled ? T.card.bareWhy : power.why || (inst.legacy_next_image ? T.card.old : mend ? T.menu.mended : T.menu.taken),
-    run: () => A.start(inst.index, true) };
+    run: () => A.start(inst.index, { headless: true }) };
 }
 
 // What 删除 asks: {ok: it can be deleted now, text, yes: the word on the button, disabled, run: what has to be done first}

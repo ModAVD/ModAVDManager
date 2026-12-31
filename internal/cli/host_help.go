@@ -60,8 +60,6 @@ var componentOptions = map[string]func(hostCaps) bool{
 
 func (c *command) offered(h hostCaps) bool { return c.available == nil || c.available(h) }
 
-func (c *command) listed(h hostCaps) bool { return !c.alias && c.offered(h) }
-
 // commandHelp describes c with only the options that host h has.
 func commandHelp(c *command, h hostCaps) HelpEntry {
 	e := HelpEntry{Name: c.name, Usage: c.usage(), Summary: c.summary, Details: c.details, Options: []HelpOption{}}

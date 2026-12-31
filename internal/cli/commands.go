@@ -61,7 +61,6 @@ type command struct {
 	// name. Only help reads them: the rest is still parsed, so that a caller gets the specific reason of the refusal.
 	available func(hostCaps) bool
 	options   map[string]func(hostCaps) bool
-	alias     bool // another command does the same; kept for the callers it has, and out of the command list
 }
 
 func (c *command) usage() string {
@@ -103,7 +102,7 @@ var (
 	optImportTarget    = flagSpec{"target", kindString, "N", "要导入到的新引擎实例；本机 ModAVD 源必须给，目标不是新引擎实例就不会启动源"}
 	optNextTranslator  = flagSpec{"next-translator", kindString, "auto|google|digitalis", "ARM64 转译层（冷启动后生效）"}
 	optGraphicsBackend = flagSpec{"graphics-backend", kindString, "vulkan|opengl", "图形后端（仅 Linux 新引擎），默认 vulkan；opengl 会加载 KernelSU，允许 adb shell 使用 root。冷启动后生效"}
-	optShowWindowFPS   = flagSpec{"show-window-fps", kindString, "on|off", "在窗口里显示 Android 帧率（仅新引擎），默认 off，重新打开窗口后生效"}
+	optShowWindowFPS   = flagSpec{"show-window-fps", kindString, "on|off", "显示帧率（仅新引擎，macOS 统计窗口呈现帧），默认 off，重新打开窗口后生效"}
 	optSmartMemory     = flagSpec{"smart-memory-optimization", kindString, "on|off", "智能优化内存（仅 Windows 新引擎），默认 off，立即生效；减少内存占用，但游戏可能卡顿"}
 	optNextInstaller   = flagSpec{"next-installer", kindString, "auto|installerx|stock", "应用安装器：installerx 或安卓自带（stock，auto 也是它），冷启动后生效"}
 	optFrameGeneration = flagSpec{"frame-generation", kindString, "off|fsr|xess|dlss", "补帧（测试，仅 Windows 新引擎）：在窗口里补出中间帧，重新打开窗口后生效，默认 off"}
@@ -316,6 +315,8 @@ func init() {
 		{
 			name: "list", summary: "列出全部实例和状态",
 			details: "每台实例的编号、名称、状态、adb 地址、内存、核数、帧率。只对在运行的实例查一次是否开机完成。",
+			flags:   []flagSpec{{"extras", kindBool, "", "在 JSON 中附带通过校验的 macOS 共享画面库信息（可用时）"}},
+			options: map[string]func(hostCaps) bool{"extras": func(h hostCaps) bool { return h.displaySession && h.next.WindowShow }},
 			run:     runList, human: humanOf(formatList),
 		},
 		{
@@ -458,14 +459,6 @@ func init() {
 			run:   runStart, human: humanOf(formatStart), exit: exitStart,
 			options: map[string]func(hostCaps) bool{"window": hostCaps.window, "no-bridge": hasClassicBridge,
 				"wait": func(h hostCaps) bool { return h.games() }},
-		},
-		{
-			name: "play", args: "<i> <包名[/Activity]> [--timeout 300] [--wait]", summary: "start --window --launch 的别名",
-			details:  "和 modavd start <i> --window --launch <包名[/Activity]> 是同一个操作，参数、JSON 结果和退出码都一样，已有脚本不用改。支持 Linux x64 和 Apple Silicon macOS，说明见 modavd help start。",
-			flags:    []flagSpec{optTimeout, {"wait", kindBool, "", "等到游戏退出、实例关机或重启，按 Ctrl+C 可停止观察"}},
-			posNames: []string{"实例编号", "包名[/Activity]"}, minPos: 2, maxPos: 2,
-			final: true, run: runStart, human: humanOf(formatStart), exit: exitStart,
-			alias: true,
 		},
 		{
 			name: "launch", args: "<i> <包名[/Activity]>", summary: "在已开机的实例上打开一个应用，绝不开机",
@@ -714,6 +707,7 @@ func helpCommand() *command { return helpCmd }
 
 // removedCommands are commands that went away, with what to run instead: an old caller is told that, not 未知命令.
 var removedCommands = map[string]string{
+	"play":    "请改用 modavd start <i> --window --launch <包名[/Activity]> [--timeout 秒] [--wait]",
 	"restart": "0.3.0 起没有重启：先 modavd stop <i>，再 modavd start <i>（要窗口加 --window）",
 }
 
@@ -1107,29 +1101,21 @@ func buildStartOptions(inv *invocation) (emu.StartOptions, error) {
 		}
 		opt.Timeout = time.Duration(s) * time.Second
 	}
-	launch := inv.strOpt("launch")
-	play := inv.cmd != nil && inv.cmd.name == "play"
 	opt.WaitGame = inv.boolOpt("wait")
-	if play {
-		opt.Window, opt.Game = true, true
-		launch = inv.pos[1]
-	}
-	if play || inv.isSet("launch") {
-		t, err := emu.ParseAppTarget(launch)
+	if inv.isSet("launch") {
+		t, err := emu.ParseAppTarget(inv.strOpt("launch"))
 		if err != nil {
 			return opt, err
 		}
 		opt.Launch = &t
 	}
-	if !play {
-		if opt.WaitGame && (!opt.Window || opt.Launch == nil) {
-			return opt, errs.New(errs.Usage, "--wait 需要同时指定 --window 和 --launch").WithAdvice(findCommand("start").usageAdvice())
-		}
-		if opt.Window && opt.Launch != nil {
-			opt.Game = gameSessionsSupported()
-			if opt.WaitGame && !opt.Game {
-				return opt, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
-			}
+	if opt.WaitGame && (!opt.Window || opt.Launch == nil) {
+		return opt, errs.New(errs.Usage, "--wait 需要同时指定 --window 和 --launch").WithAdvice(findCommand("start").usageAdvice())
+	}
+	if opt.Window && opt.Launch != nil {
+		opt.Game = gameSessionsSupported()
+		if opt.WaitGame && !opt.Game {
+			return opt, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
 		}
 	}
 	return opt, nil
@@ -1245,6 +1231,12 @@ func runList(c *cmdCtx) (any, error) {
 	}
 	if r.Instances == nil {
 		r.Instances = []emu.InstanceInfo{}
+	}
+	if c.inv.json && c.inv.boolOpt("extras") {
+		return struct {
+			*emu.ListResult
+			Extras *emu.FrameSource `json:"modavd_extras,omitempty"`
+		}{r, m.FrameSource()}, nil
 	}
 	return r, nil
 }
@@ -2794,7 +2786,7 @@ func helpAll() *HelpResult {
 	r := &HelpResult{Usage: globalUsage, Commands: []HelpEntry{}, all: true}
 	h := thisHost()
 	for _, c := range commands {
-		if c.listed(h) {
+		if c.offered(h) {
 			r.Commands = append(r.Commands, commandHelp(c, h))
 		}
 	}

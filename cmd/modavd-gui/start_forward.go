@@ -15,7 +15,24 @@ import (
 func forwardStart(st state, req ui.StartRequest) error {
 	body := struct {
 		Launch string `json:"launch,omitempty"`
-	}{req.Launch}
+		Game   bool   `json:"game,omitempty"`
+	}{Launch: req.Launch}
+	if req.Launch != "" {
+		// The running Manager owns the display binding. A second process
+		// may have a different environment or no display configuration.
+		status, data, err := requestManager(st, http.MethodGet, "api/info", nil)
+		if err != nil {
+			return err
+		}
+		var info struct {
+			Version  int  `json:"api_version"`
+			Sessions bool `json:"game_sessions"`
+		}
+		if status != http.StatusOK || json.Unmarshal(data, &info) != nil || info.Version != 1 {
+			return fmt.Errorf("管理器没有接受开机请求（HTTP %d）", status)
+		}
+		body.Game = info.Sessions
+	}
 	status, out, err := postManager(st, "api/instances/"+strconv.Itoa(req.Index)+"/start", body)
 	if err != nil {
 		return err

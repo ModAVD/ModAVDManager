@@ -30,8 +30,10 @@ import (
 
 // These identifiers are also used in the Security framework requirements.
 const (
-	CLIIdentifier     = C.MV_CLI_IDENTIFIER
-	DisplayIdentifier = C.MV_DISPLAY_IDENTIFIER
+	CLIIdentifier        = C.MV_CLI_IDENTIFIER
+	ManagerCLIIdentifier = C.MV_MANAGER_CLI_IDENTIFIER
+	ManagerIdentifier    = C.MV_MANAGER_IDENTIFIER
+	DisplayIdentifier    = C.MV_DISPLAY_IDENTIFIER
 )
 
 var (
@@ -46,6 +48,9 @@ var (
 // goes to Launch Services. Neither the pins nor a workspace path go there.
 type Display struct {
 	bundle, manifest, pin string
+	approved              string // exact four-role installation, never learned from the peer
+	extrasPin             string // optional library approval, never sent to the display
+	ShowFPS               bool   // per-instance preference for a new window
 }
 
 func userTemp() (string, error) {
@@ -111,15 +116,21 @@ func displayValid(bundle, manager, display string) bool {
 	return C.mv_display_valid(a, b, c) != 0
 }
 
-// Resolve the opt-in relative to the actual CLI, independent of cwd. Absent
-// pins require Developer ID signatures for both roles on the same team.
+// An explicit opt-in remains relative to the actual executable. Otherwise
+// only discover the fixed layout of a packaged installation.
 func localDisplay() (Display, string, error) {
-	name := os.Getenv("MODAVD_NEXT_DISPLAY")
-	if !filepath.IsLocal(name) || filepath.Base(name) != "NextDisplay.app" || !utf8.ValidString(name) {
-		return Display{}, "", ErrDisplayBinding
-	}
 	exe, err := os.Executable()
 	if err != nil {
+		return Display{}, "", ErrDisplayBinding
+	}
+	name, explicit := os.LookupEnv("MODAVD_NEXT_DISPLAY")
+	if !explicit {
+		if _, present := os.LookupEnv("MODAVD_NEXT_PEER_MANIFEST"); present {
+			return Display{}, "", ErrDisplayBinding
+		}
+		return installedDisplay(exe)
+	}
+	if !filepath.IsLocal(name) || filepath.Base(name) != "NextDisplay.app" || !utf8.ValidString(name) {
 		return Display{}, "", ErrDisplayBinding
 	}
 	bundle := filepath.Join(filepath.Dir(exe), name)
@@ -132,7 +143,7 @@ func localDisplay() (Display, string, error) {
 	if err != nil {
 		return Display{}, "", ErrDisplayBinding
 	}
-	return Display{bundle, label, display}, manager, nil
+	return Display{bundle: bundle, manifest: label, pin: display}, manager, nil
 }
 
 // DisplayBinding resolves the local opt-in without scanning the bundle.
@@ -239,13 +250,30 @@ func (d Display) Launch(ctx context.Context, key string) (Process, func(bool), e
 	if timeout < time.Millisecond {
 		return Process{}, nil, context.DeadlineExceeded
 	}
-	a, b, c := C.CString(d.bundle), C.CString(key), C.CString(d.manifest)
+	label := d.manifest
+	var remove func()
+	if d.approved != "" {
+		label, remove, err = stageDisplayManifest(dir, d.approved)
+		if err != nil {
+			return Process{}, nil, err
+		}
+		defer func() {
+			if remove != nil {
+				remove()
+			}
+		}()
+	}
+	a, b, c := C.CString(d.bundle), C.CString(key), C.CString(label)
 	defer C.free(unsafe.Pointer(a))
 	defer C.free(unsafe.Pointer(b))
 	defer C.free(unsafe.Pointer(c))
 	var created C.uint64_t
 	var handle unsafe.Pointer
-	pid := C.mv_display_launch(a, b, c, C.int(timeout.Milliseconds()), &created, &handle)
+	var fps C.int
+	if d.ShowFPS {
+		fps = 1
+	}
+	pid := C.mv_display_launch(a, b, c, C.int(timeout.Milliseconds()), fps, &created, &handle)
 	if pid < 0 {
 		if err := ctx.Err(); err != nil {
 			return Process{}, nil, err
@@ -260,14 +288,19 @@ func (d Display) Launch(ctx context.Context, key string) (Process, func(bool), e
 	// during NSWorkspace startup. Never abandon another application.
 	args, err := p.CommandLine()
 	want := []string{"--listen", "--rendezvous", key}
-	if d.manifest != "" {
-		want = append(want, "--peer-manifest", d.manifest)
+	if label != "" {
+		want = append(want, "--peer-manifest", label)
 	}
 	if err != nil || len(args) == 0 || !matchesDisplayArgs(args[1:], want) {
 		C.mv_display_finish(handle, created, 0)
 		return Process{}, nil, ErrDisplayBinding
 	}
+	cleanup := remove
+	remove = nil
 	return p, func(abandon bool) {
+		if cleanup != nil {
+			cleanup()
+		}
 		var cancel C.int
 		if abandon {
 			cancel = 1

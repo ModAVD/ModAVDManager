@@ -85,6 +85,10 @@ func fakeManager(t *testing.T, status int, reply string, onRequest func(r *http.
 	t.Helper()
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/info" {
+			io.WriteString(w, `{"api_version":1}`)
+			return
+		}
 		calls.Add(1)
 		body, _ := io.ReadAll(r.Body)
 		if onRequest != nil {
@@ -171,5 +175,45 @@ func TestForwardStartOnlyToTheManagersOwnAddress(t *testing.T) {
 	port, _ := strconv.Atoi(b.Port())
 	if err := forwardStart(state{URL: srv.URL + "/", Port: port}, ui.StartRequest{Index: 3}); err == nil || hits.Load() != 1 {
 		t.Fatalf("redirect: %v, hits %d", err, hits.Load())
+	}
+}
+
+func TestForwardStartUsesRunningManagersDisplay(t *testing.T) {
+	for _, tc := range []struct {
+		info     string
+		accepted bool
+	}{
+		{`{"api_version":1,"game_sessions":true}`, true},
+		{`{"api_version":2,"game_sessions":true}`, false},
+		{`broken`, false},
+	} {
+		var reads, writes atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, port, _ := strings.Cut(r.Host, ":")
+			if ck, err := r.Cookie("modavd_ui_" + port); err != nil || ck.Value != "local-token" {
+				t.Errorf("authentication: %v", err)
+			}
+			body, _ := io.ReadAll(r.Body)
+			switch {
+			case r.Method == "GET" && r.URL.Path == "/api/info" && len(body) == 0:
+				reads.Add(1)
+				io.WriteString(w, tc.info)
+			case r.Method == "POST" && r.URL.Path == "/api/instances/2/start":
+				writes.Add(1)
+				if string(body) != `{"launch":"com.example.app","game":true}` {
+					t.Errorf("body %s", body)
+				}
+				w.WriteHeader(http.StatusAccepted)
+			default:
+				t.Errorf("unexpected %s %s", r.Method, r.URL)
+			}
+		}))
+		base, _ := url.Parse(srv.URL)
+		port, _ := strconv.Atoi(base.Port())
+		err := forwardStart(state{URL: srv.URL + "/", Port: port, Token: "local-token"}, ui.StartRequest{Index: 2, Launch: "com.example.app"})
+		srv.Close()
+		if (err == nil) != tc.accepted || reads.Load() != 1 || writes.Load() > 1 || (writes.Load() == 1) != tc.accepted {
+			t.Fatalf("%s: %v, reads %d, writes %d", tc.info, err, reads.Load(), writes.Load())
+		}
 	}
 }
