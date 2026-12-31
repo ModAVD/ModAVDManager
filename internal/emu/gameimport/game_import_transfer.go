@@ -91,6 +91,11 @@ func importStream(ctx context.Context, src, dst importDevice, read, write string
 		return err
 	}
 	defer from.Close()
+	return writeImport(ctx, dst, write, func(w io.Writer) error { return copyData(w, from) })
+}
+
+func writeImport(ctx context.Context, dst importDevice, write string, copyData func(io.Writer) error) error {
+	dst.m.log().Debugf("game import: target transfer=adb")
 	to, err := adb.OpenBinaryShell(ctx, dst.m.Root.ScriptAdbServerPort(), dst.serial, dst.script(write))
 	if err != nil {
 		return err
@@ -103,7 +108,7 @@ func importStream(ctx context.Context, src, dst importDevice, read, write string
 		to.Close()
 		result <- err
 	}()
-	err = copyData(to, from)
+	err = copyData(to)
 	if err == nil {
 		err = to.CloseInput()
 	}
@@ -499,7 +504,15 @@ func copyResourceSelected(ctx context.Context, src, dst importDevice, full strin
 	write := "tar -xomf - -C " + importQuote(dir)
 	before := p.done
 	p.skipped, p.skippedExample = 0, ""
-	if err := importStreamFunc(ctx, src, dst, read, write, func(w io.Writer, r io.Reader) error { return copyImportTar(w, r, name, p) }); err != nil {
+	if src.offline != nil {
+		err = writeImport(ctx, dst, write, func(w io.Writer) error {
+			_, e := src.offline.resources(ctx, full, w, p)
+			return e
+		})
+	} else {
+		err = importStreamFunc(ctx, src, dst, read, write, func(w io.Writer, r io.Reader) error { return copyImportTar(w, r, name, p) })
+	}
+	if err != nil {
 		return err
 	}
 	if unreadable > 0 {

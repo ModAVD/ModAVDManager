@@ -204,6 +204,9 @@ func TestLocalSourceBrowseIsRefusedWithoutBootForABadTarget(t *testing.T) {
 }
 
 func fakeExternalSources(t *testing.T) []gamesource.Player {
+	setTestVar(t, &tryOffline, func(context.Context, gamesource.Source) (importDevice, error) {
+		return importDevice{}, errors.ErrUnsupported
+	})
 	t.Helper()
 	external := []gamesource.Player{
 		{Source: gamesource.Source{Kind: "mumu", Index: 0}, Name: "MuMu"},

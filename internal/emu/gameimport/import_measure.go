@@ -211,8 +211,6 @@ type ImportEstimateGame struct {
 	Data []string `json:"data,omitempty"`
 }
 
-// sourceReadyPlayer reports whether the listed players have the source, running and ready for adb. The estimate
-// asks the source only while it is: it never starts one (browsing did, to list its apps).
 func sourceReadyPlayer(players []gamesource.Player, source gamesource.Source) bool {
 	for _, p := range players {
 		if p.Kind == source.Kind && p.Index == source.Index && (source.Install == "" || p.Install == source.Install) {
@@ -241,10 +239,8 @@ var connectEstimateSource = func(m *Service, ctx context.Context, source gamesou
 	return m.gameSourceConnected(ctx, source, noImportTarget)
 }
 
-// estimateExternal is EstimateImportGames for external sources. It does what browsing the source does and no more:
-// it connects to the emulator that is running (the dialog listed its apps from it) and reads sizes with the same
-// commands the import uses; a source that is not running is refused, not started, and one that goes offline while
-// the sizes are counted ends the estimate refused the same way. It ends within two minutes.
+// Estimation never boots a source. A stopped vendor can still supply sizes
+// from disk. If it cannot, wait for an explicit browse or import to start it.
 func (m *Service) estimateExternal(ctx context.Context, source gamesource.Source, games []ImportEstimateGame) (ImportEstimate, error) {
 	if len(games) == 0 {
 		return ImportEstimate{}, errs.New(errs.InvalidArgument, "请选择第三方应用")
@@ -283,6 +279,13 @@ func (m *Service) estimateExternal(ctx context.Context, source gamesource.Source
 		return ImportEstimate{}, err
 	}
 	if !sourceReadyPlayer(players, source) {
+		if src, openErr := tryOffline(ctx, source); openErr == nil {
+			defer src.disconnect()
+			return m.estimateExternalOn(ctx, src, source, games)
+		}
+		if ctx.Err() != nil {
+			return ImportEstimate{}, ctx.Err()
+		}
 		return ImportEstimate{}, errs.New(errs.NotReady, "源模拟器没有在运行，没法估算")
 	}
 	src, err := connectEstimateSource(m, ctx, source)

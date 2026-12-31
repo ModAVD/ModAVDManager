@@ -356,6 +356,9 @@ func TestManualEstimateDoesNotRediscoverInstallations(t *testing.T) {
 // to, and one that closes while the sizes are counted ends the estimate refused too. Nothing is started and
 // nothing is connected to a second time (the connect is the one seam that could reach a launcher).
 func TestEstimateExternalNeverStartsTheSource(t *testing.T) {
+	setTestVar(t, &tryOffline, func(context.Context, gamesource.Source) (importDevice, error) {
+		return importDevice{}, errors.ErrUnsupported
+	})
 	resetSizeCache(t)
 	m, starts := previewTestManager(t)
 	mumu := gamesource.Source{Kind: "mumu", Index: 0}

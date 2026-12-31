@@ -1763,7 +1763,6 @@
   "目标 %s 空间不足，需要 %d MiB": "%s has insufficient space. The transfer needs %d MiB",
   "目标实例 %d 未就绪": "Target instance %d is not ready",
   "目标实例上的 %s 正在运行，请先退出游戏再导入": "%s is running on the target instance. Quit the game, then import again.",
-  "目标实例未就绪或设备编号不符": "The target is not ready or its device name does not match",
   "目标实例没有连接上": "The target instance could not be connected",
   "目标实例的数据盘": "the target instance's data disk",
   "目标已有不同的 %s 安装包，请开启「覆盖已安装的游戏」（命令行加 --overwrite）或另选实例": "The target already has a different build of %s. Turn on \"Overwrite installed games\" (--overwrite on the command line) or choose another instance",

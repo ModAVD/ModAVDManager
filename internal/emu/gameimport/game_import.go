@@ -17,7 +17,6 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 	"modavd/internal/host"
-	"modavd/internal/root"
 )
 
 type ImportGame struct {
@@ -56,6 +55,13 @@ type GameImportResult struct {
 }
 
 func apkPaths(ctx context.Context, d importDevice, pkg string) ([]string, error) {
+	if d.offline != nil {
+		files, ok := d.offline.apps[pkg]
+		if !ok {
+			return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
+		}
+		return files, nil
+	}
 	out, err := d.shell(ctx, "pm path --user 0 "+pkg)
 	if err != nil {
 		return nil, err
@@ -80,6 +86,9 @@ func apkPaths(ctx context.Context, d importDevice, pkg string) ([]string, error)
 }
 
 func apkHashes(ctx context.Context, d importDevice, files []string) ([]string, error) {
+	if d.offline != nil {
+		return d.offline.hashes(files)
+	}
 	var args []string
 	for _, f := range files {
 		args = append(args, importQuote(f))
@@ -117,7 +126,13 @@ func copyAPKs(ctx context.Context, src, dst importDevice, pkg string, files []st
 	args := []string{"pm install", mode, "--user 0 --pkg", pkg}
 	for _, f := range files {
 		target := importQuote(path.Join(dir, path.Base(f)))
-		err := importStreamFunc(ctx, src, dst, "cat "+importQuote(f), "cat > "+target, func(w io.Writer, r io.Reader) error { _, err := io.Copy(io.MultiWriter(w, p), r); return err })
+		write := "cat > " + target
+		var err error
+		if src.offline != nil {
+			err = writeImport(ctx, dst, write, func(w io.Writer) error { return src.offline.copyAPK(io.MultiWriter(w, p), f) })
+		} else {
+			err = importStreamFunc(ctx, src, dst, "cat "+importQuote(f), write, func(w io.Writer, r io.Reader) error { _, err := io.Copy(io.MultiWriter(w, p), r); return err })
+		}
 		if err != nil {
 			return err
 		}
@@ -168,6 +183,10 @@ func resourcePaths(ctx context.Context, src importDevice, g ImportGame) ([]strin
 }
 
 func importSize(ctx context.Context, d importDevice, files []string) (int64, error) {
+	if d.offline != nil {
+		size, err := d.offline.size(ctx, files)
+		return size, offlineFailure(err)
+	}
 	if len(files) == 0 {
 		return 0, nil
 	}
@@ -206,6 +225,9 @@ func importSize(ctx context.Context, d importDevice, files []string) (int64, err
 // unreadableFiles lists the ordinary files below file that the shell user cannot read. The source tar skips them,
 // so they are neither transferred nor part of the size to expect. The sizes are added up here: mksh arithmetic is 32 bits.
 func unreadableFiles(ctx context.Context, d importDevice, file string) (n int, bytes int64, example string, err error) {
+	if d.offline != nil {
+		return 0, 0, "", nil
+	}
 	out, err := d.shell(ctx, "set -o pipefail; find "+importQuote(file)+` -type f | { while IFS= read -r p; do [ -r "$p" ] && continue; z=$(stat -c %s "$p") || exit 1; printf '%s\t%s\n' "$z" "$p"; done; }`)
 	if err != nil {
 		return 0, 0, "", err
@@ -444,7 +466,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		if err := copyResource(ctx, src, dst, f, sizes[f], skipped[f].n, skipped[f].example, g.Overwrite, &p); err != nil {
 			return result, resourceImportError(f, err)
 		}
-		if src.direct {
+		if src.direct || src.offline != nil {
 			result.SkippedFiles += skipped[f].n + p.skipped
 		}
 	}
@@ -457,6 +479,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 }
 
 func (m *Service) ImportGames(ctx context.Context, target int, source gamesource.Source, games []ImportGame, progress func(Progress)) ([]GameImportResult, error) {
+	defer gamesource.ReleasePlayer(source)
 	if err := CheckLocalImportData(source, games); err != nil {
 		return nil, err
 	}
@@ -465,7 +488,8 @@ func (m *Service) ImportGames(ctx context.Context, target int, source gamesource
 		return nil, err
 	}
 	m = m.withRuntime(runtime)
-	if _, err := m.instance(target); err != nil {
+	targetInstance, err := m.instance(target)
+	if err != nil {
 		return nil, err
 	}
 	if len(games) == 0 {
@@ -493,49 +517,55 @@ func (m *Service) ImportGames(ctx context.Context, target int, source gamesource
 	if err != nil {
 		return nil, err
 	}
-	id, err := dst.shell(ctx, "getprop ro.boot.qemu.avd_name; getprop sys.boot_completed")
-	if err != nil {
+	if err := checkInstanceDevice(ctx, dst, target, targetInstance.Engine); err != nil {
 		return nil, err
-	}
-	if !slices.Equal(strings.Fields(id), []string{root.AvdName(target), "1"}) {
-		return nil, errs.New(errs.NotReady, "目标实例未就绪或设备编号不符")
 	}
 	// The instance lock went with the manager that held it; a guest command that manager started can still run.
 	if err := checkNoLiveImport(ctx, dst); err != nil {
 		return nil, err
 	}
-	src, err := m.gameSource(ctx, source, noImportTarget)
-	if err != nil {
-		return nil, err
-	}
-	// The source emulator stays as it was (its own start is not undone); only our connection to it is dropped.
-	defer src.disconnect()
-	if source.Kind == "adb" && src.bootID == dst.bootID {
-		return nil, errs.New(errs.InvalidArgument, "来源和目标是同一台设备，请改用源设备的调试端口")
-	}
-	pkgs, err := packageList(ctx, src, "-3")
-	if err != nil {
-		return nil, err
-	}
-	for _, g := range games {
-		if !slices.Contains(pkgs, g.Package) {
-			return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
+	src, counted, err := prepareSource(ctx, m, source, noImportTarget, func(src importDevice) (map[string]gameSizes, error) {
+		if source.Kind == "adb" && src.bootID == dst.bootID {
+			return nil, errs.New(errs.InvalidArgument, "来源和目标是同一台设备，请改用源设备的调试端口")
 		}
-	}
-	if err := checkGamesStopped(ctx, src, dst, games); err != nil {
-		return nil, err
-	}
-	// The time of the whole import (all the games) is told before it starts, so the sizes of all of them are counted
-	// first; the games then use these counts instead of counting again. The count is made here, when the import
-	// starts — never one the estimate kept, as the source may have written files since. The copy itself, its checks
-	// and its clean-up are as they were.
-	if progress != nil {
-		progress(Progress{Step: "precheck", Message: "正在量要搬的大小…"})
-	}
-	counted, err := m.measureGames(ctx, src, source, games)
+		pkgs, err := packageList(ctx, src, "-3")
+		if err != nil {
+			return nil, err
+		}
+		for _, g := range games {
+			if !slices.Contains(pkgs, g.Package) {
+				return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
+			}
+		}
+		if err := checkGamesStopped(ctx, src, dst, games); err != nil {
+			return nil, err
+		}
+		if progress != nil {
+			progress(Progress{Step: "precheck", Message: "正在量要搬的大小…"})
+		}
+		sizes, err := m.measureGames(ctx, src, source, games)
+		if err != nil || src.offline == nil {
+			return sizes, err
+		}
+		// Existing APKs are compared before reuse. Read their source hashes
+		// while a disk failure can still switch the entire plan to ADB.
+		installed, err := packageList(ctx, dst, "-u")
+		if err != nil {
+			return nil, err
+		}
+		for _, g := range games {
+			if slices.Contains(installed, g.Package) {
+				if _, err := src.offline.hashes(src.offline.apps[g.Package]); err != nil {
+					return nil, offlineFailure(err)
+				}
+			}
+		}
+		return sizes, nil
+	})
 	if err != nil {
 		return nil, err
 	}
+	defer src.disconnect()
 	planned := make([]int64, len(games))
 	var total int64
 	for k, g := range games {

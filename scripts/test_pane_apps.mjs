@@ -254,7 +254,7 @@ test('it has to be on; the sources are read then, and none is started by itself'
   assert.equal(server.sent.some(([, x]) => x.includes('game-sources')), false);
   await importing();
   assert.deepEqual(lines('.is-pick'), ['MuMu 12 · 主号', 'MuMu 12 · 小号 (1)', 'MuMu 12 · 小号 (2)', '雷电模拟器', '实例 1']);
-  assert.deepEqual(notes('.is-pick'), ['运行中', '已关机，选择后将自动开机', '已关机，选择后将自动开机', T.imp.no, 'ModAVD 实例']);
+  assert.deepEqual(notes('.is-pick'), ['运行中', '已关机，无法离线读取时会自动开机', '已关机，无法离线读取时会自动开机', T.imp.no, 'ModAVD 实例']);
   assert.deepEqual([isOff(row('雷电模拟器')), row('雷电模拟器').title, ticked(), asked('/api/game-sources/browse')], [true, 'exit 1', [], []]);
   // the arrows only go through them
   row('MuMu 12 · 主号').focus();

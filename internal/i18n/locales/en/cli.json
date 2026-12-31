@@ -339,7 +339,7 @@
   "后备数据盘逻辑大小": "Backing data disk logical size",
   "否": "No",
   "启动于 %v": "Started %v",
-  "启动所选源实例并列出第三方应用": "Start the selected source instance and list its third-party apps",
+  "按需启动源实例并列出第三方应用": "Start the selected source instance if needed and list its third-party apps",
   "命令": "Command",
   "命令 %s 没有选项 %s": "Command %s has no option %s",
   "命令最多执行多少秒（不给用默认值）": "How many seconds the command may run at most (default if omitted)",

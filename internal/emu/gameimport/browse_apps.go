@@ -24,10 +24,12 @@ func (m *Service) BrowseSourceApps(ctx context.Context, source gamesource.Source
 	if err != nil {
 		return nil, err
 	}
-	if d.direct {
-		defer d.disconnect()
+	defer d.disconnect()
+	apps, err := externalBrowseApps(ctx, d)
+	if err == nil && ctx.Err() == nil && d.offline == nil && !d.direct {
+		gamesource.HoldPlayer(source)
 	}
-	return externalBrowseApps(ctx, d)
+	return apps, err
 }
 
 func externalBrowseApps(ctx context.Context, d importDevice) ([]ImportApp, error) {
@@ -64,7 +66,7 @@ func browseAppNames(ctx context.Context, d importDevice, pkgs []string) (map[str
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(pkgs) == 0 {
+	if d.offline != nil || len(pkgs) == 0 {
 		return nil, nil
 	}
 	lookup, cancel := context.WithTimeout(ctx, 8*time.Second)

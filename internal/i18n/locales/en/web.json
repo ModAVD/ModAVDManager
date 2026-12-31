@@ -995,7 +995,7 @@
   "已停用": "Turned off",
   "已停用按键映射": "Key mapping turned off",
   "已允许「{name}」": "“{name}” is allowed",
-  "已关机，选择后将自动开机": "Off. Starts automatically once selected",
+  "已关机，无法离线读取时会自动开机": "Off. Starts automatically if the disk cannot be read offline.",
   "已关闭诊断模式": "Diagnostics mode is off",
   "已关闭诊断模式，并清理 {size} 日志": "Diagnostics mode is off, {size} of logs deleted",
   "已切换到「{name}」的窗口": "Switched to the window of “{name}”",

@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"modavd/internal/emu/contract"
 	"net"
 	"os/exec"
@@ -24,6 +26,7 @@ import (
 )
 
 type importDevice struct {
+	offline    *offlineSource
 	storageDir string
 	m          *Service
 	serial     string
@@ -36,7 +39,7 @@ type importDevice struct {
 	fresh bool
 	// unauthorized: the device asks its user whether to allow debugging. The server keeps the transport meanwhile.
 	unauthorized bool
-	release      func() // share the transport across overlapping direct requests
+	release      func() // release the source disk or the shared ADB connection and player
 }
 
 func (d importDevice) command(ctx context.Context, args ...string) *exec.Cmd {
@@ -186,9 +189,32 @@ func (d importDevice) disconnect() {
 	}
 }
 
-// gameSource connects to the source emulator on the script adb server, starting it when it is off: browsing lists
-// its apps from it and the import moves from it. A failure drops the connection it made.
+// A stopped vendor instance can supply both the app list and the import
+// without a boot. Keep the same source and handles until disconnect.
+var tryOffline = openOffline
+
+func engineCreated(pid uint32) time.Time {
+	p, ok := host.ProcessIdentity(pid)
+	if !ok || p.PID != pid {
+		return time.Time{}
+	}
+	return p.StartedAt()
+}
+
+var acquirePlayer = gamesource.AcquirePlayer
+
 func (m *Service) gameSource(ctx context.Context, source gamesource.Source, target int) (importDevice, error) {
+	if source.Kind == "mumu" || source.Kind == "ldplayer" {
+		if d, err := tryOffline(ctx, source); err == nil {
+			m.log().Debugf("game import: %s %d source=disk", source.Kind, source.Index)
+			return d, nil
+		} else {
+			m.log().Debugf("game import: %s %d source=adb (disk: %T)", source.Kind, source.Index, err)
+		}
+		if err := contract.CtxErr(ctx); err != nil {
+			return importDevice{}, err
+		}
+	}
 	return m.gameSourceStarting(ctx, source, target, true)
 }
 
@@ -231,25 +257,15 @@ func (m *Service) gameSourceStarting(ctx context.Context, source gamesource.Sour
 		}
 		return m.connectInstance(ctx, source.Index)
 	}
-	// created: one of the connects of the retry loop below made the connection (the later ones find it).
-	var connected importDevice
-	created := false
-	defer func() {
-		if failure != nil {
-			connected.fresh = created
-			connected.disconnect()
-		}
-	}()
-	var p gamesource.Player
-	var err error
-	if start {
-		p, err = gamesource.Ready(ctx, source)
-	} else {
-		p, err = gamesource.Connect(ctx, source)
-	}
+	p, release, err := acquirePlayer(ctx, source, start, engineCreated)
 	if err != nil {
 		return importDevice{}, err
 	}
+	defer func() {
+		if failure != nil {
+			release()
+		}
+	}()
 	if importPortConflict(p.Port, m.Root.Ports().InstancePorts(), m.Root.ScriptAdbServerPort(), m.Root.AdbServerPort()) {
 		return importDevice{}, errs.Newf(errs.PortConflict, "源实例端口 %d 与 ModAVD 冲突", p.Port)
 	}
@@ -259,21 +275,20 @@ func (m *Service) gameSourceStarting(ctx context.Context, source gamesource.Sour
 	defer cancel()
 	var last error
 	for {
-		d, err := m.connectImportDevice(deadline, p.Port)
-		if d.serial != "" {
-			connected = d
-			created = created || d.fresh
-		}
+		d, err := m.acquireADBSource(deadline, p.Port)
 		if err == nil {
 			var state string
 			state, err = d.shell(deadline, "getprop sys.boot_completed; pm path --user 0 android")
 			if err == nil && strings.HasPrefix(strings.ReplaceAll(strings.TrimSpace(state), "\r", ""), "1\npackage:") {
-				d.fresh = created
+				drop := d.release
+				d.release = func() { drop(); release() }
 				return d, nil
 			}
 		} else if errs.CodeOf(err) != errs.NotReady && deadline.Err() == nil {
-			return d, err
+			d.disconnect()
+			return importDevice{}, err
 		}
+		d.disconnect()
 		if err != nil {
 			last = err
 		}
@@ -293,6 +308,12 @@ func (m *Service) gameSourceStarting(ctx context.Context, source gamesource.Sour
 }
 
 func packageList(ctx context.Context, d importDevice, flags string) ([]string, error) {
+	if d.offline != nil {
+		if len(d.offline.apps) == 0 {
+			return []string{}, nil
+		}
+		return slices.Sorted(maps.Keys(d.offline.apps)), nil
+	}
 	out, err := d.shell(ctx, "pm list packages "+flags+" --user 0")
 	if err != nil {
 		return nil, err
@@ -313,6 +334,9 @@ func packageList(ctx context.Context, d importDevice, flags string) ([]string, e
 // the app is "<package>:<service>"). The app runs when one of them is the package or starts with "<package>:". An
 // answer that is not a process list (no ps -A, adb trouble) is an error rather than a guess.
 func appRunning(ctx context.Context, d importDevice, pkg string) (bool, error) {
+	if d.offline != nil {
+		return false, nil
+	}
 	out, err := d.shell(ctx, "ps -A -o NAME; echo exit:$?")
 	if err != nil {
 		return false, err
@@ -363,7 +387,7 @@ func (m *Service) SourcePackages(ctx context.Context, source gamesource.Source) 
 	if err != nil {
 		return nil, err
 	}
-	if d.direct {
+	if source.Kind != "modavd" {
 		defer d.disconnect()
 	}
 	return packageList(ctx, d, "-3")
@@ -394,6 +418,10 @@ func listResourceDir(ctx context.Context, d importDevice, base, rel string) ([]R
 			return nil, errs.New(errs.InvalidArgument, "请选择这个游戏自己的资源目录")
 		}
 		dir = path.Join(base, rel)
+	}
+	if d.offline != nil {
+		entries, err := d.offline.list(dir)
+		return entries, offlineFailure(err)
 	}
 	if d.direct && rel == "" {
 		if err := checkPublicFolder(ctx, d, base); err != nil {
@@ -428,27 +456,60 @@ func (m *Service) SourceFiles(ctx context.Context, source gamesource.Source, pkg
 	if !validPackageName(pkg) {
 		return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
 	}
+	d, entries, err := prepareSource(ctx, m, source, target, func(d importDevice) ([]ResourceEntry, error) {
+		pkgs, err := packageList(ctx, d, "-3")
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(pkgs, pkg) {
+			return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
+		}
+		if d.direct && rel == "" {
+			if _, err := sourceAPKs(ctx, d, pkg); err != nil {
+				return nil, err
+			}
+			if err := checkPublicFolder(ctx, d, "obb/"+pkg); err != nil {
+				return nil, err
+			}
+		}
+		return listResourceDir(ctx, d, "data/"+pkg, rel)
+	})
+	if err == nil && source.Kind != "modavd" {
+		d.disconnect()
+	}
+	return entries, err
+}
+
+var errOfflineRead = errors.New("offline game source unavailable")
+
+func offlineFailure(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", errOfflineRead, err)
+}
+
+// Retry only a disk read, once, before installing an APK or publishing files.
+// Release the disk handles first so the emulator can open its images for writing.
+func prepareSource[T any](ctx context.Context, m *Service, source gamesource.Source, target int, read func(importDevice) (T, error)) (importDevice, T, error) {
 	d, err := m.gameSource(ctx, source, target)
+	var result T
 	if err != nil {
-		return nil, err
+		return importDevice{}, result, err
 	}
-	if d.direct {
-		defer d.disconnect()
-	}
-	pkgs, err := packageList(ctx, d, "-3")
-	if err != nil {
-		return nil, err
-	}
-	if !slices.Contains(pkgs, pkg) {
-		return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
-	}
-	if d.direct && rel == "" {
-		if _, err := sourceAPKs(ctx, d, pkg); err != nil {
-			return nil, err
-		}
-		if err := checkPublicFolder(ctx, d, "obb/"+pkg); err != nil {
-			return nil, err
+	result, err = read(d)
+	if d.offline != nil && errors.Is(err, errOfflineRead) && ctx.Err() == nil {
+		d.disconnect()
+		m.log().Debugf("game import: %s %d source=adb after disk preflight", source.Kind, source.Index)
+		d, err = m.gameSourceStarting(ctx, source, target, true)
+		if err == nil {
+			result, err = read(d)
 		}
 	}
-	return listResourceDir(ctx, d, "data/"+pkg, rel)
+	if err != nil && source.Kind != "modavd" {
+		d.disconnect()
+		var zero T
+		return importDevice{}, zero, err
+	}
+	return d, result, err
 }

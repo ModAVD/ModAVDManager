@@ -288,6 +288,7 @@ func (m *Service) releaseTemporary(ctx context.Context, i int) {
 // has no record and is left alone.
 func (m *Service) EndSourceBrowse(ctx context.Context, source gamesource.Source) {
 	if source.Kind != "modavd" {
+		gamesource.ReleasePlayer(source)
 		return
 	}
 	m.releaseTemporary(ctx, source.Index)

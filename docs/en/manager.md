@@ -182,7 +182,7 @@ For the HTTP API specification see [internal/ui/API.en.md](../../internal/ui/API
 Copies games from MuMu, LDPlayer, a local Android 14 instance or another Android device into a ModAVD instance. Windows only. Start the target instance, then click **⋯** on its card and **Import games**.
 
 1. **Choose the source.**
-   - Local MuMu and LDPlayer instances are listed automatically. When the target runs Android 17, local Android 14 instances are listed too. Choosing a source that is off starts it.
+   - Local MuMu and LDPlayer instances are listed automatically. When the target runs Android 17, local Android 14 instances are listed too. For a stopped MuMu or LDPlayer instance, the manager first opens its disks read-only and lists apps by package name. If the format is unsupported, the filesystem needs recovery or the app list cannot be read, the manager starts the source and connects over ADB. Running sources use ADB. Selecting a stopped Android 14 instance still starts it.
    - If MuMu or LDPlayer is not listed, click **Choose folder** and select its installation folder. The manager runs `MuMuManager.exe` or `ldconsole.exe` from it to list the instances, so choose only a folder you trust. If LDPlayer keeps `vms` outside its installation folder, select the data folder as well when asked.
    - For any other running Android device, use **Connect via ADB**: enable ADB debugging on the source and enter its local device debugging port, for example `58526` when the source shows `127.0.0.1:58526`. If the source asks to allow USB debugging, accept it there. `5037` and the ports reserved by ModAVD cannot be used. Only apps of the primary Android user can be imported. Reconnect after the source restarts or its port changes.
 2. **Tick the games and data.** After ticking a game, expand **Data to import** to choose folders of `Android/data`. `files` is ticked by default; it usually holds the game resources and some saves. From an Android 14 instance the whole folder is transferred.
@@ -190,6 +190,9 @@ Copies games from MuMu, LDPlayer, a local Android 14 instance or another Android
 
 Good to know:
 
+- When you close the page, switch sources, finish importing or leave the page idle for 10 minutes, the manager tries to shut down the source it started after all requests finish. It leaves previously running instances and unverified processes alone. Listing sources and estimating sizes never start an instance. If listing games failed, refreshing retries the request and may start the source.
+- Keep the target running. The manager uses ADB to transfer files and install apps on the target. If preflight cannot read the resources or identify the mounted OBB folder, the manager checks the source again over ADB. Transfers already in progress are never retried automatically.
+- If another process in the same Windows session is using the source, or a disk read is still in progress when the emulator needs to start, wait for it to finish before retrying.
 - Only the installation packages, the `.obb` files under `Android/obb/<package>/` and the public files you ticked are copied, as they are. If unreadable files were skipped, you are told at the end.
 - Logins, and saves and settings in the app's private storage, are not transferred.
 - By default the import stops at a different installation package or at a file with the same name but different content. With **Overwrite installed games** on (CLI `--overwrite`), Android checks the signature and version and updates the package. Files with the same name in the selected range are replaced, and files that exist only on the target are kept.
