@@ -24,7 +24,7 @@ type playerBoot struct {
 
 // Finish a dispatched launch and identify its boot even when the client
 // disconnects. Never look for a new PID during the longer Android startup.
-func (u *playerUse) launchAndObserve(ctx context.Context, i installation, s Source) (Player, error) {
+func (u *playerUse) launchAndObserve(ctx context.Context, i installation, s Source, progress *launchProgress) (Player, error) {
 	u.boot = playerBoot{}
 	dispatch, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	started := time.Now()
@@ -37,9 +37,6 @@ func (u *playerUse) launchAndObserve(ctx context.Context, i installation, s Sour
 	ack := time.Now()
 	check, stop := context.WithDeadline(context.Background(), ack.Add(5*time.Second))
 	defer stop()
-	// LDPlayer can still report off for the first few polls. Once
-	// startup is visible, a stopped row means this boot has ended.
-	seenRunning := false
 	// A disconnected caller may still have a dispatched boot. Retry its
 	// lookup, but never move the birth cutoff forward after cancellation.
 	until := ack
@@ -53,21 +50,20 @@ func (u *playerUse) launchAndObserve(ctx context.Context, i installation, s Sour
 		}
 		p, err = i.player(check, s)
 		if err != nil {
+			if check.Err() == context.DeadlineExceeded && errs.CodeOf(err) == errs.Timeout {
+				return Player{}, nil
+			}
 			if p.Error != 0 || errs.CodeOf(err) == errs.NotFound {
 				return Player{}, err
 			}
 			continue
 		}
-		if p.launchFailed {
-			return Player{}, errs.New(errs.LaunchFailed, "源模拟器未能完成操作")
+		if err := progress.observe(p); err != nil {
+			return Player{}, err
 		}
 		if !p.Running && !p.Ready && !p.unknownState {
-			if seenRunning {
-				return Player{}, errs.New(errs.LaunchFailed, "源模拟器未能完成操作")
-			}
 			continue
 		}
-		seenRunning = p.Running
 		if !p.Running || check.Err() != nil {
 			return p, nil
 		}

@@ -343,6 +343,20 @@ func (i installation) ready(ctx context.Context, s Source, launch bool) (Player,
 	return i.waitReady(ctx, s, launch, nil)
 }
 
+type launchProgress struct {
+	seenRunning bool
+}
+
+// A stopped row can persist after launch. It signals an exit only after
+// startup was observed, even if the PID observation window has ended.
+func (l *launchProgress) observe(p Player) error {
+	if p.launchFailed || (l.seenRunning && !p.Running && !p.Ready && !p.unknownState) {
+		return errs.New(errs.LaunchFailed, "源模拟器未能完成操作")
+	}
+	l.seenRunning = l.seenRunning || p.Running || p.Ready
+	return nil
+}
+
 func (i installation) waitReady(ctx context.Context, s Source, launch bool, owner *playerUse) (Player, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
@@ -350,7 +364,8 @@ func (i installation) waitReady(ctx context.Context, s Source, launch bool, owne
 	if err != nil {
 		return Player{}, err
 	}
-	if !p.Running && !p.Ready {
+	progress := launchProgress{seenRunning: p.Running || p.Ready}
+	if !progress.seenRunning {
 		if !launch || p.unknownState || p.enginePID != 0 {
 			return Player{}, errs.New(errs.NotReady, "源模拟器没有在运行")
 		}
@@ -358,7 +373,7 @@ func (i installation) waitReady(ctx context.Context, s Source, launch bool, owne
 			return Player{}, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
 		}
 		if owner != nil {
-			p, err = owner.launchAndObserve(ctx, i, s)
+			p, err = owner.launchAndObserve(ctx, i, s, &progress)
 		} else {
 			err = i.launch(ctx, s.Index)
 		}
@@ -395,11 +410,11 @@ func (i installation) waitReady(ctx context.Context, s Source, launch bool, owne
 		if err != nil {
 			return Player{}, err
 		}
-		if p.launchFailed || (!p.Running && !p.Ready && !p.unknownState) {
+		if err := progress.observe(p); err != nil {
 			if owner != nil {
 				owner.boot = playerBoot{}
 			}
-			return Player{}, errs.New(errs.LaunchFailed, "源模拟器未能完成操作")
+			return Player{}, err
 		}
 	}
 }

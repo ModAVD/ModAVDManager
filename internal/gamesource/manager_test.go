@@ -39,21 +39,27 @@ func TestConnectRefusesAClosedSourceWithoutLaunching(t *testing.T) {
 
 func TestReadyAfterSlowLaunch(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		owner *playerUse
+		name     string
+		owner    *playerUse
+		slowPoll bool
 	}{
-		{"import", &playerUse{}},
-		{"ready", nil},
+		{"import", &playerUse{}, false},
+		{"poll crosses observation deadline", &playerUse{}, true},
+		{"ready", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var launched time.Time
-				i := installation{kind: "mumu", run: func(_ context.Context, args ...string) ([]byte, error) {
+				i := installation{kind: "mumu", run: func(ctx context.Context, args ...string) ([]byte, error) {
 					switch strings.Join(args, " ") {
 					case "control -v 0 launch":
 						launched = time.Now()
 						return []byte(`{"errcode":0}`), nil
 					case "info -v all":
+						if tc.slowPoll && !launched.IsZero() && time.Since(launched) < 5*time.Second {
+							<-ctx.Done()
+							return nil, errs.New(errs.Timeout, "poll timed out")
+						}
 						if !launched.IsZero() && time.Since(launched) >= 7*time.Second {
 							return []byte(mumuReadyDict), nil
 						}
