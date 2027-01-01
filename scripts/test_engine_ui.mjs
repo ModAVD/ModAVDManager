@@ -883,6 +883,33 @@ test('only a supported Windows Next instance can export and it must be shut down
   assert.equal((await menu({ engine: 'next', status: 'online', running: true }, { archive: true, caps: NEXT_CAPS })).named(action).disabled, true);
   assert.equal((await menu({ engine: 'next', status: 'create_failed', initialized: false }, { archive: true, caps: NEXT_CAPS })).named(action).disabled, true);
   assert.equal((await menu({ engine: 'next' }, { archive: true, caps: NEXT_CAPS })).named(action).disabled, false);
+  const shared = await menu({ engine: 'next', data_space: { shared_object: 'pool', host_bytes: 2 ** 30 } }, { archive: true, caps: NEXT_CAPS });
+  assert.ok(shared.named(action).disabled);
+  assert.match(shared.named(action).note, /modavd disk 3 detach/);
+  assert.match(shared.named('存储空间').value, /独占 1 GB · 共享/);
+});
+
+test('an export dialog rechecks sharing before it starts a job', async () => {
+  let ctl;
+  const m = await load('instance-archive.js', {
+    'actions.js': { archiveInstance: () => assert.fail('unexpected export') },
+    'dom.js': dom,
+    'ui.js': { openDialog: (options) => (ctl = { options }) },
+  }, { window: { modavdChooseInstanceArchive: async (mode) => {
+    assert.equal(mode, 'save');
+    return { path: 'test.modavd' };
+  } } });
+  const inst = { index: 0, engine: 'next', status: 'offline', data_space: { shared_bytes: 1 } };
+  m.S.list = { instance_archive_supported: true, instances: [inst] };
+  m.mod.openInstanceArchive(0);
+  assert.equal(ctl, undefined);
+  inst.data_space = {};
+  m.mod.openInstanceArchive(0);
+  await all(ctl.options.body).find((x) => x.tagName === 'BUTTON' && x.textContent === '另存为…').dispatch('click');
+  assert.equal(ctl.options.body.querySelector('#archive-path').value, 'test.modavd');
+  inst.data_space = { shared_object: 'pool' };
+  await ctl.options.onSubmit();
+  assert.match(ctl.options.body.textContent, /modavd disk 0 detach/);
 });
 
 test('the instance restore form does not upload files or start a job until confirmed', async () => {

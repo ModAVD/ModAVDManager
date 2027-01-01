@@ -18,6 +18,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/disk"
+	"modavd/internal/emu/sharedisk"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -126,7 +127,11 @@ func (s *Service) Run(ctx context.Context, i int, opt Options) (*Result, error) 
 	if _, err := s.RequireDiskEngine(in, func(d engine.DiskOps) bool { return d.Trim }, "回收磁盘空间"); err != nil {
 		return nil, err
 	}
-	if _, err := s.RequireDiskEngine(in, func(d engine.DiskOps) bool { return d.Compact }, "整理磁盘"); err != nil {
+	spec, err := s.RequireDiskEngine(in, func(d engine.DiskOps) bool { return d.Compact }, "整理磁盘")
+	if err != nil {
+		return nil, err
+	}
+	if err := sharedisk.RequirePrivate(i, filepath.Join(in.Dir, spec.DataDiskOverlay())); err != nil {
 		return nil, err
 	}
 

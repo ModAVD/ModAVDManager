@@ -6,6 +6,8 @@ macOS 版还在开发，没有可下载的整包，要自己装配。只支持 A
 
 官方只发布后端：命令行、HTTP API、MCP 和在浏览器里打开的管理页面。桌面界面由社区提供，macOS 用 [ModAVD-Mac-UI](https://github.com/ModAVD/ModAVD-Mac-UI)。
 
+普通复制和共享复制均未在 macOS 真机的 APFS 卷上验证。操作前请先[备份完整的实例目录和登记文件](cli.md#共享数据盘)。
+
 ## 准备根目录
 
 按 ModAVD 仓库的 [Next 无头测试包](https://github.com/ModAVD/ModAVD/blob/main/docs/macos/NextHeadless.md)构建命令行并装配根目录。装好后的 `sdk` 里有：
@@ -119,9 +121,11 @@ PYTHON
 
 在兼容的根目录中，用 `update prepare` 或 `update install` 指定本地签名整包时，必须同时传入 `--package ZIP --sha256 HEX`。`ZIP` 是文件路径，`HEX` 是从独立可信渠道取得的 SHA-256 摘要（64 个十六进制字符）。
 
+在 APFS 上可以完整复制已关机的实例。[共享数据盘](cli.md#共享数据盘)还未在原生 macOS 上实测。请保留 SDK 中的 `qemu-img`。
+
 ## 尚不支持
 
-- 复制、导出和导入实例，以及指定实例存放位置。
+- 导出和导入实例，以及指定实例存放位置。
 - 磁盘命令 `trim`、`compact` 和 `reclaim`，以及给已有实例的数据盘扩容。`disk <i> info` 可以用。
 - 按应用走代理、应用保活、应用 root、按键映射和诊断模式。
 - 机型预设、自定义 CPU 和 GPU 名称，以及设置实例的语言和时区。

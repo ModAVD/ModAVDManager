@@ -44,7 +44,7 @@ internal/root/root.go	resolve	root.CurrentPlatform	1	1	1
 [N2] Existing host-specific disk, overlay and file handling.
 internal/emu/hostlaunch/data_encryption.go	var.dataEncryptionPlatformWindows	root.CurrentPlatform	1	1	1
 internal/emu/disk/autotrim.go	Service.TryAutoTrim	root.CurrentPlatform	1	1	1
-internal/emu/disk/disk.go	RequireCompactFS	root.CurrentPlatform	1	1	1
+internal/emu/disk/disk.go	requireReplaceFS	root.CurrentPlatform	1	1	1
 internal/emu/disk/disk.go	Service.rewriteDataDisk	root.CurrentPlatform	1	1	1
 internal/emu/disk/dldisk.go	Service.SetupDownloadDisk	root.CurrentPlatform	1	1	1
 internal/emu/instance_delete.go	Manager.Delete	root.CurrentPlatform	1	1	1

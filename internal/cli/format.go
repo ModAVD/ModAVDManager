@@ -481,6 +481,9 @@ func dataSpaceSummary(d emu.DataSpace) string {
 	host := "宿主占用读不到"
 	if d.HostBytes >= 0 {
 		host = fmt.Sprintf("宿主占用 %.1f GB", float64(d.HostBytes)/(1<<30))
+		if d.SharedBytes > 0 {
+			host = fmt.Sprintf("独占 %.2f MiB，共享 %.2f GiB", float64(d.HostBytes)/(1<<20), float64(d.SharedBytes)/(1<<30))
+		}
 	}
 	if d.TotalBytes > 0 {
 		return fmt.Sprintf("%s，上次开机剩余 %.1f GB", host, float64(d.FreeBytes)/(1<<30))
@@ -636,9 +639,16 @@ func formatForgetStorage(w io.Writer, r *ForgetStorageResult) {
 
 func formatClone(w io.Writer, r *emu.CloneResult) {
 	in := r.Instance
-	fmt.Fprintf(w, "已把实例 %d 复制成%s，复制了 %.1f GB\n", r.Source, instLabel(in.Index, in.Name, in.Title), float64(r.CopiedBytes)/(1<<30))
+	if r.Shared != nil {
+		fmt.Fprintf(w, "已把实例 %d 复制成%s，副本文件约 %.2f MiB（未扣除文件系统共享的空间）\n", r.Source, instLabel(in.Index, in.Name, in.Title), float64(r.CopiedBytes)/(1<<20))
+	} else {
+		fmt.Fprintf(w, "已把实例 %d 复制成%s，复制了 %.1f GB\n", r.Source, instLabel(in.Index, in.Name, in.Title), float64(r.CopiedBytes)/(1<<30))
+	}
 	fmt.Fprintf(w, "adb 地址：%s\n", in.AdbAddress)
 	fmt.Fprintf(w, "路径：%s\n", in.Path)
+	if r.Shared != nil {
+		formatSharedDisk(w, r.Shared)
+	}
 }
 
 // formatCreateBatch: each new instance as create prints it, then the ones not made.
@@ -1133,6 +1143,10 @@ func formatDisk(w io.Writer, r *emu.DiskTrimResult) {
 // formatDiskHuman picks the text form of a `disk` result by its type (trim and info return different results).
 func formatDiskHuman(w io.Writer, data any) {
 	switch r := data.(type) {
+	case *emu.SharedDiskResult:
+		if r != nil {
+			formatSharedDisk(w, r)
+		}
 	case *emu.DiskTrimResult:
 		if r != nil {
 			formatDisk(w, r)
@@ -1315,5 +1329,27 @@ func formatDeviceOptions(w io.Writer, r *emu.DeviceOptions) {
 	fmt.Fprintf(w, "机型预设可用：%s\n", yesNo(r.ProfileAvailable))
 	for _, p := range r.DeviceProfiles {
 		fmt.Fprintf(w, "  %s\t%s (%s)\n", p.ID, p.Name, p.Model)
+	}
+}
+
+func formatSharedDisk(w io.Writer, r *emu.SharedDiskResult) {
+	if r.Object == "" {
+		fmt.Fprintf(w, "独立数据盘，写入层占用 %.2f MiB\n", float64(r.OverlayBytes)/(1<<20))
+		return
+	}
+	fmt.Fprintf(w, "共享盘 %s，占用 %.2f GiB，索引 %.2f MiB，独立写入层 %.2f MiB\n", r.Object, float64(r.ImageBytes)/(1<<30), float64(r.IndexBytes)/(1<<20), float64(r.OverlayBytes)/(1<<20))
+	if r.Content == "" {
+		fmt.Fprintln(w, "已直接复用原盘。按内容合并已有实例时会建立哈希索引")
+	} else {
+		fmt.Fprintf(w, "只读底盘索引 SHA-256 %s\n", r.Content)
+	}
+	if r.MatchedBytes > 0 {
+		fmt.Fprintf(w, "相同位置命中 %.2f GiB 的非零数据块\n", float64(r.MatchedBytes)/(1<<30))
+	}
+	if r.IndexCreated {
+		fmt.Fprintln(w, "已建立哈希索引，可再次运行 verify-shared 复核")
+	}
+	if r.Verified {
+		fmt.Fprintln(w, "共享盘与哈希索引校验通过")
 	}
 }

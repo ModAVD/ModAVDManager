@@ -353,6 +353,8 @@ type Instance struct {
 	StorageUnavailable bool
 	StorageRootMoved   bool
 	StorageRemoving    bool
+	LocalRemovalID     string
+	DeletePendingID    string
 	Index              int
 	Name               string // mas_<i>
 	Title              string // avd.ini.displayname, or Name
@@ -611,12 +613,18 @@ func isRegularFile(path string) bool {
 // config.ini still lists the instance, with an empty config. An avd directory that exists but cannot be listed is
 // an error here (AUTO-MAS's glob would silently find nothing).
 func List(r *root.Root) ([]*Instance, error) {
-	return listInstances(r, nil)
+	return listInstances(r, nil, false)
+}
+
+// ListForStatus also includes recovery cards for registered, empty local
+// directories. Do not offer them to callers looking for usable instances.
+func ListForStatus(r *root.Root) ([]*Instance, error) {
+	return listInstances(r, nil, true)
 }
 
 // Get and List recognize the same registrations, including noncanonical INI
 // names. For a single slot, skip other storage roots and config files.
-func listInstances(r *root.Root, only *int) ([]*Instance, error) {
+func listInstances(r *root.Root, only *int, includeLocalRemoval bool) ([]*Instance, error) {
 	home := r.AvdHome()
 	if fi, err := os.Stat(home); err != nil || !fi.IsDir() {
 		return []*Instance{}, nil
@@ -654,11 +662,26 @@ func listInstances(r *root.Root, only *int) ([]*Instance, error) {
 				StorageUnavailable: true, StorageRootMoved: reason == "storage_root_moved", StorageRemoving: reason == "storage_removing"})
 			continue
 		}
+		if id, pendingErr := r.DeletePendingID(i, dir); id != "" || pendingErr != nil {
+			name := root.AvdName(i)
+			kind, _ := engine.Of(instancesMeta.Get(strconv.Itoa(i)).Obj())
+			out = append(out, &Instance{Index: i, Name: name, Title: name, Dir: dir, Engine: kind, Config: NewIni(),
+				StorageUnavailable: true, StorageRemoving: id != "", DeletePendingID: id})
+			continue
+		}
 		if !hasINI {
 			continue
 		}
 		cfgPath := filepath.Join(dir, "config.ini")
 		if !isRegularFile(cfgPath) {
+			if includeLocalRemoval && dir == r.DefaultInstanceDir(i) && metaErr == nil {
+				if id := r.LocalRemovalID(i); id != "" {
+					name := root.AvdName(i)
+					kind, _ := engine.Of(instancesMeta.Get(strconv.Itoa(i)).Obj())
+					out = append(out, &Instance{Index: i, Name: name, Title: name, Dir: dir, Engine: kind, Config: NewIni(),
+						StorageUnavailable: true, StorageRemoving: true, LocalRemovalID: id})
+				}
+			}
 			continue
 		}
 		cfg, err := ReadIni(cfgPath)
@@ -776,13 +799,16 @@ func LegacyImageUsers(r *root.Root) ([]int, error) {
 // Get is one instance; errs.NotFound when it does not exist. It is List's entry for i, so it finds exactly what
 // AUTO-MAS's _instance finds.
 func Get(r *root.Root, i int) (*Instance, error) {
-	list, err := listInstances(r, &i)
+	list, err := listInstances(r, &i, false)
 	if err != nil {
 		return nil, err
 	}
 	for _, in := range list {
 		if in.Index == i {
 			if in.StorageUnavailable {
+				if in.DeletePendingID != "" {
+					return nil, root.StorageRemovingError(i)
+				}
 				if _, err := r.ResolveInstanceDir(i); err != nil {
 					return nil, err
 				}
@@ -2073,6 +2099,35 @@ func writeInstanceConfig(r *root.Root, i int, changes [][2]string, drop ...strin
 	return WriteIni(path, cfg)
 }
 
+// ResumeLocalRemoval never enters the recursive delete path. Windows
+// checks the registration and removes only the confirmed empty directory.
+func ResumeLocalRemoval(r *root.Root, i int, id string) error {
+	l, noDir, err := lockInstance(r, i)
+	if err != nil {
+		return err
+	}
+	if noDir {
+		return notFound(i)
+	}
+	err = r.FinishLocalRemoval(i, id)
+	l.Unlock()
+	if err == nil {
+		os.Remove(r.ConfigLockPath(i)) // Windows only, as in Delete
+	} else if errs.CodeOf(err) == errs.Internal {
+		return deleteFolderError(r.DefaultInstanceDir(i), err)
+	}
+	return err
+}
+
+// StorageRemoval selects one storage backend before taking the config lock.
+// A local backend may decline a legacy or incomplete registration, in which
+// case Delete cleans up the leftovers as usual.
+type StorageRemoval struct {
+	PendingID string
+	Local     func(int) (handled bool, err error)
+	External  func(int, string) error
+}
+
 // Delete removes mas_<i>.avd\ (with the data disk), mas_<i>.ini and instances.<i>. The caller checks it is stopped.
 // Like AUTO-MAS delete_instance_files it takes whatever of the three is there, so it also clears what a delete or a
 // create that stopped half-way left behind (an .ini without the directory, a directory without config.ini).
@@ -2080,10 +2135,12 @@ func writeInstanceConfig(r *root.Root, i int, changes [][2]string, drop ...strin
 // mas-avd.json must be readable first (it is never overwritten when it is not, so instances.<i> could not go). An
 // instance directory that is a link or junction is refused, as Python's shutil.rmtree refuses it: deleting through it
 // would wipe data stored elsewhere. Runs under the instance's root.LockInstanceConfig, whose file goes too once the
-// delete succeeded. Pass nil for a local instance. For external storage
-// the manager supplies a callback to verify the registration under the
+// delete succeeded. The manager supplies the selected storage operation to verify the registration under the
 // same lock. Never switch between local and external deletion on a retry.
-func Delete(r *root.Root, i int, removeStorage func(int, string) error) error {
+func Delete(r *root.Root, i int, storage *StorageRemoval) error {
+	if storage == nil {
+		storage = &StorageRemoval{}
+	}
 	if i < 0 {
 		return errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
 	}
@@ -2095,16 +2152,20 @@ func Delete(r *root.Root, i int, removeStorage func(int, string) error) error {
 		return err
 	}
 	if noDir {
-		if removeStorage != nil {
+		if storage.External != nil || storage.PendingID != "" {
 			return notFound(i)
 		}
 		// no avd directory: only instances.<i> can be left
 		return r.RemoveInstanceMeta(i)
 	}
-	err = deleteInstanceFiles(r, i, removeStorage)
+	platform := root.CurrentPlatform()
+	if !platform.Windows() {
+		storage = &StorageRemoval{External: storage.External}
+	}
+	err = deleteInstanceFiles(r, i, storage)
 	l.Unlock()
 	// On Linux unlinking a lock under a waiting writer creates two independent flocks.
-	if err == nil && !root.CurrentPlatform().Linux() {
+	if err == nil && !platform.Linux() {
 		// Best effort, and only once nobody holds it: a lock file another writer still has open cannot be deleted
 		// (that writer then finds no instance).
 		os.Remove(r.ConfigLockPath(i))
@@ -2135,10 +2196,53 @@ func RemoveTree(dir string) error {
 	}
 }
 
-func deleteInstanceFiles(r *root.Root, i int, removeStorage func(int, string) error) error {
+// Under the config lock, repair only registrations whose local identity
+// is clear: the old bundle has gone, or a matching path lacks path.rel.
+// Keep the empty-directory recovery checks just as strict after a failure.
+func prepareLocalDelete(r *root.Root, i int, dir string) error {
+	path := IniPath(r, i)
+	st, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !st.Mode().IsRegular() || st.Size() > 32768 {
+		return fs.ErrInvalid
+	}
+	reg, err := ReadIni(path)
+	if err != nil {
+		return err
+	}
+	if _, external := reg.Get(root.ExternalStorageKey); external {
+		return fs.ErrInvalid
+	}
+	_, hasRel := reg.Get("path.rel")
+	legacy := !hasRel && ManagedPathEqual(reg.Value("path"), dir)
+	if !legacy && MovedRoot(r, i, reg) == "" {
+		return nil
+	}
+	if _, err := os.Lstat(filepath.Join(dir, root.StorageOwner)); !errors.Is(err, fs.ErrNotExist) {
+		return errs.Newf(errs.NotReady, "实例 %d 的默认目录中有外部实例归属标记，无法删除", i)
+	}
+	if home, err := os.Lstat(r.AvdHome()); err != nil || !home.IsDir() {
+		return fs.ErrInvalid
+	}
+	if !r.HasInstanceMeta(i) {
+		return nil
+	}
+	reg.Set("path", dir)
+	reg.Set("path.rel", filepath.Join(root.AvdDir, root.AvdName(i)+".avd"))
+	return WriteIni(path, reg)
+}
+
+func deleteInstanceFiles(r *root.Root, i int, storage *StorageRemoval) error {
 	dir, err := r.ResolveDeleteDir(i)
 	if err != nil {
 		return err
+	}
+	if storage.PendingID != "" {
+		if err := r.CheckPendingRemoval(i, dir, storage.PendingID); err != nil {
+			return err
+		}
 	}
 	if dir != r.DefaultInstanceDir(i) {
 		if reg, e := ReadIni(IniPath(r, i)); e == nil && !ManagedPathEqual(reg.Value("path"), dir) {
@@ -2146,36 +2250,55 @@ func deleteInstanceFiles(r *root.Root, i int, removeStorage func(int, string) er
 		} else if e != nil && !errors.Is(e, fs.ErrNotExist) {
 			return e
 		}
-		if removeStorage == nil {
+		if storage.External == nil || storage.Local != nil {
 			return fs.ErrInvalid
 		}
-		if err := removeStorage(i, dir); err != nil {
+		if err := storage.External(i, dir); err != nil {
 			if errs.CodeOf(err) != errs.Internal {
 				return err
 			}
 			return deleteFolderError(dir, err)
 		}
-	} else {
-		if removeStorage != nil {
-			return errs.Newf(errs.NotReady, "实例 %d 的登记路径与存放目录不符，无法删除", i)
+		return nil // the external backend removes the slot metadata before releasing its record
+	}
+	if storage.External != nil {
+		return errs.Newf(errs.NotReady, "实例 %d 的登记路径与存放目录不符，无法删除", i)
+	}
+	if fi, err := os.Lstat(dir); err == nil {
+		if fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			return errs.New(errs.Unsupported, "实例文件夹是链接，不能通过它删除数据").WithOutput(dir).
+				WithAdvice("请先核对链接实际指向的文件夹")
 		}
-		if fi, err := os.Lstat(dir); err == nil {
-			if fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
-				return errs.New(errs.Unsupported, "实例文件夹是链接，不能通过它删除数据").WithOutput(dir).
-					WithAdvice("请先核对链接实际指向的文件夹")
+		if storage.Local != nil {
+			if err := prepareLocalDelete(r, i, dir); err != nil {
+				return err
 			}
-			if err := RemoveTree(dir); err != nil {
-				if errors.Is(err, errStorageOwner) {
-					return errs.Newf(errs.NotReady, "实例 %d 的默认目录中有外部实例归属标记，无法删除", i)
-				}
+			handled, err := storage.Local(i)
+			if err != nil && errs.CodeOf(err) == errs.Internal {
 				return deleteFolderError(dir, err)
 			}
+			if handled || err != nil {
+				return err
+			}
 		}
-		if err := os.Remove(IniPath(r, i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return errs.Wrap(errs.Internal, err, "无法删除实例的登记文件").WithOutput(fmt.Sprintf("删除 %s 失败：%v", IniPath(r, i), err))
+		if err := RemoveTree(dir); err != nil {
+			if errors.Is(err, errStorageOwner) {
+				return errs.Newf(errs.NotReady, "实例 %d 的默认目录中有外部实例归属标记，无法删除", i)
+			}
+			return deleteFolderError(dir, err)
 		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return deleteFolderError(dir, err)
 	}
-	return r.RemoveInstanceMeta(i)
+	// Even an incomplete registration holds the index until its settings
+	// are cleared. Never release the last name before committing metadata.
+	if err := r.RemoveInstanceMeta(i); err != nil {
+		return err
+	}
+	if err := os.Remove(IniPath(r, i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errs.Wrap(errs.Internal, err, "无法删除实例的登记文件").WithOutput(fmt.Sprintf("删除 %s 失败：%v", IniPath(r, i), err))
+	}
+	return nil
 }
 
 func deleteFolderError(dir string, err error) *errs.Error {

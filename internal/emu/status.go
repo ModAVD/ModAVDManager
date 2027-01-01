@@ -19,7 +19,9 @@ import (
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/guesttune"
 	emuinstallerx "modavd/internal/emu/installerx"
+	"modavd/internal/emu/instancearchive"
 	"modavd/internal/emu/ksu"
+	"modavd/internal/emu/sharedisk"
 	"modavd/internal/engine"
 	"modavd/internal/guestctl"
 	"modavd/internal/host"
@@ -110,11 +112,13 @@ func (m *Manager) List(ctx context.Context) (*ListResult, error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
 	}
-	insts, err := avd.List(m.Root)
+	insts, err := avd.ListForStatus(m.Root)
 	if err != nil {
 		return nil, err
 	}
-	insts = slices.DeleteFunc(insts, func(in *avd.Instance) bool { return !in.VisibleOnHost() })
+	insts = slices.DeleteFunc(insts, func(in *avd.Instance) bool {
+		return !in.VisibleOnHost() || in.LocalRemovalID != "" && instancearchive.StageOccupied(in.Dir)
+	})
 	indexes := make([]int, len(insts))
 	for k, in := range insts {
 		indexes[k] = in.Index
@@ -230,6 +234,8 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		info.StorageUnavailable = true
 		info.StorageRootMoved = in.StorageRootMoved
 		info.StorageRemoving = in.StorageRemoving
+		info.LocalRemovalID = in.LocalRemovalID
+		info.DeletePendingID = in.DeletePendingID
 		info.Status = StatusOffline
 		if p != nil {
 			info.Running, info.PID, info.Status = true, int(p.PID), StatusStarting
@@ -421,8 +427,20 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		currentDiskGB = int(hdr.VirtualSize >> 30)
 		info.DataGrowth = nextGrowthStatus(in, meta, startHeld, hdr.VirtualSize)
 	}
-	info.DataSpace = dataSpaceInfo(i, meta, currentDiskGB, hostFree)
-	info.DataSpace.HostBytes = hostDataBytes(in.Dir, in.Engine)
+	var usage sharedisk.Usage
+	var shared bool
+	if spec, ok := engine.For(in.Engine); ok {
+		usage, shared = sharedisk.Measure(in.Dir, spec.DataDiskBacking(), spec.DataDiskOverlay())
+	}
+	info.DataSpace = dataSpaceInfo(i, meta, currentDiskGB, hostFree, shared)
+	if shared {
+		info.DataSpace.HostBytes = usage.HostBytes
+		info.DataSpace.SharedBytes = usage.SharedBytes
+		info.DataSpace.SharedObject = usage.Object
+		info.DataGrowth.PauseSharedGrowth(i)
+	} else {
+		info.DataSpace.HostBytes = hostDataBytes(in.Dir, in.Engine)
+	}
 	if in.Engine == engine.Next {
 		info.Bridge = bridgeStateOff
 		if nextBridgeSupported(in) && in.NextBridge != "" {

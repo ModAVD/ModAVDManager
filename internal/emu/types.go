@@ -101,6 +101,8 @@ type InstanceInfo struct {
 	StorageUnavailable bool   `json:"storage_unavailable,omitempty"`
 	StorageRootMoved   bool   `json:"storage_root_moved,omitempty"`
 	StorageRemoving    bool   `json:"storage_removing,omitempty"`
+	LocalRemovalID     string `json:"local_removal_id,omitempty"`
+	DeletePendingID    string `json:"delete_pending_id,omitempty"`
 	// Translator is what the last cold boot ran ARM64 code with, Windows Next Play only.
 	Translator *TranslatorStatus `json:"translator,omitempty"`
 	// Installer is the system package installer of the last cold boot, Windows Next Play only.

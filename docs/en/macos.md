@@ -6,6 +6,8 @@ The macOS version is in development. There is no full ModAVD package to download
 
 Only the back end is shipped here: the CLI, the HTTP API, MCP and the manager page, which opens in the browser. Desktop front ends come from the community. On macOS, use [ModAVD-Mac-UI](https://github.com/ModAVD/ModAVD-Mac-UI).
 
+Full and shared copies still need testing on APFS on a real Mac. [Back up the entire instance directory and registration file](cli.md#shared-data-disks) before trying either.
+
 ## Preparing the root folder
 
 Follow [Headless Next test package](https://github.com/ModAVD/ModAVD/blob/main/docs/macos/NextHeadless.en.md) in the ModAVD repository to build the CLI and assemble the root folder. The finished `sdk` contains:
@@ -119,9 +121,11 @@ The [local update package](../macos/MACOS.en.md) contains `sdk/emulator` but can
 
 In a compatible root folder, pass `--package ZIP --sha256 HEX` together when specifying a signed local full package for `update prepare` or `update install`. `ZIP` is the file path. `HEX` is the 64-character hexadecimal SHA-256 digest obtained from an independent, trusted source.
 
+On APFS you can make full copies of stopped instances. The [shared data disk](cli.md#shared-data-disks) path still needs testing on native macOS. Keep `qemu-img` in the SDK.
+
 ## Not supported yet
 
-- Copying, exporting and importing instances, and choosing where an instance is stored.
+- Exporting and importing instances, and choosing where an instance is stored.
 - The disk commands `trim`, `compact` and `reclaim`, and enlarging the data disk of an existing instance. `disk <i> info` works.
 - Per-app proxy, app keepalive, app root access, key mapping and diagnostic mode.
 - Device presets, custom CPU and GPU names, and setting an instance's language and time zone.

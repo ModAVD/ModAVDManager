@@ -118,6 +118,38 @@ test('the storage: what it takes beside what is left; the row on the settings pa
   assert.deepEqual([text('.notice b'), text('.notice-text > span')], ['数据盘待扩容', '空间不足']);
 });
 
+test('a shared disk shows both allocations, pauses growth and blocks reclaim', async () => {
+  await show(next(0, { config: MANUAL, data_space: { host_bytes: GB / 16, shared_bytes: 33 * GB, host_free_bytes: 3 * GB } }));
+  await open('disk');
+  assert.equal(text('.disk-now div'), '独占 64 MB · 共享 33 GB');
+  assert.equal(one('.disk-bar').children[0].style.width, '91.7%');
+  assert.ok(limit().disabled);
+  assert.ok(all('.radios button').every(isOff));
+  assert.ok(isOff(button('释放空间')));
+  await click(button('释放空间'));
+  assert.deepEqual(posts(), []);
+  assert.match(text('.pane-body'), /modavd disk 0 detach/);
+  await open('info');
+  assert.equal(facts().占用空间, '独占 64 MB · 共享 33 GB');
+});
+
+test('sharing without a size estimate holds only the disk edit until detached', async () => {
+  await show(next(0, { config: MANUAL }));
+  await open('disk');
+  await type(limit(), '96');
+  p.edits.change(S.list.instances[0], 'cpu', 4);
+  await change(0, { data_space: { host_bytes: GB, shared_object: 'pool' } });
+  assert.ok(limit().disabled);
+  assert.equal(one('.disk-bar'), null);
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { cpu: 4 }]]);
+  assert.match(said(), /modavd disk 0 detach/);
+  await change(0, { data_space: { host_bytes: GB } });
+  assert.equal(limit().disabled, false);
+  await click(button('保存'));
+  assert.deepEqual(patches().at(-1), [0, { data_partition_gb: 96 }]);
+});
+
 test('Android 17: the limit changes only while off, and waiting for that it does not keep the rest from being saved', async () => {
   await show(next(0, { config: MANUAL }));
   await open('disk');
@@ -425,11 +457,66 @@ test('a copy: the instance has to be off, then its name and 复制', async () =>
   assert.deepEqual(posts().at(-1), ['/api/instances/2/start', {}]);
 });
 
+test('a shared copy is opt-in and does not need room for a second full disk', async () => {
+  await show(next(0, { data_space: { host_bytes: 23 * GB, host_free_bytes: 3 * GB } }));
+  await open('clone');
+  const mode = one('[role="switch"]', copyForm());
+  assert.equal(mode.getAttribute('aria-checked'), 'false');
+  assert.equal(isOff(button('复制')), true);
+  await click(mode);
+  assert.equal(mode.getAttribute('aria-checked'), 'true');
+  assert.equal(isOff(button('复制')), false);
+  assert.equal(text('.tip'), T.clone.warning);
+  await type(one('input'), '共享副本');
+  p.fire(copyForm(), 'submit');
+  await settle();
+  assert.deepEqual(posts(), [['/api/instances/0/clone', { title: '共享副本', shared: true }]]);
+});
+
+test('a full copy includes the shared disk in its estimate and leaves unknown sizes unknown', async () => {
+  await show(next(0, { data_space: { host_bytes: GB, shared_bytes: 24 * GB, host_free_bytes: 5 * GB } }));
+  await open('clone');
+  assert.equal(text('.tip'), T.clone.note('25 GB'));
+  assert.ok(isOff(button('复制')));
+  await change(0, { data_space: { host_bytes: GB, shared_object: 'pool', host_free_bytes: 5 * GB } });
+  assert.equal(text('.tip'), T.clone.note('—'));
+});
+
+test('a shared copy still needs the free-space reserve and room for private files', async () => {
+  await show(next(0, { data_space: { host_bytes: 23 * GB, host_free_bytes: 2 * GB } }));
+  await open('clone');
+  await click(one('[role="switch"]', copyForm()));
+  assert.ok(isOff(button('复制')));
+  assert.match(text('.notice-text > span'), /保留 2 GB/);
+  p.fire(copyForm(), 'submit');
+  await settle();
+  assert.deepEqual(posts(), []);
+  await change(0, { data_space: { host_bytes: 23 * GB, host_free_bytes: 3 * GB } });
+  assert.equal(isOff(button('复制')), false);
+});
+
+test('a custom destination clears the shared setting before submission', async () => {
+  await show(next(0, { engine_caps: { ...p.NEXT, storage_dir: true } }));
+  await open('clone');
+  const mode = one('[role="switch"]', copyForm());
+  const [name, storage] = all('input', copyForm());
+  await click(mode);
+  await type(name, '完整副本');
+  await type(storage, 'Y:\\Games');
+  assert.equal(mode.getAttribute('aria-checked'), 'false');
+  assert.equal(mode.getAttribute('aria-disabled'), 'true');
+  await click(mode);
+  p.fire(copyForm(), 'submit');
+  await settle();
+  assert.deepEqual(posts(), [['/api/instances/0/clone', { title: '完整副本', storage_dir: 'Y:\\Games' }]]);
+});
+
 test('a copy: space on the source drive does not block a copy to another drive', async () => {
   await show(next(0, { engine_caps: { ...p.NEXT, storage_dir: true }, path: 'D:\\Games\\mas_0.avd',
     data_space: { host_bytes: 23 * GB, host_free_bytes: 3 * GB } }));
   await open('clone');
   assert.match(copyForm().textContent, /Windows.*无法使用或编辑按键映射/);
+  assert.equal(one('[role="switch"]', copyForm()).getAttribute('aria-disabled'), 'true', 'the source uses a custom folder');
   assert.equal(isOff(button('复制')), false, 'an empty destination uses the installation drive');
   const [name, storage] = all('input', copyForm());
   await type(name, '小号');
@@ -525,6 +612,15 @@ test('the files of the storage are looked at only when asked; only what is known
   await show(inst(0, { engine: 'later', engine_caps: { known: false, disk: {} } }));
   await open('info');
   assert.deepEqual([facts().安卓版本, button('查看详情')], [undefined, undefined]);
+});
+
+test('disk details show the warning when the shared backing cannot be confirmed', async () => {
+  await show(next(0));
+  server.answer['GET /api/instances/0/disk'] = { index: 0, logical_bytes: 64 * GB, warnings: ['无法确认共享数据盘完整'] };
+  await open('info');
+  await click(button('查看详情'));
+  assert.equal(facts()['后备文件 · 实际占用'], undefined);
+  assert.equal(text('.notice b'), '无法确认共享数据盘完整');
 });
 
 test('a broken language section is named, and nothing is asked of Android for it', async () => {

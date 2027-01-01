@@ -1,11 +1,11 @@
-// 复制实例: a new instance with everything this one has. It is copied whole, so it has to be off.
+// 复制实例: a new instance with everything this one has. Both modes require a stopped source.
 
 import { T } from './copy.js';
 import { h, btn, attr, setText } from './dom.js';
 import { S, instance, lastJob, update } from './store.js';
-import { label, shortBytes } from './format.js';
+import { label, shortBytes, diskBytes } from './format.js';
 import { driveOf } from './receipts.js';
-import { gate, taskRow, taskOf, notice, failedTask, lastOf, section, storageField, showUsage } from './pane-parts.js';
+import { gate, taskRow, taskOf, notice, failedTask, lastOf, section, storageField, showUsage, line, toggle } from './pane-parts.js';
 import { act } from './cards.js';
 import * as A from './actions.js';
 
@@ -38,10 +38,13 @@ export const clone = {
     const input = h('input', { class: 'input', id: 'clone-name', maxlength: String(LONGEST), autocomplete: 'off', spellcheck: 'false', oninput: () => { typed = input.value; } });
     const storage = storageField(() => update());
     const folder = () => storage.el.hidden ? '' : storage.input.value.trim();
+    let shared = false;
+    const mode = toggle(T.clone.shared, (on) => { shared = on; update(); });
+    const sharing = line(T.clone.shared, mode.el, { note: T.clone.mode });
     const room = notice();
     const go = h('button', { class: 'btn btn-primary is-wide', type: 'submit', text: T.act.copy });
     const note = h('p', { class: 'tip' });
-    const form = h('form', { novalidate: true, onsubmit: (e) => { e.preventDefault(); void copy(); } }, h('label', { class: 'field-name', for: input.id, text: T.clone.name }), input, storage.el, room.el, go, note);
+    const form = h('form', { novalidate: true, onsubmit: (e) => { e.preventDefault(); void copy(); } }, h('label', { class: 'field-name', for: input.id, text: T.clone.name }), input, storage.el, sharing.el, room.el, go, note);
     let sending = false;
 
     async function copy() {
@@ -51,11 +54,12 @@ export const clone = {
       refused = null;
       const job = await A.clone(i, name, (e) => {
         refused = { tone: 'err', title: e.message, text: e.advice, close: () => { refused = null; update(); } };
-      }, folder());
+      }, folder(), shared && !folder());
       sending = false;
       if (!job) return;
       typed = null;
       storage.input.value = '';
+      shared = false;
       if (name) called.set(job.id, name);
       update();
     }
@@ -73,16 +77,28 @@ export const clone = {
         form.hidden = shut;
         if (shut) return;
         storage.el.hidden = !inst.engine_caps?.storage_dir;
+        // Only Windows supports instance storage outside the installation.
+        // The server rechecks the actual paths under its lifecycle locks.
+        const normal = (path) => path.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+        const external = !storage.el.hidden && inst.path && S.list.root &&
+          normal(inst.path) !== normal(S.list.root) + '/avd/mas_' + i + '.avd';
+        const separate = !!(external || folder());
+        if (separate) shared = false;
+        mode.set(shared, separate);
+        sharing.say(separate ? T.clone.defaultOnly : T.clone.mode, false);
         const proposed = typed ?? copyName(inst);
         if (input.value !== proposed) input.value = proposed;
-        const { host_bytes: bytes = -1, host_free_bytes: free = -1 } = inst.data_space || {};
+        const free = inst.data_space?.host_free_bytes ?? -1;
+        const bytes = diskBytes(inst.data_space);
         // host_free_bytes is the source drive's reading. For another drive only the server knows how much is left.
         const drive = driveOf(folder() || S.list.root);
         const same = drive === driveOf(inst.path || S.list.root);
-        const lacks = same && bytes >= 0 && free >= 0 && free < bytes + SPARE;
-        room.set(lacks ? { tone: 'err', title: T.part.room, text: (drive ? T.part.roomOn : T.part.roomAny)(shortBytes(bytes + SPARE), shortBytes(free), drive), acts: [showUsage] } : null);
+        // Only the server knows the private files and temporary space needed for a shared copy.
+        const lacks = same && free >= 0 && (shared ? free <= SPARE : bytes >= 0 && free < bytes + SPARE);
+        const reason = shared ? T.clone.reserve(shortBytes(SPARE)) : (drive ? T.part.roomOn : T.part.roomAny)(shortBytes(bytes + SPARE), shortBytes(free), drive);
+        room.set(lacks ? { tone: 'err', title: T.part.room, text: reason, acts: [showUsage] } : null);
         attr(go, 'aria-disabled', lacks ? 'true' : null);
-        setText(note, T.clone.note(shortBytes(Math.max(0, bytes))));
+        setText(note, shared ? T.clone.warning : T.clone.note(shortBytes(bytes)));
       },
     };
   },

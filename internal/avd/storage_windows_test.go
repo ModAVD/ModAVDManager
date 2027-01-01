@@ -15,7 +15,7 @@ import (
 func storageOptions(r *root.Root, parent string) CreateOptions {
 	return CreateOptions{Engine: engine.Next, MemoryMB: 4096, CPU: 2, DataPartitionGB: 16, FPS: 60, StorageDir: parent,
 		RegisterStorage: func(i int, dir string) (func() error, error) {
-			return func() error { return r.RemoveStorage(i, dir) }, r.RegisterStorage(i, dir)
+			return func() error { return r.RollbackStorage(i, dir) }, r.RegisterStorage(i, dir)
 		},
 	}
 }
@@ -87,7 +87,7 @@ func TestExternalStorageLifecycle(t *testing.T) {
 	if err := Delete(r, 1, nil); !errors.Is(err, os.ErrInvalid) {
 		t.Fatalf("removed external files without a cleanup handler: %v", err)
 	}
-	if err := Delete(r, 1, r.RemoveStorage); err != nil {
+	if err := Delete(r, 1, &StorageRemoval{External: r.RemoveStorage}); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{dir, IniPath(r, 1), r.StorageRecord(1)} {
@@ -131,7 +131,7 @@ func TestExternalStorageOfflineAndReplaced(t *testing.T) {
 		if _, err := Create(r, 1, storageOptions(r, "")); err == nil {
 			t.Fatal("reused offline slot")
 		}
-		if err := Delete(r, 1, r.RemoveStorage); err == nil {
+		if err := Delete(r, 1, &StorageRemoval{External: r.RemoveStorage}); err == nil {
 			t.Fatal("deleted unverified directory")
 		}
 		if _, err := os.Stat(IniPath(r, 1)); err != nil {
@@ -172,7 +172,7 @@ func TestExternalStorageOfflineAndReplaced(t *testing.T) {
 	if _, err := RepairMovedRegistration(r, 1); err == nil {
 		t.Fatal("accepted redirected INI")
 	}
-	if err := Delete(r, 1, r.RemoveStorage); err == nil {
+	if err := Delete(r, 1, &StorageRemoval{External: r.RemoveStorage}); err == nil {
 		t.Fatal("deleted with conflicting registration")
 	}
 }
@@ -194,7 +194,7 @@ func TestExternalStorageLostRecord(t *testing.T) {
 	if _, err := Get(r, 1); err == nil {
 		t.Fatal("lost record allowed a local fallback")
 	}
-	if err := Delete(r, 1, r.RemoveStorage); err == nil {
+	if err := Delete(r, 1, &StorageRemoval{External: r.RemoveStorage}); err == nil {
 		t.Fatal("deleted with missing record")
 	}
 	for _, dir := range []string{local, in.Dir} {
@@ -303,7 +303,7 @@ func TestExternalStorageMovedRoot(t *testing.T) {
 		if errs.CodeOf(err) != errs.NotReady || errs.DetailsOf(err)[errs.Reason] != want {
 			t.Fatalf("access: %v (%v), want reason %q", err, errs.DetailsOf(err), want)
 		}
-		if err := Delete(other, 1, other.RemoveStorage); errs.CodeOf(err) != errs.NotReady || errs.DetailsOf(err)[errs.Reason] != want {
+		if err := Delete(other, 1, &StorageRemoval{External: other.RemoveStorage}); errs.CodeOf(err) != errs.NotReady || errs.DetailsOf(err)[errs.Reason] != want {
 			t.Fatalf("delete: %v (%v), want reason %q", err, errs.DetailsOf(err), want)
 		}
 		list, err := List(other)

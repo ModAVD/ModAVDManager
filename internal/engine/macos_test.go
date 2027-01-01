@@ -18,7 +18,7 @@ func TestAppleSiliconPolicy(t *testing.T) {
 				filepath.ToSlash(filepath.Clean(s.ImageSysdir)) != root.MacOSNextImageDir ||
 				s.Launcher != "emulator" || s.QemuDir != "bin" || s.Qemu != "qemu-system-aarch64" ||
 				s.Window != WindowNone || s.Screenshot != "" || s.Setup != SetupStock ||
-				s.ConfigKeys["trampoline.force_version"] != "" || s.Features != (Features{}) || s.Disk != (DiskOps{Info: true}) {
+				s.ConfigKeys["trampoline.force_version"] != "" || s.Features != (Features{Clone: true}) || s.Disk != (DiskOps{Info: true}) {
 				t.Fatalf("request %q, preview %t: %+v, %v", request, preview, s, why)
 			}
 		}

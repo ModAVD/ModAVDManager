@@ -147,8 +147,18 @@ func (s *Service) PrepareKeyOverlay(ctx context.Context, in *avd.Instance, spec 
 	if err != nil {
 		return err
 	}
-	if dataInfo.Format != "qcow2" || dataInfo.BackingFilenameFmt != "raw" || dataInfo.BackingFilename != spec.DataDiskBacking() {
-		return errs.New(errs.PrecheckFailed, "无法确认数据盘正在使用这个实例自己的基础磁盘").WithOutput(data + "\n" + spec.DataDiskBacking())
+	// Recheck the exact reference under the launch lock before rebasing the
+	// key. Creation still requires a local raw disk. Keep the local file check
+	// above even when shared, since detaching will need that seed.
+	name, format := spec.DataDiskBacking(), "raw"
+	if !afterCreate {
+		name, format, err = s.nextBacking(data, spec)
+		if err != nil {
+			return err
+		}
+	}
+	if dataInfo.Format != "qcow2" || dataInfo.BackingFilenameFmt != format || dataInfo.BackingFilename != name {
+		return errs.New(errs.PrecheckFailed, "无法确认数据盘正在使用预期的后备磁盘").WithOutput(data + "\n" + name)
 	}
 	backup, err := key.Prepare(ctx, info, !afterCreate)
 	if err != nil {

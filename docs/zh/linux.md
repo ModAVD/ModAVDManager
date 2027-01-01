@@ -191,8 +191,8 @@ Android 17 x86_64 Google Play 实例默认优先使用 [Digitalis](#digitalis) �
 - 不能用 `components fetch` 在线下载组件。
 - 整包只能在管理器里更新，每次下载整包。命令行只有 `update status` 和 `update check`。不能自动更新时，不要把新整包直接解压到旧整包上，请按[手动更新 Linux 整包](maintenance.md#手动更新-linux-整包)操作。
 - 尚不支持执行桥、向应用授予 root 和客体库补丁。
-- 尚不支持复制、导出和导入实例，也不能指定实例存放位置。
-- 磁盘只能用 `disk <i> info` 查看，不支持 `trim`、`compact` 和 `reclaim`。已有实例的数据盘不能扩容。
+- 支持完整复制和[共享数据盘](cli.md#共享数据盘)。尚不支持导出和导入实例，也不能指定实例存放位置。
+- 可以用 `disk <i> info` 查看磁盘，不支持 `trim`、`compact` 和 `reclaim`。已有实例的数据盘不能扩容。
 - 尚不支持按应用走代理、应用保活、诊断模式，以及设置实例的语言和时区。
 - 尚不支持手机访问、老板键、托盘和导入游戏。
 - 尚未实现 Linux 上的 Vulkan 自动探测；诊断时请直接查阅模拟器日志。

@@ -365,6 +365,23 @@ func TestE12Modes(t *testing.T) {
 	}
 }
 
+func TestSharedDiskRejectsModeChangeUnderStartLock(t *testing.T) {
+	m, _ := opsTestManager(t)
+	n := 64
+	in := nextBootInstance(t, m, CreateRequest{DataPartitionGB: &n})
+	spec, err := strictEngine(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeSharedNextDisk(t, in.Dir, spec)
+	if _, err := m.updateNextGrowth(t.Context(), in.Index, spec, avd.UpdateOptions{DataDiskAuto: true}); errs.CodeOf(err) != errs.Unsupported || !strings.Contains(errs.As(err).Advice, "detach") {
+		t.Fatalf("changing a shared disk's size mode: %v", err)
+	}
+	if configuredGB(t, m, in.Index) != n || diskMode(m, in.Index) != avd.DataDiskManual {
+		t.Fatal("shared disk configuration changed")
+	}
+}
+
 // The fake SDK answers the real qemu-img argument vector with small test
 // files only. In particular only the disposable copy may be resized.
 func TestE12HostGrowth(t *testing.T) {
@@ -2071,6 +2088,28 @@ func TestCloneRejectsPendingDiskRecovery(t *testing.T) {
 	writeTestFile(t, filepath.Join(avd.Dir(m.Root, i), "userdata.cmp.keep"), "")
 	if _, err := m.Clone(t.Context(), i, CloneRequest{}); errs.DetailsOf(err)[errs.Reason] != emudisk.CompactImageChanged {
 		t.Fatalf("clone with pending disk recovery: %v", err)
+	}
+	for _, action := range []string{"share", "shared", "verify-shared", "detach"} {
+		if _, err := m.SharedDisk(t.Context(), i, action, nil); errs.DetailsOf(err)[errs.Reason] != emudisk.CompactImageChanged {
+			t.Fatalf("%s with pending disk recovery: %v", action, err)
+		}
+	}
+}
+
+func TestCompactRejectsPendingSharedSwap(t *testing.T) {
+	m, request, overlay := compactFakeManager(t, compactFakeRequest{LogArgs: true, OutputSize: 1 << 20})
+	// A detach can stop after installing a private layer and removing
+	// the marker, before clearing its swap record.
+	pending := filepath.Join(filepath.Dir(overlay), ".modavd-share.pending")
+	writeTestFile(t, pending, "interrupted")
+	if _, err := m.DiskCompact(t.Context(), 2); errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(err.Error(), "上次共享数据盘操作尚未完成") {
+		t.Fatalf("compact with unfinished swap: %v", err)
+	}
+	if _, err := os.Stat(request + ".calls"); !os.IsNotExist(err) {
+		t.Fatalf("ran qemu-img before checking the swap: %v", err)
+	}
+	if data, err := os.ReadFile(pending); err != nil || string(data) != "interrupted" {
+		t.Fatalf("swap record changed: %q %v", data, err)
 	}
 }
 
@@ -3980,8 +4019,11 @@ func TestNextKeyDiskMove(t *testing.T) {
 		"bad format", "changed copy", "rebase failure", "wrong chain", "check failure", "canceled",
 		"relative wrong raw", "relative missing data", "manual ini", "manual confirmed",
 		"manual wrong id", "manual wrong sdk", "custom registration",
+		"shared moved", "shared manual confirmed", "shared relative moved",
+		"shared wrong id", "shared wrong format", "shared missing data", "shared missing object",
 	} {
 		t.Run(mode, func(t *testing.T) {
+			mode, shared := strings.CutPrefix(mode, "shared ")
 			m, _, i, dir, imageDir := nextCloneSetup(t)
 			in, err := m.instance(i)
 			if err != nil {
@@ -4026,6 +4068,21 @@ func TestNextKeyDiskMove(t *testing.T) {
 			writeTestFile(t, base, raw)
 			writeTestFile(t, data, "instance data")
 			writeTestFile(t, dataBase, "local data base")
+			dataName, dataFormat := spec.DataDiskBacking(), "raw"
+			if shared {
+				dataName, dataFormat = writeSharedNextDisk(t, dir, spec), "qcow2"
+				switch mode {
+				case "wrong id":
+					dataName = strings.Replace(dataName, strings.Repeat("3", 64), strings.Repeat("4", 64), 1)
+				case "wrong format":
+					dataFormat = "raw"
+				case "missing object":
+					objectDir := filepath.Dir(filepath.Join(dir, filepath.FromSlash(dataName)))
+					if err := os.Remove(filepath.Join(objectDir, "object.json")); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			switch mode {
 			case "wrong raw", "relative wrong raw":
 				writeTestFile(t, base, "X"+raw[1:])
@@ -4089,7 +4146,7 @@ func TestNextKeyDiskMove(t *testing.T) {
 				case "info":
 					v := emudisk.QemuImgInfoResult{Format: "qcow2", VirtualSize: int64(len(raw)), BackingFilenameFmt: "raw", BackingFilename: string(b)}
 					if path == data {
-						v.BackingFilename = spec.DataDisk[0]
+						v.BackingFilename, v.BackingFilenameFmt = dataName, dataFormat
 						if mode == "wrong data" {
 							v.BackingFilename = "elsewhere.img"
 						}
@@ -4133,7 +4190,7 @@ func TestNextKeyDiskMove(t *testing.T) {
 			iniBefore, dataBefore := fileHash(t, ini), fileHash(t, data)
 			prepare := func() error { return m.diskService().PrepareKeyOverlay(ctx, in, spec, key, created) }
 			err = prepare()
-			success := created || mode == "moved" || mode == "manual confirmed"
+			success := created || mode == "moved" || mode == "manual confirmed" || mode == "relative moved"
 			if (err == nil) != success {
 				t.Fatalf("prepared=%t, err=%v", success, err)
 			}
@@ -4146,15 +4203,19 @@ func TestNextKeyDiskMove(t *testing.T) {
 			want, backupCount := former, 0
 			if success {
 				want = rel
-				if !created {
+				if !created && mode != "relative moved" {
 					backupCount = 1
 				}
 				// A failed registration write after a successful disk repair
 				// must be retryable without another rebase or backup.
-				if err := prepare(); err != nil || rebases != 1 {
+				wantRebases := 1
+				if mode == "relative moved" {
+					wantRebases = 0
+				}
+				if err := prepare(); err != nil || rebases != wantRebases {
 					t.Fatalf("second pass: %v, %d rebases", err, rebases)
 				}
-				if changed, err := avd.RepairMovedRegistration(m.Root, i); err != nil || changed != (mode == "moved") {
+				if changed, err := avd.RepairMovedRegistration(m.Root, i); err != nil || changed != (mode == "moved" || mode == "relative moved") {
 					t.Fatalf("registration: %t, %v", changed, err)
 				}
 			} else if !slices.Contains([]string{"rebase failure", "wrong chain", "check failure", "canceled"}, mode) && rebases != 0 {

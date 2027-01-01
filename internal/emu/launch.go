@@ -17,6 +17,7 @@ import (
 	emuinstallerx "modavd/internal/emu/installerx"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/emu/precheck"
+	"modavd/internal/emu/sharedisk"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guestctl"
@@ -77,6 +78,15 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 			return nil, err
 		}
 	}
+	if k == engine.Next && filepath.Dir(inst.Dir) == m.Root.AvdHome() {
+		if err := sharedisk.Recover(inst.Dir); err != nil {
+			return nil, err
+		}
+	}
+	object, err := sharedisk.Current(filepath.Join(inst.Dir, spec.DataDiskOverlay()))
+	if err != nil {
+		return nil, err
+	}
 	// Asked while everything below is prepared, so that a server that stays silent costs the start little or nothing.
 	dns, stopDNS := m.beginNextDNS(ctx, spec.Process, settings)
 	defer stopDNS()
@@ -101,7 +111,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if p, where, found := m.otherRootInstance(ports, i); found {
 		return nil, emuboot.OtherRootBusy(i, p, where)
 	}
-	nextGrow := k == engine.Next && inst.NextPlay() && settings.NextKernelSU != "off" && spec.Disk.Grow
+	nextGrow := object == "" && k == engine.Next && inst.NextPlay() && settings.NextKernelSU != "off" && spec.Disk.Grow
 	if err := m.precheckBeforeLaunch(ctx, k, func() CheckItem {
 		return m.launchDiskItem(inst, spec)
 	}); err != nil {
@@ -126,7 +136,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 				return nil, errs.WrapCause(errs.CodeOf(err), err, "未能扩大数据盘：%s")
 			}
 		}
-	} else {
+	} else if object == "" {
 		m.applyAutoDisk(i)
 	}
 	// -memory is the instance's own setting, not one guessed per game

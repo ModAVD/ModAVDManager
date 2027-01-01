@@ -145,6 +145,7 @@ type Service struct {
 	StrictEngine          func(in *avd.Instance) (engine.Spec, error)
 	RequireDiskEngine     func(in *avd.Instance, op func(engine.DiskOps) bool, what string) (engine.Spec, error)
 	RequireDiskInfoEngine func(in *avd.Instance) (engine.Spec, error)
+	SharedBacking         func(overlay string) (string, error) // verified relative name, empty for a private disk
 	LockPath              func(i int, kind string) string
 	CompactBusy           func(i int) error
 	TryOperationLock      func(i int, kind string) (*host.FileLock, bool, error)
@@ -351,15 +352,28 @@ func diskFileInfo(path string) (*FileInfo, []string) {
 	return fi, warnings
 }
 
-func nextDiskHostInfo(res *InfoResult, dir string, spec engine.Spec) {
-	if sparse, err := host.IsSparseFile(res.Overlay); err != nil {
-		res.Warnings = append(res.Warnings, "读不到覆盖层的稀疏属性："+err.Error())
-	} else {
-		res.Sparse = &sparse
+// Only the manager can validate a shared object. Never follow a name read
+// directly from an image header or guess a local backing on a failed check.
+func (s *Service) nextBacking(overlay string, spec engine.Spec) (name, format string, err error) {
+	if s.SharedBacking != nil {
+		name, err = s.SharedBacking(overlay)
+		if err != nil {
+			return "", "", err
+		}
+		if name != "" {
+			return name, "qcow2", nil
+		}
 	}
-	backing, warnings := diskFileInfo(filepath.Join(dir, spec.DataDiskBacking()))
-	res.Backing = backing
-	res.Warnings = append(res.Warnings, warnings...)
+	return spec.DataDiskBacking(), "raw", nil
+}
+
+func (s *Service) nextBackingInfo(overlay string, spec engine.Spec) (*FileInfo, []string, bool) {
+	name, format, err := s.nextBacking(overlay, spec)
+	if err != nil {
+		return nil, []string{err.Error()}, false
+	}
+	file, warnings := diskFileInfo(filepath.Join(filepath.Dir(overlay), filepath.FromSlash(name)))
+	return file, warnings, format == "qcow2"
 }
 
 // Info reports instance i's data disk sizes and (when offline and locked) qemu-img check allocation.
@@ -413,8 +427,19 @@ func (s *Service) Info(ctx context.Context, i int) (*InfoResult, error) {
 	} else {
 		res.LogicalBytes, res.ClusterBytes = hdr.VirtualSize, hdr.ClusterSize
 	}
+	shared := false
 	if spec.Kind == engine.Next {
-		nextDiskHostInfo(res, in.Dir, spec)
+		if sparse, err := host.IsSparseFile(overlay); err != nil {
+			res.Warnings = append(res.Warnings, "读不到覆盖层的稀疏属性："+err.Error())
+		} else {
+			res.Sparse = &sparse
+		}
+		var warnings []string
+		res.Backing, warnings, shared = s.nextBackingInfo(overlay, spec)
+		res.Warnings = append(res.Warnings, warnings...)
+		if res.Backing == nil {
+			return res, nil
+		}
 	}
 	if !locked || running || herr != nil {
 		return res, nil
@@ -441,7 +466,7 @@ func (s *Service) Info(ctx context.Context, i int) (*InfoResult, error) {
 	}
 	alloc := *chk.AllocatedClusters * res.ClusterBytes
 	res.AllocatedBytes = &alloc
-	if res.OnDiskBytes != nil {
+	if res.OnDiskBytes != nil && !shared {
 		rec := Reclaimable(*res.OnDiskBytes, alloc)
 		res.ReclaimableBytes = &rec
 	}
@@ -487,7 +512,7 @@ func (s *Service) Details(ctx context.Context, i int) (*DetailsResult, error) {
 		res.Sparse = &sparse
 	}
 	if spec.Kind == engine.Next {
-		backing, warnings := diskFileInfo(filepath.Join(in.Dir, spec.DataDiskBacking()))
+		backing, warnings, _ := s.nextBackingInfo(overlay, spec)
 		res.Backing = backing
 		res.Warnings = append(res.Warnings, warnings...)
 	}
@@ -496,18 +521,33 @@ func (s *Service) Details(ctx context.Context, i int) (*DetailsResult, error) {
 
 // RequireCompactFS refuses volumes where atomic durable replace is unsupported.
 func RequireCompactFS(overlay string) error {
+	return requireReplaceFS(overlay, false)
+}
+
+// RequireSharedFS uses the same durable replacement rules as compact.
+func RequireSharedFS(overlay string) error {
+	return requireReplaceFS(overlay, true)
+}
+
+func requireReplaceFS(overlay string, sharing bool) error {
 	fs, err := VolumeFileSystem(overlay)
 	if err != nil {
 		return err
 	}
 	if root.CurrentPlatform().MirrorOS == "macos" {
 		if !strings.EqualFold(fs, "APFS") {
+			if sharing {
+				return errs.Newf(errs.Unsupported, "数据盘所在卷是 %s，macOS 只能在 APFS 卷上更改数据盘共享状态", fs)
+			}
 			return errs.Newf(errs.Unsupported, "数据盘所在卷是 %s，macOS 只能在 APFS 卷上整理磁盘", fs).
 				WithAdvice("请先备份数据，再将实例放到 APFS 卷上整理")
 		}
 		return nil
 	}
 	if !CompactFileSystems[strings.ToUpper(fs)] {
+		if sharing {
+			return errs.Newf(errs.Unsupported, "数据盘所在卷是 %s，只能在 NTFS 或 ReFS 卷上更改数据盘共享状态", fs)
+		}
 		return errs.Newf(errs.Unsupported, "数据盘所在卷是 %s，只能在 NTFS 或 ReFS 卷上整理磁盘", fs).
 			WithAdvice("在这种文件系统上换文件不是原子操作，中途断电可能丢数据；请把实例放到 NTFS 卷上再整理")
 	}
@@ -854,12 +894,36 @@ func (s *Service) Compact(ctx context.Context, i int, progress func(contract.Pro
 	return s.rewriteDataDisk(ctx, in, spec, st, 0, false, progress)
 }
 
+// DetachFirst is used by operations that rewrite or export a local chain.
+func DetachFirst(i int) error {
+	return errs.New(errs.Unsupported, "此操作需要独立数据盘").WithAdvice(fmt.Sprintf("关机后运行 modavd disk %d detach，再重试", i))
+}
+
+func (s *Service) requirePrivate(i int, overlay string) error {
+	if s.SharedBacking != nil {
+		if name, err := s.SharedBacking(overlay); err != nil {
+			return err
+		} else if name != "" {
+			return DetachFirst(i)
+		}
+	}
+	return nil
+}
+
 func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec engine.Spec, st os.FileInfo, growTo int64, checkOnly bool, progress func(contract.Progress)) (*CompactOutcome, error) {
 	i := in.Index
 	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
 	growing := growTo > 0
 	if err := contract.CtxErr(ctx); err != nil {
 		return nil, err
+	}
+	// A pending detach may already have installed a local layer. Check
+	// under the lifecycle locks before compact touches it. Growth checks
+	// earlier because a mode change can skip the rewrite entirely.
+	if !growing {
+		if err := s.requirePrivate(i, overlay); err != nil {
+			return nil, err
+		}
 	}
 
 	var original *os.File
@@ -910,6 +974,9 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 			return nil, errs.New(errs.Unsupported, "无法确认原数据盘所依赖的基础磁盘，原盘未动")
 		}
 		return nil, errs.New(errs.Unsupported, "无法确定基础磁盘的格式，本次不整理")
+	}
+	if strings.Contains(strings.ToLower(info.BackingFilename), contract.SharedDiskPool) {
+		return nil, DetachFirst(i)
 	}
 	backingName := filepath.Base(info.BackingFilename)
 	next := spec.Kind == engine.Next

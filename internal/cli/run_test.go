@@ -190,6 +190,9 @@ func (f *fakeManager) ForgetStorage(ctx context.Context, i int) error {
 }
 
 func (f *fakeManager) Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error) {
+	if req.Shared {
+		f.record("shared")
+	}
 	f.record("clone " + itoa(i) + " " + req.Title)
 	if req.Progress != nil {
 		req.Progress(emu.Progress{Step: "copy", Message: "m", Done: 500, Total: 1000})
@@ -1480,4 +1483,9 @@ func TestReclaimBarCLI(t *testing.T) {
 func (f *fakeManager) DeviceOptions(_ context.Context, i int) (*emu.DeviceOptions, error) {
 	f.record("device-options " + itoa(i))
 	return &emu.DeviceOptions{DeviceProfiles: avd.DeviceProfiles(), ProfileAvailable: true}, nil
+}
+
+func (f *fakeManager) SharedDisk(ctx context.Context, i int, action string, progress func(emu.Progress)) (*emu.SharedDiskResult, error) {
+	f.record(action + " " + itoa(i))
+	return &emu.SharedDiskResult{VirtualBytes: 64 << 30}, nil
 }

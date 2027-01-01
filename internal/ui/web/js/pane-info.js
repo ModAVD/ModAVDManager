@@ -5,8 +5,8 @@ import { T } from './copy.js';
 import { h, btn, ibtn, setText } from './dom.js';
 import { api } from './api.js';
 import { S, hostCan } from './store.js';
-import { can, engineCapsOf } from './enginecaps.js';
-import { fmtBytes, shortBytes, parseTime, softwareSetting } from './format.js';
+import { can, engineCapsOf, isSharedDisk } from './enginecaps.js';
+import { fmtBytes, diskUsage, parseTime, softwareSetting } from './format.js';
 import { viewState } from './cardlook.js';
 import { section, notice } from './pane-parts.js';
 import { readModels, modelName } from './pane-model.js';
@@ -103,15 +103,17 @@ export const info = {
         gpu.set(inst.renderer || cap(inst.status === 'online' ? T.info.unknown : T.info.later), !inst.renderer ? '' : inst.renderer_stale ? T.info.stale : softwareSetting(inst) ? T.info.soft : inst.software_renderer ? T.strip.softWhy : '');
         const ready = inst.screencap?.shm_ready;
         shm.set(cap(ready ? T.info.yes : T.info.laterHas), ready ? inst.screencap.shm : '');
-        const bytes = inst.data_space?.host_bytes;
-        used.set(bytes >= 0 || can(inst, 'diskInfo') ? shortBytes(bytes) : '');
+        const space = inst.data_space;
+        used.set(isSharedDisk(space) || space?.host_bytes >= 0 || can(inst, 'diskInfo') ? diskUsage(space, false) : '');
         more.hidden = !can(inst, 'diskInfo') || !!files;
         [files, files?.backing].forEach((x, k) => {
           rows[k].size.set(x?.logical_bytes > 0 ? fmtBytes(x.logical_bytes) : '');
           rows[k].real.set(x?.on_disk_bytes != null ? fmtBytes(x.on_disk_bytes) : '');
           rows[k].sparse.set(x?.sparse == null ? '' : cap(x.sparse ? T.info.isYes : T.info.isNo));
         });
-        failed.set(error && { tone: 'err', title: error.message, text: error.advice });
+        const warnings = files?.warnings;
+        failed.set(error ? { tone: 'err', title: error.message, text: error.advice }
+          : warnings?.length ? { tone: 'warn', title: warnings[0], text: warnings.slice(1).join('\n') } : null);
         path.set(inst.path);
       },
     };

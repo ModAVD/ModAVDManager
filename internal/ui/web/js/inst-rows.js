@@ -8,8 +8,8 @@
 
 import { T } from './copy.js';
 import { S, hostCan, ksuOffered, instanceArchiveOffered } from './store.js';
-import { can, declares, engineCapsOf, canShowWindow, canCloseWindow } from './enginecaps.js';
-import { label, shortBytes } from './format.js';
+import { can, declares, engineCapsOf, isSharedDisk, canShowWindow, canCloseWindow } from './enginecaps.js';
+import { label, diskUsage } from './format.js';
 import * as A from './actions.js';
 import { openPane } from './pane.js';
 import { bootGate, bootGateFetch, bootGateHint } from './bootgate.js';
@@ -100,7 +100,7 @@ export function moreRows(inst, read = {}) {
   const i = inst.index;
   const { taken } = stateOf(inst);
   const proxy = inst.app_proxy;
-  const used = inst.data_space?.host_bytes;
+  const shared = isSharedDisk(inst.data_space);
   const edited = changed(inst); // on those pages, and not saved yet
   return [
     S.list?.keymap_supported && can(inst, 'keymap') && { key: 'keymap', icon: 'keymap', label: T.page.keymap, value: read.scheme,
@@ -109,14 +109,15 @@ export function moreRows(inst, read = {}) {
       value: markOf(inst)?.unreachable ? T.val.broken : proxy?.enabled ? T.unit.apps(proxy.apps || 0) : T.val.off,
       dirty: Object.keys(draftOf(i, 'proxy')).length > 0, page: 'proxy' },
     (can(inst, 'compact') || canGrow(inst)) && { key: 'disk', icon: 'disk', label: T.page.disk,
-      value: used >= 0 ? T.card.disk(shortBytes(used)) : '', dirty: edited.includes('data_limit'), page: 'disk' },
+      value: shared || inst.data_space?.host_bytes >= 0 ? diskUsage(inst.data_space) : '', dirty: edited.includes('data_limit'), page: 'disk' },
     // on Windows a key that is set can be seen and changed also while there is no tray icon
     can(inst, 'change') && (read.boss || (inst.boss_key && hostCan('windows_features'))) && { key: 'boss', icon: 'eyeOff', label: T.page.boss, value: inst.boss_key || T.val.noKey, page: 'boss' },
     hasModels(inst) && { key: 'model', icon: 'phone', label: T.page.model, value: read.model,
       dirty: edited.some((key) => key === 'device_profile' || Object.hasOwn(T.model.fields, key)), page: 'model' },
     instanceArchiveOffered() && inst.engine === 'next' && { key: 'export-instance', icon: 'file', label: T.job['export-instance'],
-      disabled: inst.status !== 'offline' || inst.initialized === false || taken || !!inst.busy,
-      title: inst.status !== 'offline' ? T.archive.off : (taken || inst.busy) ? T.menu.taken : '',
+      disabled: shared || inst.status !== 'offline' || inst.initialized === false || taken || !!inst.busy,
+      note: shared ? T.disk.detach(i) : '',
+      title: shared ? T.disk.detach(i) : inst.status !== 'offline' ? T.archive.off : (taken || inst.busy) ? T.menu.taken : '',
       run: async () => (await import('./instance-archive.js')).openInstanceArchive(i) },
     inst.engine === 'next' && can(inst, 'clone') && { key: 'clone', icon: 'copy', label: T.page.clone, page: 'clone' },
   ].filter(Boolean);

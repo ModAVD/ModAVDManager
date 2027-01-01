@@ -14,6 +14,7 @@ import (
 	"modavd/internal/emu/disk"
 	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/emu/instancearchive"
+	"modavd/internal/emu/sharedisk"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
@@ -27,7 +28,7 @@ type InstanceArchiveResult struct {
 
 func instanceArchiveSupported(p root.Platform) bool {
 	s, ok := engine.ForPlatform(p, engine.Next)
-	return ok && s.Launch == engine.LaunchPackage && s.Features.Clone
+	return ok && s.Process == engine.WindowsNextProcess && s.Features.Clone
 }
 func archiveSpec() (engine.Spec, error) {
 	if e := requireLifecycle(); e != nil {
@@ -37,7 +38,7 @@ func archiveSpec() (engine.Spec, error) {
 	if e != nil {
 		return s, e
 	}
-	if s.Launch != engine.LaunchPackage || !s.Features.Clone {
+	if s.Process != engine.WindowsNextProcess || !s.Features.Clone {
 		return s, errs.New(errs.Unsupported, "实例归档只支持 Windows 打包版的新引擎")
 	}
 	return s, nil
@@ -102,7 +103,7 @@ func (m *Manager) ExportInstance(ctx context.Context, i int, file string, progre
 	if !root.ValidIndex(i) {
 		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
 	}
-	unlock, e := m.lockInstanceForClone(i)
+	unlock, e := m.lockInstanceForDiskOp(i, "无法导出")
 	if e != nil {
 		return nil, e
 	}
@@ -136,6 +137,9 @@ func (m *Manager) ExportInstance(ctx context.Context, i int, file string, progre
 		k, known := engine.Of(meta)
 		if !known || k != engine.Next || in.Config.Value("abi.type") != spec.GuestABI || !in.NextPlay() || in.Config.Value("target") != spec.TargetAPI || !strings.EqualFold(filepath.Clean(in.Config.Value("image.sysdir.1")), filepath.Clean(spec.ImageSysdir)) {
 			return nil, empty, errs.New(errs.Unsupported, "只支持导出使用原版 Google Play 镜像的新引擎实例")
+		}
+		if e = sharedisk.RequirePrivate(i, filepath.Join(in.Dir, spec.DataDiskOverlay())); e != nil {
+			return nil, empty, e
 		}
 		mode, e := hostlaunch.DataEncryptionMode(meta)
 		if e != nil {

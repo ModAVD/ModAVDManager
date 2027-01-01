@@ -86,6 +86,23 @@ func TestSettingsWordsInALine(t *testing.T) {
 	}
 }
 
+func TestSharedDiskOperationMessages(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"ModAVD 实例 0 正在执行其他磁盘操作，无法校验共享数据盘",
+			"ModAVD instance 0 is running another disk operation. You cannot verify the shared data disk"},
+		{"ModAVD 实例 1 未关闭，无法解除数据盘共享",
+			"ModAVD instance 1 is still running. You cannot detach the shared data disk"},
+		{"ModAVD 实例 2 正在启动，无法复制",
+			"ModAVD instance 2 is starting. You cannot copy the instance"},
+		{"ModAVD 实例 3 正在执行其他磁盘操作，无法导出",
+			"ModAVD instance 3 is running another disk operation. You cannot export the instance"},
+	} {
+		if got := Translate(English, tc.in); got != tc.want {
+			t.Errorf("%q: got %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestMovedInstanceMessages(t *testing.T) {
 	const dir = "new folder\\avd\\mas_1.avd"
 	const backup = dir + "\\.modavd-root-move-original-42.bak"

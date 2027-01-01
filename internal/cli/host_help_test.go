@@ -18,7 +18,7 @@ import (
 // TestHelpFollowsCapabilities checks the list of every platform row on any computer. The words that the command table
 // chooses for the running host are not looked at.
 func TestHelpFollowsCapabilities(t *testing.T) {
-	windowsOnly := []string{"regional", "proxy", "game-sources", "game-apps", "game-files", "import-game", "forget-storage", "clone",
+	windowsOnly := []string{"regional", "proxy", "game-sources", "game-apps", "game-files", "import-game", "forget-storage",
 		"export", "import", "bridge", "ksu", "app-root", "gles32"}
 	unix := func(more ...string) []string { return append(slices.Clone(windowsOnly), more...) }
 	const (
@@ -108,7 +108,8 @@ func TestHelpWordsForPartOfACommand(t *testing.T) {
 		{"linux", linux, "start", []string{"[--window | --headless]", "[--wait]", "launch_failed", "data.game.end"}, []string{"执行桥", "经典引擎"}},
 		{"linux without a display", remote, "start", []string{" [--headless] "}, []string{"--window", "--wait"}},
 		{"linux", linux, "window", []string{"detach"}, []string{"隐藏", "老板键"}},
-		{"linux", linux, "disk", []string{"modavd disk <i> info"}, []string{"trim", "compact", "reclaim"}},
+		{"linux", linux, "disk", []string{"modavd disk <i> info|share|shared|verify-shared|detach"}, []string{"trim", "compact", "reclaim", "--yes"}},
+		{"macos", mac, "disk", []string{"modavd disk <i> info|share|shared|verify-shared|detach"}, []string{"trim", "compact", "reclaim", "--yes"}},
 		{"linux", linux, "playstore", []string{"modavd playstore <i> status", "built-in"}, []string{"install", "gsfid"}},
 		{"linux", linux, "components", []string{"[status [--engine next]]", root.LinuxSDKAdvice}, []string{"fetch", "import", "KernelSU"}},
 		{"linux", linux, "set", []string{"--next-translator", "--device-profile", "--graphics-backend", "--show-window-fps"}, []string{"老板键", "诊断", "补帧"}},

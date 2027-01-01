@@ -2,14 +2,38 @@ package disk
 
 import (
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/root"
 )
+
+func TestCompactChecksSharedStateBeforeRewrite(t *testing.T) {
+	in := &avd.Instance{Index: 2, Dir: t.TempDir()}
+	spec := engine.Spec{DataDisk: []string{UserdataBacking, UserdataOverlay}}
+	pending := errors.New("unfinished swap")
+	s := &Service{Root: &root.Root{Dir: in.Dir}}
+	s.SharedBacking = func(path string) (string, error) {
+		if path != filepath.Join(in.Dir, UserdataOverlay) {
+			t.Fatalf("checked wrong layer: %s", path)
+		}
+		return "", pending
+	}
+	if _, err := s.rewriteDataDisk(t.Context(), in, spec, nil, 0, false, nil); !errors.Is(err, pending) {
+		t.Fatalf("compact with pending swap: %v", err)
+	}
+	s.SharedBacking = func(string) (string, error) { return "shared", nil }
+	if _, err := s.rewriteDataDisk(t.Context(), in, spec, nil, 0, false, nil); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("compact with a shared layer: %v", err)
+	}
+}
 
 func TestCompactKeepsDisputedCopy(t *testing.T) {
 	tmp := filepath.Join(t.TempDir(), "userdata.cmp")

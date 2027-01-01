@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -13,6 +14,7 @@ import (
 	emuinstallerx "modavd/internal/emu/installerx"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/emu/precheck"
+	"modavd/internal/emu/sharedisk"
 	emuwatch "modavd/internal/emu/watch"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -122,6 +124,11 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 		if serviceChange {
 			if err := requireNextServices(in, (req.AppKeepalive != nil && !*req.AppKeepalive) || (req.Diagnostics != nil && *req.Diagnostics)); err != nil {
+				return nil, err
+			}
+		}
+		if diskChange {
+			if err := sharedisk.RequirePrivate(i, filepath.Join(in.Dir, spec.DataDiskOverlay())); err != nil {
 				return nil, err
 			}
 		}

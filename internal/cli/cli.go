@@ -17,7 +17,7 @@
 //	proxy <i> test                                        emu.AppProxyTestResult
 //	delete <i> --yes                                      emu.DeleteResult (without --yes: usage error)
 //	forget-storage <i> --yes                              ForgetStorageResult {index}
-//	clone <i> [--title T]                                 emu.CloneResult {source,instance,copied_bytes}
+//	clone <i> [--title T] [--shared]                      emu.CloneResult {source,instance,copied_bytes,shared?}
 //	export <i> <file.modavd>                               emu.InstanceArchiveResult {path,instance}
 //	import <file.modavd> [--title T]                       emu.InstanceArchiveResult {path,instance}
 //	start <i> --window --launch PKG[/ACTIVITY] [--wait]  emu.StartResult with game window and optional session outcome (play is an alias)
@@ -43,6 +43,7 @@
 //	report-config [--no-clipboard]                        read-only configuration and installed-game report
 //	collect-info [--out-dir D] [--stage-dir D] [--bugreport] ...   read-only diagnostics zip
 //	window <i> show|hide|detach                            emu.WindowResult
+//	disk <i> share|shared|verify-shared|detach             emu.SharedDiskResult
 //	disk <i> trim                                         emu.DiskTrimResult {index,discard_max_bytes}
 //	disk <i> info                                         emu.DiskInfoResult {index,overlay,running,needs_shutdown,logical_bytes,on_disk_bytes?,allocated_bytes?,reclaimable_bytes?,sparse?,backing?}
 //	disk <i> compact                                      emu.DiskCompactResult (host sizes, freed_bytes >= 0, signed on_disk_delta_bytes, skipped, estimate/threshold)
@@ -209,6 +210,7 @@ type manager interface {
 	KernelSURemoveModule(ctx context.Context, i int, id string, restart bool) (*emu.KernelSUModuleRemoveResult, error)
 	GLES32(ctx context.Context, i int, action string) (*emu.GLES32Result, error)
 	LaunchApp(ctx context.Context, i int, t emu.AppTarget) (*emu.LaunchResult, error)
+	SharedDisk(ctx context.Context, i int, action string, progress func(emu.Progress)) (*emu.SharedDiskResult, error)
 	DiskTrim(ctx context.Context, i int) (*emu.DiskTrimResult, error)
 	DiskInfo(ctx context.Context, i int) (*emu.DiskInfoResult, error)
 	DiskCompact(ctx context.Context, i int) (*emu.DiskCompactResult, error)

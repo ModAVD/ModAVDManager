@@ -191,8 +191,8 @@ Set `next_translator = "google"` for stock translation. Set `next_kernelsu = "of
 - Components cannot be downloaded online with `components fetch`.
 - A full package is updated only from the manager and downloaded whole each time. The command line has only `update status` and `update check`. When an automatic update is not possible, do not unpack the new package over the old one. Follow [Updating the Linux full package by hand](maintenance.md#updating-the-linux-full-package-by-hand).
 - The execution bridge, app root grants and guest library patches are unavailable.
-- Instances cannot be copied, exported or imported, and you cannot choose where an instance is stored.
-- Disks can only be inspected with `disk <i> info`. `trim`, `compact` and `reclaim` are not supported. The data disk of an existing instance cannot be enlarged.
+- You can make full copies or use [shared data disks](cli.md#shared-data-disks). You cannot export or import instances or choose where an instance is stored.
+- You can inspect disks with `disk <i> info`. `trim`, `compact` and `reclaim` are not supported. The data disk of an existing instance cannot be enlarged.
 - Per-app proxy, app keepalive, diagnostic mode and setting an instance's language and time zone are not supported yet.
 - Phone access, boss keys, the tray and importing games are not supported yet.
 - Linux Vulkan probing is not implemented; check the emulator log for renderer details.

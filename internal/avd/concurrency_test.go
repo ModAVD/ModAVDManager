@@ -115,7 +115,7 @@ func TestDeleteLeftovers(t *testing.T) {
 	exists := func(p string) bool { _, err := os.Lstat(p); return err == nil }
 	check := func(label string, i int) {
 		t.Helper()
-		if err := Delete(r, i, nil); err != nil {
+		if err := Delete(r, i, &StorageRemoval{Local: r.RemoveRegisteredLocal}); err != nil {
 			t.Fatalf("%s: %v", label, err)
 		}
 		for _, p := range []string{IniPath(r, i), Dir(r, i), r.ConfigLockPath(i)} {
@@ -179,7 +179,7 @@ func TestDeleteWhileAFileIsRead(t *testing.T) {
 		time.Sleep(150 * time.Millisecond)
 		reader.Close()
 	}()
-	err = Delete(r, 0, nil)
+	err = Delete(r, 0, &StorageRemoval{Local: r.RemoveRegisteredLocal})
 	<-closed
 	if err != nil {
 		t.Fatal(err)
@@ -232,7 +232,7 @@ func TestDeleteExternalWhileAFileIsRead(t *testing.T) {
 				time.Sleep(hold)
 				reader.Close()
 			}()
-			err = Delete(r, 1, r.RemoveStorage)
+			err = Delete(r, 1, &StorageRemoval{External: r.RemoveStorage})
 			<-closed
 			if err != nil {
 				t.Fatal(err)

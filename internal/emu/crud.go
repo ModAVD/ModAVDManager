@@ -20,7 +20,7 @@ func (m *Manager) registerStorage(i int, dir string) (func() error, error) {
 	if err := m.Root.RegisterStorage(i, dir); err != nil {
 		return nil, err
 	}
-	return func() error { return m.Root.RemoveStorage(i, dir) }, nil
+	return func() error { return m.Root.RollbackStorage(i, dir) }, nil
 }
 
 // Create makes a new instance (validated options, free index and ports), sets it up with one headless boot

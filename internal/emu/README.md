@@ -33,6 +33,7 @@
 
 - [provision/](provision/README.md)：创建事务、实例编号与新建进度。
 - [clonetree/](clonetree/README.md)：实例文件树克隆。
+- [sharedisk/](sharedisk/README.md) 管理只读共享盘、私有写入层和按需构建的块哈希索引。
 - [disk/](disk/README.md)：实例磁盘维护、后备镜像检查、扩容与整理策略。
 - [instancearchive/](instancearchive/README.md)：已关机 Next 实例的归档格式、磁盘重建与分阶段导入。
 - [reclaim/](reclaim/README.md)：客体空间回收。

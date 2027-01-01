@@ -21,6 +21,7 @@ import (
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/emu/ksu"
+	"modavd/internal/emu/sharedisk"
 	"modavd/internal/emu/shutdown"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -282,10 +283,162 @@ func TestSpecDataDisk(t *testing.T) {
 	}
 }
 
+// A synthetic private layer and an empty, indexed object. Use real headers
+// and metadata so both disk reporting and move tests exercise Current.
+func writeSharedNextDisk(t *testing.T, dir string, spec engine.Spec) string {
+	t.Helper()
+	const size = 64 << 30
+	id := strings.Repeat("3", 64)
+	name := sharedisk.Backing(id)
+	base := filepath.Join(dir, filepath.FromSlash(name))
+	write := func(path string, b []byte) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := make([]byte, 1<<16)
+	copy(b, "QFI\xfb")
+	be := binary.BigEndian
+	be.PutUint32(b[4:], 3)
+	be.PutUint32(b[20:], 16)
+	be.PutUint64(b[24:], size)
+	be.PutUint32(b[100:], 104)
+	write(base, b)
+	if err := os.Chmod(base, 0400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(base, 0600) })
+	st, err := os.Stat(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(filepath.Dir(base), "object.json"), []byte(fmt.Sprintf(
+		`{"id":%q,"virtual_bytes":%d,"image_length":%d,"image_modified_ns":%d}`, id, size, st.Size(), st.ModTime().UnixNano())))
+	write(filepath.Join(filepath.Dir(base), "blocks.idx"), be.AppendUint64([]byte("MAVDIDX1"), size))
+	be.PutUint64(b[8:], 128)
+	be.PutUint32(b[16:], uint32(len(name)))
+	copy(b[128:], name)
+	write(filepath.Join(dir, spec.DataDiskOverlay()), b)
+	write(filepath.Join(dir, sharedisk.Marker), []byte(id))
+	return name
+}
+
+func TestSharedDiskOperationErrors(t *testing.T) {
+	if err := requireLifecycle(); err != nil {
+		t.Skip(err)
+	}
+	m := bootTestManager(t)
+	const i = 0
+	// Register a stopped Next instance without requiring a local SDK or the
+	// host's regional settings. Every operation must stop before image I/O.
+	if err := os.Mkdir(m.Root.DefaultInstanceDir(i), 0700); err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := engine.For(engine.Next)
+	cfg := avd.NewIni()
+	cfg.Set("target", spec.TargetAPI)
+	cfg.Set("image.sysdir.1", spec.ImageSysdir)
+	meta := jsonord.NewObject().Obj()
+	meta.Set(root.InstanceEngineKey, jsonord.NewString(string(engine.Next)))
+	if _, err := avd.RegisterCopy(m.Root, i, cfg, "", meta); err != nil {
+		t.Fatal(err)
+	}
+	setTestVar(t, &qemuScan, func([]int) map[int]host.Process { return nil })
+	for _, tc := range []struct{ action, want string }{
+		{"share", "无法合并数据盘"},
+		{"shared", "无法查看共享数据盘占用"},
+		{"verify-shared", "无法校验共享数据盘"},
+		{"detach", "无法解除数据盘共享"},
+		{"clone", "无法复制"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			run := func() error {
+				if tc.action == "clone" {
+					_, err := m.Clone(t.Context(), i, CloneRequest{})
+					return err
+				}
+				_, err := m.SharedDisk(t.Context(), i, tc.action, nil)
+				return err
+			}
+			for _, kind := range []string{"disk", "start", "stop", "bridge", "create"} {
+				lock, ok, err := host.TryLock(m.lockPath(i, kind))
+				if err != nil || !ok {
+					t.Fatalf("lock %s: %v, %v", kind, ok, err)
+				}
+				err = run()
+				lock.Unlock()
+				d := errs.DetailsOf(err)
+				if errs.CodeOf(err) != errs.Busy || d[errs.Reason] != "locked" || d[errs.Lock] != kind ||
+					!strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "整理磁盘") {
+					t.Fatalf("%s lock: %v, %v", kind, err, d)
+				}
+			}
+			setTestVar(t, &qemuScan, func([]int) map[int]host.Process { return map[int]host.Process{i: {PID: 4242}} })
+			err := run()
+			if errs.CodeOf(err) != errs.Busy || errs.DetailsOf(err)[errs.Reason] != "running" ||
+				!strings.Contains(err.Error(), tc.want) || !strings.Contains(errs.As(err).Advice, "正常关闭") ||
+				strings.Contains(errs.As(err).Advice, "复制") != (tc.action == "clone") {
+				t.Fatalf("running: %+v", errs.As(err))
+			}
+		})
+	}
+	if err := m.creationAttempt().Set(i, creationFailed, "interrupted", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SharedDisk(t.Context(), i, "verify-shared", nil); errs.CodeOf(err) != errs.NotReady ||
+		!strings.Contains(err.Error(), "无法校验共享数据盘") {
+		t.Fatalf("incomplete instance: %v", err)
+	}
+}
+
+func TestSharedNextDiskReports(t *testing.T) {
+	m := bootTestManager(t)
+	spec, _ := engine.For(engine.Next)
+	in := &avd.Instance{Index: 1, Engine: engine.Next, Dir: m.Root.DefaultInstanceDir(1)}
+	name := writeSharedNextDisk(t, in.Dir, spec)
+	local := filepath.Join(in.Dir, spec.DataDiskBacking())
+	if err := os.WriteFile(local, []byte("local seed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := m.diskService()
+	s.RequireLifecycle = func() error { return nil }
+	s.Instance = func(int) (*avd.Instance, error) { return in, nil }
+	s.RequireDiskInfoEngine = func(*avd.Instance) (engine.Spec, error) { return spec, nil }
+	s.QemuRunning = func(int) (bool, error) { return true, nil }
+	for _, damaged := range []bool{false, true} {
+		if damaged {
+			if err := os.WriteFile(filepath.Join(in.Dir, sharedisk.Marker), []byte(strings.Repeat("4", 64)), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		details, err := s.Details(t.Context(), in.Index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := s.Info(t.Context(), in.Index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range []*DiskFileInfo{info.Backing, details.Backing} {
+			if damaged {
+				if b != nil || len(details.Warnings) == 0 || len(info.Warnings) == 0 {
+					t.Fatalf("damaged reference reported as a valid backing: %+v / %+v", info, details)
+				}
+			} else if b == nil || b.Path != filepath.Join(in.Dir, filepath.FromSlash(name)) || b.LogicalBytes != 1<<16 {
+				t.Fatalf("expected the shared object, got %+v", b)
+			}
+		}
+	}
+}
+
 // TestEngineCapsOfEveryHost: what is declared for each platform row, on any computer. A capability that no row
 // declares, or that is missing from a row by mistake, shows as a difference.
 func TestEngineCapsOfEveryHost(t *testing.T) {
-	linuxNext := []string{"known", "boot", "resume", "force_stop", "window_fps", "device_profile", "disk.info"}
+	linuxNext := []string{"known", "clone", "boot", "resume", "force_stop", "window_fps", "device_profile", "disk.info"}
 	windowsNext := []string{"known", "clone", "boot", "resume", "play_store", "app_proxy", "proxy_next_boot", "app_keepalive", "diagnostics",
 		"keymap_manage", "storage_dir", "force_stop", "window_show", "window_hide", "window_detach", "window_fps", "app_root", "device_profile", "smart_memory_optimization",
 		"disk.info", "disk.compact", "disk.trim", "disk.download_disk", "disk.grow"}
@@ -305,8 +458,8 @@ func TestEngineCapsOfEveryHost(t *testing.T) {
 		{"linux next", root.LinuxPlatform(), ":1", false, engine.Next, append([]string{"window_show", "window_detach"}, linuxNext...)},
 		{"linux next without display", root.LinuxPlatform(), "", true, engine.Next, linuxNext},
 		{"linux classic", root.LinuxPlatform(), ":1", false, engine.Classic, nil},
-		{"macos next", root.DarwinPlatform(), "", true, engine.Next, []string{"known", "boot", "resume", "window_show", "window_hide", "window_detach", "disk.info"}},
-		{"macos next without cgo", root.DarwinPlatform(), "", false, engine.Next, []string{"known", "boot", "resume", "disk.info"}},
+		{"macos next", root.DarwinPlatform(), "", true, engine.Next, []string{"known", "clone", "boot", "resume", "window_show", "window_hide", "window_detach", "disk.info"}},
+		{"macos next without cgo", root.DarwinPlatform(), "", false, engine.Next, []string{"known", "clone", "boot", "resume", "disk.info"}},
 		{"macos classic", root.DarwinPlatform(), "", true, engine.Classic, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -448,7 +601,7 @@ func TestEngineCaps(t *testing.T) {
 		if classic.Known || classic.Boot || classic.Resume {
 			t.Fatalf("unexpected classic capabilities: %+v", classic)
 		}
-		if !next.Known || !next.Boot || !next.Resume || next.Clone || next.Bridge || next.PlayStore ||
+		if !next.Known || !next.Boot || !next.Resume || !next.Clone || next.Bridge || next.PlayStore ||
 			next.KernelSU || next.GuestLibPatches || next.AppProxy || next.AppKeepalive ||
 			next.Diagnostics || next.GLES32 || next.Keymap || next.Disk != (EngineDiskCaps{Info: true}) {
 			t.Errorf("stock Next capabilities = %+v", next)

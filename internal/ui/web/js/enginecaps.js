@@ -42,6 +42,9 @@ export function declares(inst, field, old = true) {
   return (caps?.known ? caps[field] : null) ?? old;
 }
 
+// A disk can still be shared when its allocation is unavailable.
+export const isSharedDisk = (space) => !!space?.shared_object || space?.shared_bytes > 0;
+
 // The emulator's window of an instance that runs: whether it can be shown from here, and closed while the instance goes on.
 // One that is not open yet also needs its program (Info.window_start).
 export const canShowWindow = (inst) => declares(inst, 'window_show', !!S.list?.arrange_windows_supported) && (inst.window !== false || S.info?.window_start !== false);

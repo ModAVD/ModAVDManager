@@ -114,7 +114,7 @@ func TestDataSpaceInfo(t *testing.T) {
 		{"low wins over host low", `{` + low(256) + `}`, 256, gb, DataStateLow, nil, nil},
 	}
 	for _, c := range cases {
-		d := DataSpaceInfo(3, metaOf(t, c.meta), c.current, c.hostFree)
+		d := DataSpaceInfo(3, metaOf(t, c.meta), c.current, c.hostFree, false)
 		if d.State != c.state {
 			t.Errorf("%s: state %q, want %q (%+v)", c.name, d.State, c.state, d)
 			continue
@@ -132,5 +132,32 @@ func TestDataSpaceInfo(t *testing.T) {
 				t.Errorf("%s: %q in %q / %q", c.name, s, d.Message, d.Advice)
 			}
 		}
+	}
+}
+
+func TestSharedGrowthAdvice(t *testing.T) {
+	for _, mode := range []string{"auto", "manual"} {
+		meta := metaOf(t, `{"engine":"next","dataDiskMode":"`+mode+`","dataSpace":{"freeBytes":1073741824,"totalBytes":66000000000,"sizeGb":64}}`)
+		space := DataSpaceInfo(3, meta, 64, 100*gb, true)
+		if !space.Low || !strings.Contains(space.Advice, "modavd disk 3 detach") ||
+			strings.Contains(space.Advice, "--data-gb") || strings.Contains(space.Advice, "自动扩到") {
+			t.Fatalf("%s: %+v", mode, space)
+		}
+	}
+	d := &DataGrowth{State: "growing", ActualBytes: 64 * gb, TargetGB: 128}
+	d.PauseSharedGrowth(3)
+	if d.State != "pending" || !strings.Contains(d.Advice, "modavd disk 3 detach") {
+		t.Fatalf("queued expansion: %+v", d)
+	}
+	guest := DataGrowth{State: GuestPending, ActualBytes: 128 * gb, TargetGB: 128}
+	before := guest
+	guest.PauseSharedGrowth(3)
+	if guest != before {
+		t.Fatalf("guest filesystem status changed: %+v", guest)
+	}
+	guest.State = GuestLimited
+	guest.PauseSharedGrowth(3)
+	if guest.State != GuestLimited || !strings.Contains(guest.Advice, "modavd disk 3 detach") {
+		t.Fatalf("guest resize retry should require detaching: %+v", guest)
 	}
 }

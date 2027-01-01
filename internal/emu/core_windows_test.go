@@ -1478,12 +1478,13 @@ func cloneTestSetup(t *testing.T) (*Manager, *fakeCloneQemuImg, *avd.Instance) {
 		t.Fatal(err)
 	}
 	for name, content := range map[string]string{
-		"userdata-qemu.img":        "base",
-		"userdata-qemu.img.qcow2":  strings.Repeat("game data ", 1000),
+		"userdata.img":             "base",
+		"userdata.img.qcow2":       strings.Repeat("game data ", 1000),
 		"cache.img.qcow2":          "cache",
 		"system.img.qcow2":         "system overlay",
 		"encryptionkey.img":        "key",
-		"hardware-qemu.ini":        `disk.dataPartition.path = C:\elsewhere\mas_0.avd\userdata-qemu.img`,
+		"encryptionkey.img.qcow2":  "key overlay",
+		"hardware-qemu.ini":        `disk.dataPartition.path = C:\elsewhere\mas_0.avd\userdata.img`,
 		"emu-launch-params.txt":    "mas_0",
 		"multiinstance.lock":       "",
 		"config.ini.modavd-99.tmp": "dead writer",
@@ -1502,7 +1503,9 @@ func cloneTestSetup(t *testing.T) (*Manager, *fakeCloneQemuImg, *avd.Instance) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	fake := &fakeCloneQemuImg{backing: map[string]string{"userdata-qemu.img.qcow2": "userdata-qemu.img"}}
+	key := filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir, "encryptionkey.img")
+	writeTestFile(t, key, "SDK key")
+	fake := &fakeCloneQemuImg{backing: map[string]string{"userdata.img.qcow2": "userdata.img", "encryptionkey.img.qcow2": key}}
 	savedRun, savedFree := cloneRunQemuImg, cloneDiskFree
 	cloneRunQemuImg = fake.run
 	cloneDiskFree = func(string) (uint64, error) { return 1 << 40, nil }
@@ -1621,6 +1624,8 @@ func TestCloneNextRefusesKeydiskBackingOutside(t *testing.T) {
 			backing := c.backing(imageDir)
 			if c.write {
 				writeTestFile(t, backing, "key image")
+			} else if err := os.Remove(backing); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
 			}
 			writeTestFile(t, filepath.Join(dir, "encryptionkey.img.qcow2"), "key overlay")
 			fake.backing["encryptionkey.img.qcow2"] = backing
@@ -1746,6 +1751,9 @@ func TestCloneRefusesClassic(t *testing.T) {
 	if errs.CodeOf(err) != errs.Usage || !strings.Contains(err.Error(), avd.ClassicCreationRetired) {
 		t.Fatalf("clone of a classic instance: %v", err)
 	}
+	if _, err := m.SharedDisk(t.Context(), created.Index, "share", nil); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("share of a classic instance: %v", err)
+	}
 	nothingOfOtherInstances(t, m, created.Index)
 }
 
@@ -1804,8 +1812,8 @@ func TestCloneCopiesInstance(t *testing.T) {
 		t.Fatalf("result %+v", res)
 	}
 	dst := avd.Dir(m.Root, 1)
-	for _, name := range []string{"userdata-qemu.img", "userdata-qemu.img.qcow2", "cache.img.qcow2", "system.img.qcow2",
-		"encryptionkey.img", filepath.Join("data", "misc", "pstore", "pstore.bin")} {
+	for _, name := range []string{"userdata.img", "userdata.img.qcow2", "cache.img.qcow2", "system.img.qcow2",
+		"encryptionkey.img", "encryptionkey.img.qcow2", filepath.Join("data", "misc", "pstore", "pstore.bin")} {
 		a, err := os.ReadFile(filepath.Join(src.Dir, name))
 		if err != nil {
 			t.Fatal(err)
@@ -2115,7 +2123,8 @@ func TestCloneRefusesBusySource(t *testing.T) {
 func TestCloneRefusesWithoutRoom(t *testing.T) {
 	m, _, src := cloneTestSetup(t)
 	spec, _ := engine.For(engine.Next)
-	_, n, err := m.cloneFiles().Plan(context.Background(), src.Dir, spec, "")
+	imageDir := filepath.Join(m.Root.RuntimeSDK(), src.Config.Value("image.sysdir.1"))
+	_, n, err := m.cloneFiles().Plan(context.Background(), src.Dir, spec, imageDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2172,14 +2181,14 @@ func TestCloneRollsBack(t *testing.T) {
 	m, fake, src := cloneTestSetup(t)
 
 	// a failing step half way (the data disk's absolute backing inside the source cannot be renamed)
-	fake.backing["userdata-qemu.img.qcow2"] = filepath.Join(src.Dir, "userdata-qemu.img")
+	fake.backing["userdata.img.qcow2"] = filepath.Join(src.Dir, "userdata.img")
 	fake.rebaseCode = 1
 	_, err := m.Clone(context.Background(), 0, CloneRequest{})
 	if err == nil || !strings.Contains(err.Error(), "无法更新副本引用的磁盘位置") || strings.Contains(err.Error(), "rebase") || !strings.Contains(errs.OutputOf(err), "qemu-img rebase") {
 		t.Fatalf("rebase failure: %v", err)
 	}
 	nothingOf1(t, m, "rebase failed")
-	if r := fake.ran("rebase"); len(r) != 1 || r[0][2] != "-b" || r[0][3] != "userdata-qemu.img" ||
+	if r := fake.ran("rebase"); len(r) != 1 || r[0][2] != "-b" || r[0][3] != "userdata.img" ||
 		filepath.Dir(r[0][len(r[0])-1]) != avd.Dir(m.Root, 1) {
 		t.Fatalf("rebase %v", r)
 	}
@@ -2214,7 +2223,7 @@ func TestCloneCanceledWhileAFileIsOpen(t *testing.T) {
 			if p.Done != 1000 || held {
 				return
 			}
-			f, err := os.Open(filepath.Join(avd.Dir(m.Root, 1), "userdata-qemu.img.qcow2"))
+			f, err := os.Open(filepath.Join(avd.Dir(m.Root, 1), "userdata.img.qcow2"))
 			if err != nil {
 				t.Error(err)
 			} else {
@@ -2262,14 +2271,14 @@ func TestCloneBackings(t *testing.T) {
 	m, fake, src := cloneTestSetup(t)
 	outside := filepath.Join(t.TempDir(), "base.img")
 	writeTestFile(t, outside, strings.Repeat("x", 4096))
-	fake.backing["userdata-qemu.img.qcow2"] = strings.ToUpper(filepath.Join(src.Dir, "userdata-qemu.img")) // any case
+	fake.backing["userdata.img.qcow2"] = strings.ToUpper(filepath.Join(src.Dir, "userdata.img")) // any case
 	fake.backing["cache.img.qcow2"] = outside
 	res, err := m.Clone(context.Background(), 0, CloneRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	dst := res.Instance.Path
-	if r := fake.ran("rebase"); len(r) != 1 || !strings.EqualFold(r[0][3], "userdata-qemu.img") || r[0][len(r[0])-1] != filepath.Join(dst, "userdata-qemu.img.qcow2") {
+	if r := fake.ran("rebase"); len(r) != 1 || !strings.EqualFold(r[0][3], "userdata.img") || r[0][len(r[0])-1] != filepath.Join(dst, "userdata.img.qcow2") {
 		t.Errorf("rebase %v", r)
 	}
 	c := fake.ran("convert")
@@ -2281,7 +2290,7 @@ func TestCloneBackings(t *testing.T) {
 	}
 
 	// internal snapshots in a disk: refused before anything is written
-	fake.snapshots = map[string]bool{"userdata-qemu.img.qcow2": true}
+	fake.snapshots = map[string]bool{"userdata.img.qcow2": true}
 	if _, err := m.Clone(context.Background(), 0, CloneRequest{}); errs.CodeOf(err) != errs.Unsupported {
 		t.Fatalf("snapshots: %v", err)
 	}

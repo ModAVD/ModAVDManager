@@ -1,5 +1,8 @@
 package contract
 
+// SharedDiskPool is the sibling directory containing immutable data disks.
+const SharedDiskPool = ".modavd-shared"
+
 // WritableSystemMarker is the marker toggled by the existing execution bridge installer.
 const WritableSystemMarker = "modavd-writable-system"
 

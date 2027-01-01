@@ -150,7 +150,8 @@ func (s *Service) RecordDataSpace(i int, size DataSize, behind bool) {
 		return
 	}
 	rec := DataSpaceRecord{FreeBytes: size.FreeBytes, TotalBytes: size.TotalBytes, FSBehind: behind, At: time.Now().Unix()}
-	if in, err := avd.Get(s.Root, i); err == nil {
+	in, err := avd.Get(s.Root, i)
+	if err == nil {
 		if gb, ok := dataDiskGB(in); ok && size.Device >= int64(gb)<<30-DataSizeSlack {
 			rec.SizeGB = gb
 		}
@@ -159,7 +160,17 @@ func (s *Service) RecordDataSpace(i int, size DataSize, behind bool) {
 		s.log().Warnf("实例 %d 记不下数据盘剩余空间: %v", i, err)
 	}
 	if rec.SizeGB > 0 && DataLow(rec.FreeBytes, rec.TotalBytes) {
-		d := DataSpaceInfo(i, s.Root.InstanceMeta(i), rec.SizeGB, -1)
+		shared := false
+		if in.Engine == engine.Next && s.SharedBacking != nil {
+			spec, _ := engine.For(in.Engine)
+			name, err := s.SharedBacking(filepath.Join(in.Dir, spec.DataDiskOverlay()))
+			if err != nil {
+				s.log().Warnf("实例 %d 无法确认共享数据盘状态：%v", i, err)
+				return
+			}
+			shared = name != ""
+		}
+		d := DataSpaceInfo(i, s.Root.InstanceMeta(i), rec.SizeGB, -1, shared)
 		s.log().Warnf("实例 %d %s；%s", i, d.Message, d.Advice)
 	}
 }
@@ -206,14 +217,20 @@ type DataSpace struct {
 	CheckedAt     string `json:"checked_at"`
 	Low           bool   `json:"low"`
 	HostBytes     int64  `json:"host_bytes"`
+	SharedObject  string `json:"shared_object,omitempty"`
+	SharedBytes   int64  `json:"shared_bytes,omitempty"`
 	HostFreeBytes int64  `json:"host_free_bytes"`
 	State         string `json:"state"`
 	Message       string `json:"message"`
 	Advice        string `json:"advice"`
 }
 
+func sharedGrowthAdvice(i int) string {
+	return fmt.Sprintf("共享期间暂停扩容。如需扩容，请先关机并运行 modavd disk %d detach", i)
+}
+
 // DataSpaceInfo constructs the user-facing DataSpace summary from metadata and host free space.
-func DataSpaceInfo(i int, meta *jsonord.Obj, current int, hostFree int64) DataSpace {
+func DataSpaceInfo(i int, meta *jsonord.Obj, current int, hostFree int64, shared bool) DataSpace {
 	d := DataSpace{HostBytes: -1, HostFreeBytes: hostFree}
 	auto := avd.DataDiskAutoMeta(meta)
 	space, spaceOK := ReadDataSpace(meta)
@@ -237,6 +254,8 @@ func DataSpaceInfo(i int, meta *jsonord.Obj, current int, hostFree int64) DataSp
 			d.Advice = "这个数据盘由 0.36 以前的版本按 16 GB 或更小容量创建，无法继续扩容；需要更大容量时请新建实例并迁移游戏"
 		case current >= avd.MaxDataPartitionGB:
 			d.Advice = "已是最大的数据盘，清理不用的游戏或数据"
+		case shared:
+			d.Advice = sharedGrowthAdvice(i)
 		case auto && current >= avd.AutoDataPartitionGB:
 			d.Message += fmt.Sprintf("，已到自动扩盘的 %d GB", avd.AutoDataPartitionGB)
 			d.Advice = "要更大就改成指定大小：" + bigger + fmt.Sprintf("（最大 %d GB，下次开机生效）", avd.MaxDataPartitionGB)

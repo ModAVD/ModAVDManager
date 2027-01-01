@@ -35,6 +35,14 @@ test('a missing instance folder shows recovery advice and no boot action', () =>
   assert.match(spaceNote(low).title, /D 盘/);
 });
 
+test('a shared disk does not promise growth on the next boot and copy steps name the work', () => {
+  const low = inst({ config: { data_disk_mode: 'auto', data_partition_gb: 64 }, data_space: { state: 'low', free_bytes: 1, shared_object: 'pool' } });
+  assert.match(spaceNote(low).text, /删除/);
+  for (const [name, label] of Object.entries({ hash: '核对数据块', store: '准备共享存储', layer: '准备独立写入空间', compare: '核对存储内容' })) {
+    assert.equal(progressOf('clone', { share: 0.4, name }).text, label);
+  }
+});
+
 test('only an unfinished deletion offers to finish removing the folder, and only when idle', () => {
   const x = inst({ storage_unavailable: true, storage_removing: true });
   const s = see(x);

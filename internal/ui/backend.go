@@ -38,6 +38,8 @@ type backend interface {
 	PreviewDiagnostics(ctx context.Context, i int) (*emu.DiagnosticsPreview, error)
 	Delete(ctx context.Context, i int) (*emu.DeleteResult, error)
 	ResumeStorageRemoval(ctx context.Context, i int) (*emu.DeleteResult, error)
+	ResumeLocalRemoval(ctx context.Context, i int, id string) (*emu.DeleteResult, error)
+	ResumePendingRemoval(ctx context.Context, i int, id string) (*emu.DeleteResult, error)
 	ForgetStorage(ctx context.Context, i int) error
 	// Clone copies a stopped instance into a new one (modavd clone): minutes for a large data disk, so a job.
 	Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error)

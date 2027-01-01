@@ -16,6 +16,7 @@ import (
 	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/emu/instancearchive"
 	"modavd/internal/emu/provision"
+	"modavd/internal/emu/sharedisk"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -29,11 +30,10 @@ import (
 // while an open has not started qemu yet (status still offline).
 //
 // An incomplete instance is deleted too, like AUTO-MAS's delete_instance lets NOT_FOUND through to
-// delete_instance_files: os.RemoveAll goes on past a file it cannot delete (a data disk held by a virus scanner), so a
-// failed delete leaves mas_<i>.ini with a directory that lost its config.ini, and a create killed half-way leaves a
-// directory without the .ini. Neither is listed, auto-create skips the index, and an explicit create refuses it;
-// without this the retry the error advises would end in "不存在". errs.NotFound only when none of mas_<i>.ini,
-// mas_<i>.avd and instances.<i> is there.
+// delete_instance_files: an older delete may have left mas_<i>.ini with a directory that lost its config.ini,
+// and a create killed half-way leaves a directory without the .ini. Neither is a usable instance. Auto-create
+// skips the index and an explicit create refuses it. A delete must still work, returning errs.NotFound only
+// when none of mas_<i>.ini, mas_<i>.avd and instances.<i> is there.
 func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 	return m.deleteInstance(ctx, i, deleteChecks{runLock: root.CurrentPlatform().Linux()})
 }
@@ -46,13 +46,42 @@ func (m *Manager) ResumeStorageRemoval(ctx context.Context, i int) (*DeleteResul
 	return m.deleteInstance(ctx, i, deleteChecks{pendingStorage: true})
 }
 
+// ResumePendingRemoval may remove remaining files, unlike empty-folder
+// cleanup. Revalidate the original attempt under the lifecycle locks.
+func (m *Manager) ResumePendingRemoval(ctx context.Context, i int, id string) (*DeleteResult, error) {
+	if err := requireWindows(); err != nil {
+		return nil, err
+	}
+	if id == "" {
+		return nil, errs.New(errs.InvalidArgument, "缺少继续删除所需的目录标识")
+	}
+	return m.deleteInstance(ctx, i, deleteChecks{pendingID: id})
+}
+
+// ResumeLocalRemoval is a separate, guarded action for an empty default
+// directory. An old confirmation must never delete a newly created slot.
+func (m *Manager) ResumeLocalRemoval(ctx context.Context, i int, id string) (*DeleteResult, error) {
+	if err := requireWindows(); err != nil {
+		return nil, err
+	}
+	if id == "" {
+		return nil, errs.New(errs.InvalidArgument, "缺少继续删除所需的目录标识")
+	}
+	return m.deleteInstance(ctx, i, deleteChecks{localID: id})
+}
+
 type deleteChecks struct {
 	runLock        bool
 	pendingStorage bool
+	pendingID      string
+	localID        string
 }
 
 func (m *Manager) deleteInstance(ctx context.Context, i int, check deleteChecks) (*DeleteResult, error) {
 	if err := requireLifecycle(); err != nil {
+		return nil, err
+	}
+	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
 	in, err := m.instance(i)
@@ -98,7 +127,14 @@ func (m *Manager) deleteInstance(ctx context.Context, i int, check deleteChecks)
 		stopLock.Unlock()
 		return nil, err
 	}
+	var finish func() error
 	unlock := func() {
+		if finish != nil {
+			if err := finish(); err != nil {
+				m.Log.Warnf("共享盘已保留，未能确认剩余引用（%v）", err)
+			}
+			finish = nil
+		}
 		createLock.Unlock()
 		bridgeLock.Unlock()
 		stopLock.Unlock()
@@ -128,17 +164,39 @@ func (m *Manager) deleteInstance(ctx context.Context, i int, check deleteChecks)
 	}
 	// All lifecycle locks now exclude creation and reuse. Reject a stale
 	// recovery action before touching any unrelated per-index state.
-	var removeStorage func(int, string) error
-	if check.pendingStorage {
-		removeStorage, err = m.Root.PrepareStorageResume(i)
+	var storage avd.StorageRemoval
+	if check.pendingID != "" {
+		storage.PendingID = check.pendingID
+		if err := m.Root.CheckPendingRemoval(i, in.Dir, check.pendingID); err != nil {
+			unlock()
+			return nil, err
+		}
+	}
+	if check.localID != "" {
+		if err := m.Root.CheckLocalRemoval(i, check.localID); err != nil {
+			unlock()
+			return nil, err
+		}
+	} else if check.pendingStorage {
+		storage.External, err = m.Root.PrepareStorageResume(i)
 		if err != nil {
 			unlock()
 			return nil, err
 		}
 	} else if in.Dir != m.Root.DefaultInstanceDir(i) {
-		removeStorage = m.Root.RemoveStorage
+		storage.External = m.Root.RemoveStorage
+	} else {
+		storage.Local = m.Root.RemoveRegisteredLocal
+	}
+	if (check.localID != "" || check.pendingID != "") && instancearchive.StageOccupied(m.Root.DefaultInstanceDir(i)) {
+		unlock()
+		return nil, errs.Newf(errs.NotReady, "实例 %d 有未完成的导入，暂不能继续删除", i)
 	}
 	// qemu is off; a window program it left behind is ended here, by its recorded PID only.
+	if err := ctxErr(ctx); err != nil {
+		unlock()
+		return nil, err
+	}
 	m.settleWindowProgram(i, host.Process{}, 2*time.Second, nil)
 	if len(leftovers) > 0 {
 		m.Log.Warnf("ModAVD 实例 %d 不完整（只剩：%s），可能是上次删除或新建到一半，把这些残留删掉", i,
@@ -148,11 +206,23 @@ func (m *Manager) deleteInstance(ctx context.Context, i int, check deleteChecks)
 		unlock()
 		return nil, err
 	}
-	if err := instancearchive.ClearInterrupted(m.Root.DefaultInstanceDir(i)); err != nil {
+	if check.localID == "" && check.pendingID == "" {
+		if err := instancearchive.ClearInterrupted(m.Root.DefaultInstanceDir(i)); err != nil {
+			unlock()
+			return nil, err
+		}
+	}
+	finish, err = sharedisk.GuardRemoval(m.Root.AvdHome(), in.Dir)
+	if err != nil {
 		unlock()
 		return nil, err
 	}
-	if err := avd.Delete(m.Root, i, removeStorage); err != nil {
+	if check.localID != "" {
+		err = avd.ResumeLocalRemoval(m.Root, i, check.localID)
+	} else {
+		err = avd.Delete(m.Root, i, &storage)
+	}
+	if err != nil {
 		unlock()
 		return nil, err
 	}
@@ -171,6 +241,7 @@ func (m *Manager) deleteInstance(ctx context.Context, i int, check deleteChecks)
 	if err := pagestate.Forget(m.Root.Dir, i); err != nil {
 		m.Log.Warnf("删掉实例 %d 的卡片大小和顺序失败: %v", i, err)
 	}
+
 	// Clear the task state while its lock still excludes another start.
 	m.clearBridgeBoot(i)
 	// The lock files can only go once nobody holds them (an open file cannot be deleted).

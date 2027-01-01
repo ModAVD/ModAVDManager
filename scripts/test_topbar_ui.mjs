@@ -218,7 +218,7 @@ async function cardPage(calls, starts, context = {}, more = {}) {
     'api.js': { api: {} },
     'dom.js': dom,
     'land.js': { landscape: () => ({ el: h('svg'), light: noop }) },
-    'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '', fmtMem: () => '', shortBytes: noop, defaultName: noop, quoted: (_inst, i) => String(i), softwareSetting: noop },
+    'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '', fmtMem: () => '', shortBytes: noop, diskUsage: noop, defaultName: noop, quoted: (_inst, i) => String(i), softwareSetting: noop },
     'actions.js': { start: i => starts.push(i), stop: noop, resumeCreate: noop },
     'ui.js': { openMenu: noop, toast: noop, openDialog: dialog => calls.push(dialog) },
     'delete.js': { openDelete: noop },

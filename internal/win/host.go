@@ -393,15 +393,20 @@ func GetCompressedFileSize(path string) (uint64, error) {
 			return 0, errs.Wrap(errs.Internal, e, "无法确定文件占用的磁盘空间").WithOutput(fmt.Sprintf("读不到 %s 占用的磁盘空间: %v", path, e))
 		}
 	}
-	return uint64(high)<<32 | uint64(uint32(low)), nil
+	n := uint64(high)<<32 | uint64(uint32(low))
+	if n >= 4096 {
+		if size, ok := ImplicitSparseSize(path); ok && uint64(size) < n {
+			return uint64(size), nil
+		}
+	}
+	return n, nil
 }
 
 // fileAttributeSparseFile is FILE_ATTRIBUTE_SPARSE_FILE (winnt.h).
 const fileAttributeSparseFile = 0x00000200
 
-// IsSparseFile reports whether path carries the sparse attribute (what
-// `fsutil sparse queryflag` asks): its zero ranges may be holes, so the space it
-// occupies on the host can be less than its length.
+// IsSparseFile reports the native sparse attribute or confirmed holes on
+// volumes that do not implement that attribute.
 func IsSparseFile(path string) (bool, error) {
 	p, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
@@ -411,7 +416,11 @@ func IsSparseFile(path string) (bool, error) {
 	if err != nil {
 		return false, errs.Wrap(errs.Internal, err, "无法读取文件属性").WithOutput(fmt.Sprintf("读不到 %s 的文件属性: %v", path, err))
 	}
-	return attrs&fileAttributeSparseFile != 0, nil
+	if attrs&fileAttributeSparseFile != 0 {
+		return true, nil
+	}
+	_, sparse := ImplicitSparseSize(path)
+	return sparse, nil
 }
 
 // MoveFileReplaceThrough renames src over dst (MoveFileExW, REPLACE_EXISTING |

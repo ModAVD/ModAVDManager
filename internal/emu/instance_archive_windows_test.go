@@ -3,11 +3,11 @@
 package emu
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"modavd/internal/avd"
@@ -20,17 +20,22 @@ import (
 
 func TestInstanceArchiveRefusesBusySourceBeforeExport(t *testing.T) {
 	m, _, i, _, _ := nextCloneSetup(t)
-	lock, ok, e := host.TryLock(m.lockPath(i, "start"))
-	if e != nil || !ok {
-		t.Fatalf("start lock: %v, %v", ok, e)
-	}
-	defer lock.Unlock()
 	dest := filepath.Join(t.TempDir(), "one.modavd")
-	if _, e = m.ExportInstance(context.Background(), i, dest, nil); errs.CodeOf(e) != errs.Busy {
-		t.Fatalf("busy source: %v", e)
-	}
-	if _, e = os.Lstat(dest); !errors.Is(e, os.ErrNotExist) {
-		t.Fatal("export touched destination while starting")
+	for _, kind := range []string{"disk", "start"} {
+		lock, ok, err := host.TryLock(m.lockPath(i, kind))
+		if err != nil || !ok {
+			t.Fatalf("%s lock: %v, %v", kind, ok, err)
+		}
+		_, err = m.ExportInstance(t.Context(), i, dest, nil)
+		lock.Unlock()
+		d := errs.DetailsOf(err)
+		if errs.CodeOf(err) != errs.Busy || d[errs.Reason] != "locked" || d[errs.Lock] != kind ||
+			!strings.Contains(err.Error(), "无法导出") {
+			t.Fatalf("busy source (%s): %v, %v", kind, err, d)
+		}
+		if _, err = os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("export touched destination while busy")
+		}
 	}
 }
 

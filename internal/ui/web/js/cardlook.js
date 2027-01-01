@@ -3,7 +3,7 @@
 
 import { T } from './copy.js';
 import { S, lastJob, jobsSorted, hostCan } from './store.js';
-import { can, engineCapsOf } from './enginecaps.js';
+import { can, engineCapsOf, isSharedDisk } from './enginecaps.js';
 import { pct } from './format.js';
 import { needText, progressOf } from './steps.js';
 
@@ -80,7 +80,7 @@ export function spaceNote(inst) {
   const gb = (bytes) => { const n = bytes / 2 ** 30; return n >= 10 ? Math.round(n) : Math.round(n * 10) / 10; };
   if (space.state === 'low') {
     const { data_partition_gb: size = 0, data_disk_mode: mode } = inst.config || {};
-    return { own: true, title: T.low.own(gb(space.free_bytes)), text: mode === 'auto' && size < 256 ? T.low.soon : size < 512 ? T.low.more : T.low.full };
+    return { own: true, title: T.low.own(gb(space.free_bytes)), text: isSharedDisk(space) ? T.low.full : mode === 'auto' && size < 256 ? T.low.soon : size < 512 ? T.low.more : T.low.full };
   }
   if (space.state !== 'host_low') return null;
   const drive = /^([a-z]):/i.exec(inst.path || S.list?.root || '')?.[1].toUpperCase();

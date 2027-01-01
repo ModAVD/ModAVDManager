@@ -1,5 +1,9 @@
 # Compact budgets and results
 
+`DiskCompact` checks for a private disk under the instance locks. A shared
+reference or a pending disk swap blocks compaction. Resolve any pending swap
+with `modavd disk <i> shared` and detach a shared disk before retrying.
+
 `DiskCompact` validates the host filesystem, instance state, snapshots, backing
 metadata, qcow2 header and `qemu-img check` before considering a skip. The check
 opens the backing chain. Corruption, a missing backing, cancellation or a failed

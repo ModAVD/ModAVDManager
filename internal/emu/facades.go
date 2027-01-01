@@ -34,6 +34,7 @@ import (
 	"modavd/internal/emu/provision"
 	emureclaim "modavd/internal/emu/reclaim"
 	emuregional "modavd/internal/emu/regional"
+	"modavd/internal/emu/sharedisk"
 	emuwatch "modavd/internal/emu/watch"
 	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
@@ -635,8 +636,8 @@ func setNextGrowth(meta *jsonord.Obj, gb int, actual int64, state, detail string
 	emudisk.SetNextGrowth(meta, gb, actual, state, detail, guest)
 }
 func readDataSpace(meta *jsonord.Obj) (dataSpaceRecord, bool) { return emudisk.ReadDataSpace(meta) }
-func dataSpaceInfo(i int, meta *jsonord.Obj, current int, hostFree int64) DataSpace {
-	return emudisk.DataSpaceInfo(i, meta, current, hostFree)
+func dataSpaceInfo(i int, meta *jsonord.Obj, current int, hostFree int64, shared bool) DataSpace {
+	return emudisk.DataSpaceInfo(i, meta, current, hostFree, shared)
 }
 func hostDataBytes(dir string, kind engine.Kind) int64 { return emudisk.HostDataBytes(dir, kind) }
 func withoutAutoTrim(ctx context.Context) context.Context {
@@ -653,9 +654,16 @@ func (m *Manager) diskService() *emudisk.Service {
 		StrictEngine:          strictEngine,
 		RequireDiskEngine:     requireDiskEngine,
 		RequireDiskInfoEngine: requireDiskInfoEngine,
-		LockPath:              m.lockPath,
-		CompactBusy:           m.compactBusy,
-		TryOperationLock:      m.tryOperationLock,
+		SharedBacking: func(overlay string) (string, error) {
+			id, err := sharedisk.Current(overlay)
+			if err != nil || id == "" {
+				return "", err
+			}
+			return sharedisk.Backing(id), nil
+		},
+		LockPath:         m.lockPath,
+		CompactBusy:      m.compactBusy,
+		TryOperationLock: m.tryOperationLock,
 		QemuRunning: func(i int) (bool, error) {
 			_, running, err := m.qemuOf(i)
 			return running, err

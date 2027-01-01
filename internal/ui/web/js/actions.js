@@ -293,9 +293,13 @@ export async function remove(i) {
   dropCard(i);
 }
 
-export async function resumeStorageDelete(i) {
-  await api.del(`/api/instances/${i}?confirm=1&resume_storage=1`);
-  dropCard(i);
+export async function resumeStorageDelete(i, localId, pendingId) {
+  const target = pendingId !== undefined ? 'pending.' + encodeURIComponent(pendingId)
+    : localId !== undefined ? 'local.' + encodeURIComponent(localId) : '1';
+  await api.del(`/api/instances/${i}?confirm=1&resume_storage=${target}`);
+  // A list refresh can already show a replacement at this index.
+  const now = instance(i);
+  if (now?.storage_removing && now.local_removal_id === localId && now.delete_pending_id === pendingId) dropCard(i);
 }
 
 export async function forgetStorage(i) {
@@ -359,7 +363,7 @@ export async function pickInstall(i) {
 export const diskReclaim = (i, yes, onErr) => run(i, 'disk-reclaim', { yes }, onErr);
 
 // 复制实例 (clone): copies the shut-down instance whole into a new one (minutes for a large data disk); the new one shows up when done
-export const clone = (i, title, onErr, storageDir) => run(i, 'clone', { title, ...(storageDir && { storage_dir: storageDir }) }, onErr);
+export const clone = (i, title, onErr, storageDir, shared = false) => run(i, 'clone', { title, ...(shared && { shared: true }), ...(storageDir && { storage_dir: storageDir }) }, onErr);
 
 // 补全 / 移除 Google Play 商店 (action install | uninstall): a job that boots the instance cold once (pane-play.js asks first)
 export const playStore = (i, action, onErr) => run(i, 'playstore-' + action, {}, onErr);

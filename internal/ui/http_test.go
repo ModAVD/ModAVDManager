@@ -295,6 +295,52 @@ func TestResumeStorageRemoval(t *testing.T) {
 	}
 }
 
+func TestResumePendingRemoval(t *testing.T) {
+	h := newHarness(t, nil)
+	const path = "/api/instances/3?confirm=1&resume_storage="
+	id := strings.Repeat("c", 64)
+	h.f.mu.Lock()
+	in := h.f.instances[3]
+	in.StorageUnavailable, in.StorageRemoving, in.DeletePendingID = true, true, id
+	h.f.instances[3] = in
+	h.f.mu.Unlock()
+	for _, mode := range []string{"pending.", "pending.abc", "pending." + id + "&resume_storage=1"} {
+		expectError(t, h.do("DELETE", path+mode, nil), 400, errs.InvalidArgument)
+	}
+	for _, mode := range []string{"1", "local." + id, "pending." + strings.Repeat("d", 64)} {
+		expectError(t, h.do("DELETE", path+mode, nil), 422, errs.NotReady)
+	}
+	var del emu.DeleteResult
+	expect(t, h.do("DELETE", path+"pending."+id, nil), http.StatusOK, &del)
+	if del.Index != 3 {
+		t.Fatalf("delete result %+v", del)
+	}
+}
+
+func TestResumeLocalRemoval(t *testing.T) {
+	h := newHarness(t, nil)
+	const path = "/api/instances/3?confirm=1&resume_storage="
+	id := strings.Repeat("a", 64)
+	local := "local." + id
+	for _, value := range []string{"local.", "local.bad", "local." + strings.Repeat("z", 64), local + "&resume_storage=1"} {
+		expectError(t, h.do("DELETE", path+value, nil), 400, errs.InvalidArgument)
+	}
+	// An old confirmation must not remove a newly registered instance.
+	expectError(t, h.do("DELETE", path+local, nil), 422, errs.NotReady)
+	h.f.mu.Lock()
+	in := h.f.instances[3]
+	in.StorageUnavailable, in.StorageRemoving, in.LocalRemovalID = true, true, id
+	h.f.instances[3] = in
+	h.f.mu.Unlock()
+	expectError(t, h.do("DELETE", path+"1", nil), 422, errs.NotReady)
+	expectError(t, h.do("DELETE", path+"local."+strings.Repeat("b", 64), nil), 422, errs.NotReady)
+	var del emu.DeleteResult
+	expect(t, h.do("DELETE", path+local, nil), http.StatusOK, &del)
+	if del.Index != 3 {
+		t.Fatalf("delete result %+v", del)
+	}
+}
+
 func TestForgetStorage(t *testing.T) {
 	h := newHarness(t, nil)
 	h.f.mu.Lock()
@@ -358,6 +404,27 @@ func TestForgetStorage(t *testing.T) {
 	if len(h.f.deleted) != 0 || len(h.f.forgotten) != 2 || h.f.forgotten[0] != 3 || h.f.forgotten[1] != 4 {
 		t.Fatalf("delete calls %v, forget calls %v", h.f.deleted, h.f.forgotten)
 	}
+}
+
+func TestCloneStorageMode(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{{"{}", false}, {`{"shared":false}`, false}, {`{"shared":true}`, true}} {
+		h := newHarness(t, nil)
+		h.f.put(3, emu.StatusOffline)
+		var job jobView
+		expect(t, h.do("POST", "/api/instances/3/clone", tc.body), http.StatusAccepted, &job)
+		h.waitJob(job.ID, stateIs(stateDone))
+		h.f.mu.Lock()
+		got := h.f.cloneShared
+		h.f.mu.Unlock()
+		if got != tc.want {
+			t.Fatalf("body=%s shared=%t", tc.body, got)
+		}
+	}
+	h := newHarness(t, nil)
+	expectError(t, h.do("POST", "/api/instances/3/clone", `{"shared":"true"}`), 400, errs.InvalidArgument)
 }
 
 // TestCloneUnsupported: a clone the engine refuses (the new engine's first

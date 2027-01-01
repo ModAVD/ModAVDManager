@@ -84,7 +84,7 @@ const dom = {
   setText: (el, text) => { el.textContent = text == null ? '' : text; },
   showError: (el, e) => { el.textContent = e.message + (e.advice ? ' / ' + e.advice : ''); el.hidden = false; },
 };
-const FORMAT = ['label', 'fmtMem', 'ownTitle', 'defaultName', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'gameImportText', 'playStoreText', 'gles32Text', 'ksuText', 'clock', 'parseTime', 'stopMethod', 'fmtBytes', 'shortBytes', 'softwareSetting'];
+const FORMAT = ['label', 'fmtMem', 'ownTitle', 'defaultName', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'gameImportText', 'playStoreText', 'gles32Text', 'ksuText', 'clock', 'parseTime', 'stopMethod', 'fmtBytes', 'shortBytes', 'diskUsage', 'softwareSetting'];
 
 // load(entry, stubs): the page module entry with every module named in stubs replaced (the others are the real ones).
 async function load(entry, stubs, context = {}) {

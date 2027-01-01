@@ -40,6 +40,22 @@ type DataGrowth struct {
 	Advice          string `json:"advice,omitempty"`
 }
 
+// PauseSharedGrowth keeps the requested size until detach. Guest filesystem
+// warnings for a disk already grown to the target still apply while shared.
+func (d *DataGrowth) PauseSharedGrowth(i int) {
+	if d == nil {
+		return
+	}
+	if d.ActualBytes < int64(d.TargetGB)<<30 {
+		d.State = "pending"
+		d.Message = fmt.Sprintf("数据盘待扩容：当前 %s，目标 %d GB", GiB(d.ActualBytes), d.TargetGB)
+		d.Advice = sharedGrowthAdvice(i)
+	} else if d.State == GuestLimited {
+		// Retrying a limited guest resize requires a manual size change.
+		d.Advice = sharedGrowthAdvice(i)
+	}
+}
+
 // UpdateNextGrowth validates and persists a Next-engine data disk size/mode change.
 func (s *Service) UpdateNextGrowth(ctx context.Context, i int, spec engine.Spec, opt avd.UpdateOptions) (map[string]any, error) {
 	lock, ok, err := host.TryLock(s.LockPath(i, "start"))
@@ -66,6 +82,12 @@ func (s *Service) UpdateNextGrowth(ctx context.Context, i int, spec engine.Spec,
 		return nil, errs.Newf(errs.Busy, "请先关闭实例 %d，再修改数据盘大小或模式", i)
 	}
 	path := filepath.Join(in.Dir, spec.DataDiskOverlay())
+	// A clone could have switched the instance to a shared disk between
+	// the manager's preflight and acquiring the start lock. Even a mode-only
+	// change must be refused before writing the configuration.
+	if err := s.requirePrivate(i, path); err != nil {
+		return nil, err
+	}
 	st, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return avd.Update(s.Root, i, opt)

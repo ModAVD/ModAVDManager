@@ -4,8 +4,8 @@ import { tNode } from './i18n.js';
 import { T } from './copy.js';
 import { h, btn, attr, setText } from './dom.js';
 import { S, instance, lastJob } from './store.js';
-import { can } from './enginecaps.js';
-import { shortBytes } from './format.js';
+import { can, isSharedDisk } from './enginecaps.js';
+import { shortBytes, diskBytes, diskUsage } from './format.js';
 import { viewState } from './cardlook.js';
 import { canGrow } from './inst-rows.js';
 import { driveOf, bytesOf } from './receipts.js';
@@ -24,7 +24,9 @@ export const disk = {
     const left = h('span');
     const share = h('i');
     const bar = h('div', { class: 'disk-bar', 'aria-hidden': 'true' }, share);
-    const top = h('section', { class: 'sec' }, h('div', { class: 'disk-now' }, h('div', null, tNode(T.card.disk('{size}'), { size: used })), left), bar);
+    const plain = h('div', null, tNode(T.card.disk('{size}'), { size: used }));
+    const split = h('div');
+    const top = h('section', { class: 'sec' }, h('div', { class: 'disk-now' }, plain, split, left), bar);
 
     // ---- the limit: it grows by itself, or up to a size the user sets
     const first = (inst) => (saved(inst, 'data_limit') === 'auto' ? Math.max(leastLimit(inst), 64) : saved(inst, 'data_limit'));
@@ -37,13 +39,14 @@ export const disk = {
     const size = line(T.disk.max, h('span', { class: 'with-suffix' }, input, h('span', { class: 'suffix', text: 'GB' })), { note: T.disk.growOnly });
     attr(input, 'aria-describedby', size.el.querySelector('small').id);
     const autoTip = tip('has-more');
+    const detach = tip();
     const fixed = h('span', { class: 'line-value' });
     const fixedRow = line(T.disk.max, fixed);
     const growth = notice();
     const crypt = h('span', { class: 'line-value' });
     const cryptRow = line(T.disk.enc, crypt, { note: T.disk.encNote });
     const later = h('em', { class: 'line-later', text: T.save.tagNext, hidden: true });
-    const limit = section(T.disk.size, way.el, size.el, autoTip.el, fixedRow.el, growth.el, cryptRow.el);
+    const limit = section(T.disk.size, way.el, size.el, autoTip.el, fixedRow.el, detach.el, growth.el, cryptRow.el);
     limit.firstChild.append(later);
 
     // ---- 释放空间 may start an instance that is off, and shuts it down again; one that runs is shut down and started again,
@@ -85,12 +88,18 @@ export const disk = {
       update(inst) {
         const cfg = inst.config || {};
         const { host_bytes: bytes = -1, host_free_bytes: free = -1 } = inst.data_space || {};
-        top.hidden = !(bytes >= 0);
+        const shared = isSharedDisk(inst.data_space);
+        const total = diskBytes(inst.data_space);
+        top.hidden = !shared && !(bytes >= 0);
+        plain.hidden = shared;
+        split.hidden = !shared;
         setText(used, shortBytes(bytes));
-        left.hidden = bar.hidden = !(free >= 0);
+        setText(split, shared ? diskUsage(inst.data_space, false) : '');
+        left.hidden = !(free >= 0);
+        bar.hidden = left.hidden || total < 0;
         const drive = driveOf(inst.path || S.list?.root);
         setText(left, drive ? T.disk.left(drive, shortBytes(free)) : T.disk.leftAny(shortBytes(free)));
-        share.style.width = (free >= 0 ? (bytes / (bytes + free || 1)) * 100 : 0).toFixed(1) + '%';
+        share.style.width = (bar.hidden ? 0 : total / (total + free || 1) * 100).toFixed(1) + '%';
 
         const grows = canGrow(inst);
         const now = valueOf(inst, 'data_limit');
@@ -104,8 +113,9 @@ export const disk = {
         const wrong = limitBad(inst);
         attr(input, 'aria-invalid', wrong ? 'true' : null);
         size.say(wrong ? T.disk.bad(leastLimit(inst)) : T.disk.growOnly, wrong);
-        autoTip.set(grows && auto ? T.disk.autoTip : '');
-        setText(later, held ? T.disk.off : T.save.tagNext);
+        autoTip.set(shared ? T.disk.paused : grows && auto ? T.disk.autoTip : '');
+        detach.set(shared ? T.disk.detach(i) : '');
+        setText(later, shared ? T.disk.shared : held ? T.disk.off : T.save.tagNext);
         later.hidden = !(held || inst.running && changed(inst).includes('data_limit'));
         fixedRow.el.hidden = grows;
         setText(fixed, (cfg.data_partition_gb || 16) + ' GB');
@@ -118,15 +128,15 @@ export const disk = {
         const v = viewState(inst);
         const doing = taskOf(inst);
         const still = inst.status === 'offline' || inst.status === 'online';
-        const off = !still || v.held || !!v.kind;
+        const off = shared || !still || v.held || !!v.kind;
         task.set(doing);
         if (doing && begun) tidy.scrollIntoView({ block: 'nearest' });
         begun = false;
-        if (doing || !inst.running) asking = false;
+        if (shared || doing || !inst.running) asking = false;
         bad.set(doing ? null : refused || failedTask(i, TIDY));
         showIn(row, !doing && !asking);
         attr(go, 'aria-disabled', off ? 'true' : null);
-        attr(go, 'title', !off ? null : still && !v.held ? T.menu.taken : T.menu.wait);
+        attr(go, 'title', shared ? T.disk.detach(i) : !off ? null : still && !v.held ? T.menu.taken : T.menu.wait);
         const said = doing ? null : outcome(i);
         setText(words, said?.title || T.disk.tidyNote);
         rest.set(asking ? '' : said?.text || '');

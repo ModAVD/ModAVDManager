@@ -222,12 +222,23 @@ func TestStorageForgetInterruptedGuards(t *testing.T) {
 				if err := os.Rename(parent, parent+".away"); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Symlink(testutil.TempDir(t), parent); err != nil {
+				target := testutil.TempDir(t)
+				if err := os.Symlink(target, parent); err != nil {
 					if errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD) {
 						t.Skip(err)
 					}
 					t.Fatal(err)
 				}
+				// Remove the symlink before TempDir cleanup deletes its target.
+				t.Cleanup(func() {
+					if got, err := os.Readlink(parent); err != nil || got != target {
+						t.Errorf("parent symlink changed: got %q, want %q: %v", got, target, err)
+						return
+					}
+					if err := os.Remove(parent); err != nil {
+						t.Errorf("remove parent symlink: %v", err)
+					}
+				})
 			case "metadata alone", "published copy":
 				writeFile(t, r.MetadataPath(), []byte(`{"instances":{"1":{"engine":"next"}}}`))
 				if tc.name == "published copy" {

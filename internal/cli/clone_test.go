@@ -29,3 +29,15 @@ func TestRunClone(t *testing.T) {
 		t.Fatal("no index accepted")
 	}
 }
+
+func TestRunSharedClone(t *testing.T) {
+	h := newHarness()
+	if r := h.run(t, nil, "clone", "1", "--shared", "--title", "copy"); r.code != 0 || len(h.fake.calls) != 2 || h.fake.calls[0] != "shared" || h.fake.calls[1] != "clone 1 copy" {
+		t.Fatalf("shared clone: %+v %v", r, h.fake.calls)
+	}
+	for _, op := range []string{"share", "shared", "verify-shared", "detach"} {
+		if r := h.run(t, nil, "disk", "3", op, "--json"); r.code != 0 || h.fake.calls[len(h.fake.calls)-1] != op+" 3" {
+			t.Fatalf("disk %s: %+v", op, r)
+		}
+	}
+}

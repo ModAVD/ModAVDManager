@@ -3,9 +3,22 @@ package disk
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestSharedDiskFilesystemMessage(t *testing.T) {
+	old := VolumeFileSystem
+	t.Cleanup(func() { VolumeFileSystem = old })
+	VolumeFileSystem = func(string) (string, error) { return "exFAT", nil }
+	if err := RequireSharedFS("overlay"); err == nil || !strings.Contains(err.Error(), "共享") || strings.Contains(err.Error(), "整理") {
+		t.Fatalf("unexpected sharing error: %v", err)
+	}
+	if err := RequireCompactFS("overlay"); err == nil || !strings.Contains(err.Error(), "整理") {
+		t.Fatalf("unexpected compact error: %v", err)
+	}
+}
 
 func TestCompactBudgetContext(t *testing.T) {
 	for _, budget := range []time.Duration{0, -1, time.Hour} {

@@ -158,9 +158,9 @@ func hostHelp(e *HelpEntry, h hostCaps) {
 		}
 	case "disk":
 		if !h.next.Disk.Trim {
-			e.Usage = "modavd disk <i> info"
-			e.Summary = "查看数据盘占用"
-			e.Details = "报数据盘的逻辑大小、在宿主上实际占的空间，以及（实例关机时）已分配的大小。只读，不改任何东西。"
+			e.Usage = "modavd disk <i> info|share|shared|verify-shared|detach"
+			e.Summary = "查看数据盘占用，管理共享数据盘"
+			e.Details = "info 只读查看数据盘大小和宿主占用。其余操作须先关机。share 按内容合并数据盘或补建索引，shared 查看共享和独占空间，verify-shared 首次建立索引，已有索引时校验底盘，detach 恢复独立盘。合并或恢复时可能需要一整份数据盘的临时空间。请一起备份整个 avd 目录（含隐藏文件）和 mas-avd.json。"
 		}
 	case "update":
 		if !installsPackage(h) {

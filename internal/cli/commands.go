@@ -132,6 +132,7 @@ var (
 	optGLVendor        = flagSpec{"gl-vendor", kindString, "NAME", "新引擎：OpenGL ES 厂商名称"}
 	optGLRenderer      = flagSpec{"gl-renderer", kindString, "NAME", "新引擎：OpenGL ES 渲染器名称"}
 	optBossKey         = flagSpec{"boss-key", kindString, "组合", "老板键，比如 Ctrl+Alt+Shift+1（Ctrl、Alt、Shift 至少带一个，不收 Win）；none 是不要（只有 Windows）"}
+	optShared          = flagSpec{"shared", kindBool, "", "原实例和副本共用只读数据盘，各自保存改动。只支持默认实例目录"}
 	optYes             = flagSpec{"yes", kindBool, "", "确认删除（连同游戏数据）"}
 	optDiskYes         = flagSpec{"yes", kindBool, "", "实例开着时确认关机：回收并整理会先关机，做完按原来的方式开回来"}
 	optLegacyYes       = flagSpec{"yes", kindBool, "", "确认删除 0.51 预览版留下的 Android 17 调试版镜像和商店组件"}
@@ -284,7 +285,7 @@ func init() {
 	if !nextOnly {
 		createFlags = append(createFlags, createNoBridge, optKeepStock)
 	}
-	cloneArgs, cloneFlags := "<i> [--title T]", []flagSpec{optTitle}
+	cloneArgs, cloneFlags := "<i> [--title T] [--shared]", []flagSpec{optTitle, optShared}
 	if nextOK && nextSpec.Features.StorageDir {
 		createArgs = strings.Replace(createArgs, "[--title T]", "[--title T] [--storage-dir DIR]", 1)
 		flag := flagSpec{"storage-dir", kindString, "DIR", "实例存放目录，填写整包外已有本地文件夹的绝对路径，每台实例使用单独的子目录"}
@@ -424,7 +425,7 @@ func init() {
 		{
 			name: "clone", args: cloneArgs, summary: "把一台已关机的实例复制成一台新实例（连同游戏、登录状态和设置）",
 			details: "新实例用最大编号之后的第一个空编号（后面没有了才用前面的空位；所以有自己的端口和 adb 序列号），其余设置照源实例：内存、核数、帧率、分辨率、声音、语言、时区、数据盘方式等；" +
-				"--title 给新实例起名，不给就叫它的实例名。数据盘整份复制，两台互不影响，所以要和源实例差不多大的可用空间；不够就报错（precheck_failed），什么都不复制。" +
+				"--title 给新实例起名，不给就叫它的实例名。默认完整复制。加 --shared 时，源实例和副本都使用 avd/.modavd-shared 里的只读数据盘，各自保存修改。游戏更新需分别下载。请一起备份整个 avd 目录（含隐藏文件）和 mas-avd.json。使用 disk <i> detach 可恢复独立数据盘。" +
 				"源实例在运行或正在开关机时拒绝（busy）。复制失败或按 Ctrl+C 取消时，复制到一半的新实例会删掉。" +
 				"两台的安卓设备标识（Android ID、GSF ID）一样，同时开着登同一个游戏账号可能被顶掉。",
 			flags:    cloneFlags,
@@ -605,13 +606,14 @@ func init() {
 			available: func(h hostCaps) bool { return h.classic.GLES32 },
 		},
 		{
-			name: "disk", args: "<i> trim|info|compact|reclaim [--yes]", summary: "经典和新引擎均可查看数据盘占用、开机后触发回收、关机后整理，或一次回收并整理",
-			details: "trim：在客体的数据盘（/data）上触发一次回收（FITRIM，经 vold 空闲维护），" +
+			name: "disk", args: "<i> trim|info|compact|reclaim|share|shared|verify-shared|detach [--yes]", summary: "经典和新引擎均可查看数据盘占用、开机后触发回收、关机后整理，或一次回收并整理",
+			details: "关机后，share 为已有实例按内容合并数据盘或补建哈希索引，shared 查看占用，verify-shared 校验已建索引和底盘（尚无索引时先建立校验基准），detach 恢复独立盘。合并或恢复时可能需要一整份数据盘的临时空间。请一起备份整个 avd 目录（含隐藏文件）和 mas-avd.json。共享期间暂停自动扩容，扩容、整理、回收或导出前请先用 detach 解除共享。" +
+				"trim：在客体的数据盘（/data）上触发一次回收（FITRIM，经 vold 空闲维护），" +
 				"让模拟器释放已删除文件在数据盘镜像里占着的空间。实例要开着并已开机完成；" +
 				"命令成功只表示已触发，不等待客体回收完成，也不确认回收成功。" +
 				"模拟器版本太旧、数据盘不支持回收时返回不支持（退出码 4），不会白跑。" +
 				"info：报数据盘的逻辑大小、在宿主上实际占的空间，以及（实例关机时）已分配的大小和估计能回收多少；" +
-				"实例开着时已分配和可回收的数要关机后才有，只读，不改任何东西。" +
+				"实例开着时已分配和可回收的数要关机后才有。共享盘不估算可回收空间。info 只读，不改任何东西。" +
 				"compact：关机状态下把数据盘覆盖层重写一遍、丢掉已释放的簇、把文件缩小；" +
 				"转换后先校验（check + compare）再原子替换，原盘在替换成功前不动；实例有快照时拒绝。" +
 				"reclaim：删了游戏以后一次做完整套，不用自己开机回收再关机整理：" +
@@ -620,7 +622,7 @@ func init() {
 				"引擎不支持回收时直接报不支持，不开机；等回收最多 5 分钟，到点照常整理，结果里标回收没确认完成。" +
 				"开机没有 root 时（新引擎 Play 实例关了 KernelSU）做不了回收：关着的只整理，开着的不回收、关机整理后再开回来，结果里写明没回收。",
 			flags:    []flagSpec{optDiskYes},
-			posNames: []string{"实例编号", "trim、info、compact 或 reclaim"}, minPos: 2, maxPos: 2,
+			posNames: []string{"实例编号", "trim、info、compact、reclaim、share、shared、verify-shared 或 detach"}, minPos: 2, maxPos: 2,
 			final: true,
 			run:   runDisk, human: formatDiskHuman,
 			available: func(h hostCaps) bool { return h.next.Disk.Info },
@@ -1402,7 +1404,7 @@ func runClone(c *cmdCtx) (any, error) {
 		return nil, err
 	}
 	last := -5 // so 0 % gets its line
-	req := emu.CloneRequest{StorageDir: c.inv.strOpt("storage-dir"), Title: c.inv.strOpt("title"), Progress: func(p emu.Progress) {
+	req := emu.CloneRequest{Shared: c.inv.boolOpt("shared"), StorageDir: c.inv.strOpt("storage-dir"), Title: c.inv.strOpt("title"), Progress: func(p emu.Progress) {
 		// one line per 5 %: a copy of 100 GB takes minutes
 		if pct := p.Percent(); pct/5 != last/5 {
 			last = pct
@@ -2353,9 +2355,9 @@ func runDisk(c *cmdCtx) (any, error) {
 	action := strings.ToLower(c.inv.pos[1])
 	yes := c.inv.boolOpt("yes")
 	switch action {
-	case "trim", "info", "compact", "reclaim":
+	case "trim", "info", "compact", "reclaim", "share", "shared", "verify-shared", "detach":
 	default:
-		return nil, errs.Newf(errs.Usage, "第二个参数只能是 trim、info、compact 或 reclaim，收到「%s」", c.inv.pos[1]).
+		return nil, errs.Newf(errs.Usage, "第二个参数只能是 trim、info、compact、reclaim、share、shared、verify-shared 或 detach，收到「%s」", c.inv.pos[1]).
 			WithAdvice(findCommand("disk").usageAdvice())
 	}
 	if yes && action != "reclaim" {
@@ -2373,6 +2375,14 @@ func runDisk(c *cmdCtx) (any, error) {
 		return m.DiskInfo(c.ctx, i)
 	case "compact":
 		return m.DiskCompact(c.ctx, i)
+	case "share", "shared", "verify-shared", "detach":
+		lastStep, lastPct := "", -5
+		return m.SharedDisk(c.ctx, i, action, func(p emu.Progress) {
+			if p.Step != lastStep || p.Percent()/5 != lastPct/5 {
+				c.log.Infof("%s", p.Message)
+				lastStep, lastPct = p.Step, p.Percent()
+			}
+		})
 	case "reclaim":
 		lastStep, lastPct := "", -5
 		return m.DiskReclaim(c.ctx, i, emu.DiskReclaimOptions{Yes: yes, Progress: func(p emu.Progress) {

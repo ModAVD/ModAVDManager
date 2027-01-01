@@ -1,5 +1,6 @@
 import { t, quote } from './i18n.js';
 import { T } from './copy.js';
+import { isSharedDisk } from './enginecaps.js';
 
 // Formatting for people (text through t(); the Chinese text is the key).
 
@@ -83,14 +84,27 @@ export function pct(p) {
   return Math.max(0, Math.min(100, (p.done / p.total) * 100));
 }
 
+// A full copy also needs room for the base. Its size may be missing even when we know the disk is shared.
+export function diskBytes(space) {
+  if (!(space?.host_bytes >= 0)) return -1;
+  if (!isSharedDisk(space)) return space.host_bytes;
+  return space.shared_bytes >= 0 ? space.host_bytes + space.shared_bytes : -1;
+}
+
+// Cards and settings include the label. The details and storage pages provide their own.
+export function diskUsage(space, labeled = true) {
+  const own = shortBytes(space?.host_bytes);
+  if (isSharedDisk(space)) return T.card.sharedDisk(own, shortBytes(space.shared_bytes));
+  return labeled ? T.card.disk(own) : own;
+}
+
 // The settings line of a card, 「6 核 · 6 GB · 60 帧 · 已占用 12.3 GB」: the size is what the instance takes on the computer
-// now (space.host_bytes, only what was written), left out when unknown. full, its hover text, adds the size limit when
-// the user set one (it grows by itself otherwise, nothing to tell).
+// now, split into private and shared space when applicable. Hover text adds a manual size limit.
 export function cfgText(cfg, space, full = false) {
   cfg = cfg || {};
   const parts = [T.card.cfg(cfg.cpu || '—', fmtMem(cfg.memory_mb, ''), cfg.fps_invalid === true ? '—' : cfg.fps || '—')];
   if (full && cfg.data_disk_mode === 'manual') parts.push(T.card.limit(cfg.data_partition_gb || '—'));
-  if (space && space.host_bytes >= 0) parts.push(T.card.disk(shortBytes(space.host_bytes)));
+  if (space?.host_bytes >= 0 || isSharedDisk(space)) parts.push(diskUsage(space));
   return parts.join(' · ');
 }
 

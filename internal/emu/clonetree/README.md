@@ -4,11 +4,14 @@
 
 ## 入口与文件
 
-- [plan.go](plan.go)：`Copier.Plan` 遍历源实例目录，生成复制与后备链处理计划。
-- [copy.go](copy.go)：`Copier.Copy` 按计划执行复制，普通文件持久化复用 `disk.CopyFileSync`。
-- [sparse_windows.go](sparse_windows.go) / [sparse_other.go](sparse_other.go)：按平台处理稀疏文件复制。Windows 在查询已分配区间前先将源文件刷盘，避免漏掉刚写入的数据。刷盘失败时停止复制。
+- [plan.go](plan.go)：普通复制在遍历前核对源盘和共享标记。`Copier.Plan` 核对写入层格式、所需的密钥盘和本地后备文件。只有明确标记 `initialized=false` 且数据盘和密钥写入层都未生成时，才允许无盘复制。经过原实例目录的相对引用会改写为副本内的路径，仍依赖其他文件的 qcow2 种子会展开为独立镜像。
+- [copy.go](copy.go)：`Copier.Copy` 按计划执行复制。稀疏复制退回到普通复制时，先检查可用空间是否足够写入整个文件及后续文件，并保留 2 GiB。复制完成后再次确认本地后备文件已落盘。普通文件持久化复用 `disk.CopyFileSync`。
+- [sparse_windows.go](sparse_windows.go) / [sparse_unix.go](sparse_unix.go) / [sparse_other.go](sparse_other.go) 按平台处理稀疏文件。Windows 先将源文件刷盘，再查询已分配区间。刷盘失败时停止复制。若卷未声明稀疏支持，但文件实际占用小于长度，管理器会先验证目标卷能保留空洞，再逐页读取源文件，只跳过全零页。复制时源文件长度或修改时间发生变化会中止复制并清理目标。
+- 共享复制时，[Linux](reflink_linux.go) 和 [macOS](reflink_darwin.go) 会尝试用文件系统的写时复制加速种子盘和私有镜像的复制。各实例始终有独立文件。文件系统不支持时回到稀疏复制或普通复制。[Windows](reflink_other.go) 直接保留稀疏区间。进度按独立文件占用估算，不扣除宿主文件系统共享的区间。
 
 ## 边界
+
+- 共享复制只带走私有写入层。普通复制遇到共享源时，先复制本地种子和其他文件，再按目标卷剩余空间检查预算并重建独立写入层。临时后备文件清理失败时停止登记。引用与缺盘保护标记由 [sharedisk](../sharedisk/) 核对和发布。
 
 - 不分配新实例编号，也不写入实例元数据；实例锁、注册和失败回滚由根包 [clone.go](../clone.go) 负责。
 

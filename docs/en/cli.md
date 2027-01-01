@@ -138,11 +138,51 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 
 | Command | Syntax | Description & limits |
 | --- | --- | --- |
-| `clone` | `modavd clone <i> [--title T] [--storage-dir DIR]` | Copies a stopped Android 17 instance (games, logins, settings) to a new index and ports. Android 14 instances cannot be copied (exit code `2`). Needs sufficient free space; **both instances share identical Android ID and GSF ID**. Unsupported on macOS and Linux. |
+| `clone` | `modavd clone <i> [--title T] [--shared] [--storage-dir DIR]` | Copy a stopped Android 17 instance to a free index and ports. The default is a full copy. Copying stops if deletion is in progress or required disk files are missing. `--shared` keeps private writes over a read-only disk and cannot be combined with the Windows `--storage-dir` option. Android 14 does not support cloning. |
 | `export` | `modavd export <i> <file.modavd>` | Export a stopped instance (Windows bundled Next engine, Android 17 Google Play x86_64). The archive contains games, guest data and basic instance settings; it may contain login sessions, so keep it private. An existing file is never overwritten. |
 | `import` | `modavd import <file.modavd> [--title T]` | Import a trusted archive as a new instance. The target root needs the same original system image on the same drive as its instance directory. Import preserves the data disk encryption setting. Preset sizes use archive version 1 for encrypted disks and version 2 for unencrypted disks. Custom sizes require version 3 to preserve both dimensions. Older managers reject that version. The restored instance takes a new index, remains shut down and never replaces an existing instance. Without `--title`, the manager adds a number if the name is already in use. An unnamed instance gets its new default name. The archive preserves guest data and basic hardware settings, not host paths, proxies, hotkeys or external bindings. Instances with a separate SD card cannot be archived yet. The archive skips holes and does not duplicate inherited disk data; restore and export of compressed instance disks need extra space for temporary disks. In the manager, use Import instance at the top and Export instance under More in the source instance's settings. |
-| `delete` | `modavd delete <i> [<j> …] --yes` | Permanently deletes stopped instances and their data disks. If deletion stalled on an empty directory, close any program using it and retry the same command. Batch mode skips running/busy instances and exits with the first failure code. |
+| `delete` | `modavd delete <i> [<j> …] --yes` | Permanently deletes stopped instances and their data disks. If deletion stops partway through on Windows, close any programs using the files or folder. Check the index and path and make sure you can delete all remaining files before retrying. Batch mode skips running or busy instances and exits with the first failure code. |
 | `forget-storage` | `modavd forget-storage <i> --yes` | Windows only. For a registered external instance whose storage is unavailable, remove the local registration and release the index. External data stays intact. Restoring the path later will not restore the registration. |
+
+Some Windows volumes preserve holes in files but cannot list the allocated ranges. Copying a sparse disk can then require reading the entire file. If the destination cannot preserve holes, the manager rechecks free space against the full file length.
+
+### Shared data disks
+
+Shut down the instance and choose **Share a read-only data disk** when copying, or run `modavd clone 8 --shared`. Both instances use a read-only base in `avd/.modavd-shared` and keep their changes in separate writable layers. The new index has its own ports. Apps, sign-ins and device identifiers are copied. Avoid using the same account on both devices at once. Only share instances belonging to the same user in the default instance directory.
+
+| Command while stopped | Purpose |
+| --- | --- |
+| `modavd disk 8 shared` | Show the object ID and allocations for the private layer, read-only base and index. Count each shared object once across all instances. |
+| `modavd disk 8 share` | Merge an existing disk by content. Run on one instance, then on other instances of the same capacity. For a shared base this builds its missing index once. |
+| `modavd disk 8 verify-shared` | Read the base and verify its index and SHA-256. If a fast copy has no index yet, the first run records a baseline. Run again to compare. |
+| `modavd disk 8 detach` | Restore an independent disk with all current changes. Detach before resizing, compacting, moving or exporting one instance, or using an older manager. |
+
+**Game updates and accounts**
+
+- Install the game and download its assets before copying. If possible, make the copy before signing in and use a different account on each instance. Copies inherit existing credentials. Signing out changes only that instance’s local files, but the game server may revoke sessions on other copies too.
+- Update each instance separately. Each writes patches to its own layer, and uninstalling the game leaves the read-only base intact. After major updates, the total may exceed the space used by full copies. Running `share` again on a shared disk only fills in a missing index. Running `clone --shared` again copies the current writable layer and reuses the same base.
+- To share updated assets among new copies, make a backup first. Allow room for a full disk and a free instance slot. Update the game on your template (instance 8), shut it down, then run `modavd disk 8 detach` followed by `modavd clone 8 --shared`. Existing copies keep the old base. Before deleting any, check that the new copy can start the game, sign in and recover your progress. Deleting a copy removes its sign-in state and local data. Its unique saves do not transfer automatically.
+
+**Space and backups**
+
+- Automatic growth pauses while sharing. Leave 2 GiB free in addition to space for the copy and temporary files. Initial conversion, fallback when fast copying is unavailable and detaching can require temporary space for a full disk. Indexing and verifying compressed images may require temporary space to expand the data. Detaching or making a full copy accounts for the disk blocks that may be written after decompression. On Windows, detaching or making a full copy of a shared instance needs a temporary copy of the local raw disk if an identical read-only seed is unavailable. Snapshots and unsupported backing chains prevent conversion. Merging independent disks shares identical 64 KiB logical blocks at matching offsets. Linux and macOS also use copy-on-write where available, so actual disk growth may be smaller than the combined file allocations.
+- Shut down all instances and back up the entire `avd` folder and `mas-avd.json` together. Preserve the hidden `avd/.modavd-shared` folder, each instance’s `.modavd-shared.ref` file, timestamps and permissions. Leave the base in place. Deleting one instance in the manager drops its own reference. The manager reclaims the base only after confirming the last reference is gone.
+- Before backing up, run `modavd disk 8 verify-shared` for each shared disk. Replace 8 with the index of an instance using that disk. If it creates an index, run it again to compare the data. Creating the first index cannot detect earlier changes.
+- Choose a tool and destination that preserve modification time precision, read-only attributes and sparse regions. Linux tests passed with `cp -a` and GNU tar using `--format=pax --sparse`. Plain tar or ZIP may lose timestamp precision or read-only attributes.
+- After restoring, keep all instances off and run `verify-shared` again. An empty staging folder left after publishing the index does not block verification. If only timestamps or read-only attributes changed, the manager compares the data with the original index before recording the new timestamps and restoring read-only access. If attributes changed and no index exists, make a fresh backup from the intact original and restore the whole set. Verification cannot repair damaged data. If the content differs, restore the whole set from a single known-good backup.
+
+**After an interrupted copy or detach**
+
+- Keep the instance off and run `modavd disk 8 shared` with the current manager. It checks the pending operation record and the actual disk header to roll back or complete the switch. Compaction is blocked until the switch is resolved. If the checks fail, keep the entire directory, including hidden files, and check the disk and backups. Leave markers, permissions and base images intact.
+- The source switches to a shared disk before the manager registers the copy. If registration fails, the source may still be shared. Run `modavd disk 8 detach` if needed. An unregistered `.avd` folder may still contain data and shared disk references. Check its index and confirm it belongs to an unfinished copy you no longer need before using `modavd delete <i> --yes` to remove it.
+
+**Test coverage**
+
+- [Native Windows 11 / NTFS tests](https://github.com/ModAVD/ModAVDManager/pull/834#issuecomment-8273057428) used preview build `1d4a4d1b`, the bundled `qemu-img` 2.12.0 and Android 17 Next Google Play x86_64. Shared cloning, index verification, starting two instances together, write isolation, persistence after reboot and moving the whole bundle all passed. Both instances booted after a forced interruption of `detach`, and retrying succeeded. The tests also confirmed that the base was reclaimed after the last reference was removed and that deletion could be retried from the CLI once the folder was no longer in use.
+- The experimental Linux x64 08 build was tested for game startup without signing in and for write isolation. A Linux test using `qemu-img` and temporary images deleted the original first, compared the copy before and after detaching it, and confirmed that removing the last reference freed the base disk.
+- Tests of the Windows build under Wine covered synthetic disk operations and resuming deletion after releasing a lock on the folder, the registration file or the instance list.
+- [Follow-up Windows 11 / NTFS tests](https://github.com/ModAVD/ModAVDManager/pull/834#issuecomment-8279547054) on `a92e1a32` confirmed that a copy ran after deleting the source. Data comparisons and retries passed after forced interruptions of `clone --shared`, `detach` and `share`. That build also reproduced NTFS reservations exhausting free space when detaching a 256 GB disk.
+- The read-only backing change still needs a native Windows test of NTFS reservations with a 256 GB disk. Windows ReFS, the deletion retry UI, full and shared copies on macOS APFS, power loss, real game upgrades and simultaneous sign-ins with different accounts also remain untested.
 
 ## Starting, stopping and launching apps
 
@@ -287,7 +327,7 @@ Commands return UTF-8 JSON. `save`, `save-recordings`, native `import` and `repl
 
 | Command | Syntax | Description |
 | --- | --- | --- |
-| `disk info` | `modavd disk <i> info` | Shows logical size and host usage. Runs read-only qcow2 inspection for allocated and reclaimable estimates only when stopped and locked; never repairs images. |
+| `disk info` | `modavd disk <i> info` | Shows logical size and host usage. A read-only qcow2 check reports the writable layer’s allocation only when stopped and locked. It estimates reclaimable space on independent disks and omits `reclaimable_bytes` on shared disks. It never repairs images. |
 | `disk trim` | `modavd disk <i> trim` | Issues `FITRIM` on a running instance. **Success only means the request returned**, not that guest maintenance finished. Exits `4` if unsupported by emulator. |
 | `disk compact` | `modavd disk <i> compact` | Compacts a stopped, snapshot-free data disk. Skips rewriting when savings are too small; verifies before atomic swap. Supports Windows NTFS/ReFS. See [docs/protocols/COMPACT.md](../protocols/COMPACT.md). |
 | `disk reclaim` | `modavd disk <i> reclaim [--yes]` | Trims and compacts in one step. Stopped instances boot headless, trim, compact and stay off. Running instances require `--yes` to shut down and restart in their original mode. Without root, only compaction runs. |

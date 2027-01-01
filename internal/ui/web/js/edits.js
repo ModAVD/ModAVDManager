@@ -9,7 +9,7 @@
 import { api } from './api.js';
 import { carry } from './carry.js';
 import { S, update } from './store.js';
-import { engineCapsOf } from './enginecaps.js';
+import { engineCapsOf, isSharedDisk } from './enginecaps.js';
 
 // the density an instance gets with a resolution
 export const DPI_OF = new Map([[1080, 280], [720, 240]]);
@@ -83,9 +83,9 @@ export function leastLimit(inst) {
   const real = inst.data_growth?.actual_bytes;
   return Math.max(16, real > 0 ? Math.ceil(real / 2 ** 30) : inst.config?.data_partition_gb || 16);
 }
-// The limit of an Android 17 instance changes only while it is off: the server refuses the whole request else. What was
-// chosen before it started stays a change, and the rest is saved without it.
-export const limitWaits = (inst) => inst.engine === 'next' && (!!inst.running || inst.status === 'starting' || inst.busy === 'starting');
+// Android 17 requires a stopped, independent disk. Keep an earlier limit edit pending
+// so the server can save the other fields without rejecting the whole request.
+export const limitWaits = (inst) => isSharedDisk(inst.data_space) || inst.engine === 'next' && (!!inst.running || inst.status === 'starting' || inst.busy === 'starting');
 export function limitBad(inst) {
   const n = valueOf(inst, 'data_limit');
   return !limitWaits(inst) && n !== 'auto' && n !== saved(inst, 'data_limit') && !(Number.isInteger(n) && n >= leastLimit(inst) && n <= MOST);

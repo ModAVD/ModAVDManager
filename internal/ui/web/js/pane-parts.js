@@ -6,6 +6,7 @@ import { colon, comma } from './i18n.js';
 import { h, icon, btn, ibtn, attr, setText, keyed } from './dom.js';
 import { radioRow, openMenu, toast, toastError } from './ui.js';
 import { instance, jobsSorted } from './store.js';
+import { isSharedDisk } from './enginecaps.js';
 import { viewState, look, HOLDS } from './cardlook.js';
 import { stepsBar } from './steps.js';
 import { bootGate, bootGateFetch, bootGateHint } from './bootgate.js';
@@ -262,13 +263,14 @@ export function saveBar(i) {
     if (edits.displayBad(instance(i))) return void toast({ tone: 'warn', title: T.set.badDimensions });
     if (edits.limitBad(instance(i))) return void toLimit();
     const held = edits.limitWaits(instance(i)) && edits.changed(instance(i)).includes('data_limit');
+    const why = held && (isSharedDisk(instance(i).data_space) ? T.disk.detach(i) : T.disk.size + colon() + T.disk.off);
     if (held && !Object.keys(edits.patchOf(instance(i))).length) {
       toLimit();
-      return void toast({ tone: 'warn', title: T.disk.size + colon() + T.disk.off });
+      return void toast({ tone: 'warn', title: why });
     }
     try {
       const r = await edits.save(instance(i));
-      if (r) toast({ ...(held && { tone: 'warn' }), title: r.applies_next_boot ? T.save.next : T.save.ok, text: [...(r.warnings || []), held && T.disk.size + colon() + T.disk.off].filter(Boolean).join('\n') });
+      if (r) toast({ ...(held && { tone: 'warn' }), title: r.applies_next_boot ? T.save.next : T.save.ok, text: [...(r.warnings || []), why].filter(Boolean).join('\n') });
     } catch (e) { toastError(e); }
   });
   const el = h('footer', { class: 'pane-foot', hidden: true }, text, discard, save);
