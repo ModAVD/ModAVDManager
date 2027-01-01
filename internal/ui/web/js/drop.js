@@ -8,7 +8,7 @@ import { noApk } from './inst-rows.js';
 import { install } from './actions.js';
 import { toast } from './ui.js';
 
-// The native window on Windows does not hand dropped files on to the page (Wails v3.1.0 with WebView2CompositionHosting,
+// The native window on Windows does not hand dropped files on to the page (Wails v3.2.0 with WebView2CompositionHosting,
 // wailsapp/wails#6566): there the page does not offer it. A browser window does.
 export const canDrop = () => !document.documentElement.classList.contains('wails-window');
 

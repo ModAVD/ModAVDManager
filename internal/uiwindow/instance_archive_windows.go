@@ -22,7 +22,7 @@ func pickInstanceArchive(app *application.App, window *application.WebviewWindow
 			Window: window, Filters: filters, CanChooseFiles: true,
 		}).PromptForSingleSelection()
 	}
-	// Wails v3.1.0 passes the Windows dialog's private cancellation sentinel through as this error text.
+	// Wails v3.2.0 passes the Windows dialog's private cancellation sentinel through as this error text.
 	body, _ := json.Marshal(struct {
 		Path   string `json:"path"`
 		Failed bool   `json:"failed"`

@@ -141,7 +141,7 @@ func waitForParent(pid uint32, window *application.WebviewWindow) {
 // handleMessage is kept separate so the source check is easy to test and to
 // audit. Wails passes origin information for every raw postMessage call.
 func handleMessage(app *application.App, window *application.WebviewWindow, message string, origin *application.OriginInfo, expected string) {
-	// Wails v3.1.0 does not populate IsMainFrame on Windows. Matching both
+	// Wails v3.2.0 does not populate IsMainFrame on Windows. Matching both
 	// source URLs is the equivalent check for this page, which has no frames.
 	if origin == nil || !sameOrigin(origin.Origin, expected) || !sameOrigin(origin.TopOrigin, expected) {
 		return

@@ -87,7 +87,7 @@ const (
 	// internal/uiwindow does not override it.
 	wailsWindowClass  = "WailsWebviewWindow"
 	webview2ProductID = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
-	// Wails v3.1.0 uses Settings9 and CompositionController4 for the native
+	// Wails v3.2.0 uses Settings9 and CompositionController4 for the native
 	// non-client regions. WebView2 documents their first supported runtime as
 	// 131.0.2903.40.
 	minimumWebView2Version = "131.0.2903.40"
