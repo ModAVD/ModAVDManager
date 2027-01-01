@@ -201,12 +201,19 @@ func open(ctx context.Context, port int, serial string) (c net.Conn, focused boo
 	case kind != 'V' || len(body) < 4 || binary.LittleEndian.Uint32(body) == 0:
 		return c, false, errors.New("实例输入法未能建立连接")
 	}
-	owners, err := socketOwners(ctx, port, serial)
-	if err != nil {
-		return c, false, err
-	}
-	if err := checkOwners(owners); err != nil {
-		return c, false, err
+	// Automation tools connect for a moment at a time. One that comes or goes while the sockets are listed looks like
+	// a socket of nobody, so a refusal counts only when a second look says the same.
+	for look := 1; ; look++ {
+		owners, err := socketOwners(ctx, port, serial)
+		if err != nil {
+			return c, false, err
+		}
+		if err = checkOwners(owners); err == nil {
+			break
+		}
+		if look == 2 {
+			return c, false, err
+		}
 	}
 	c.SetDeadline(time.Now().Add(imeStep))
 	if _, err := c.Write(imeFrame('V', []byte{1, 0, 0, 0})); err != nil {

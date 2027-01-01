@@ -58,6 +58,7 @@ func TestCheckOwners(t *testing.T) {
 // guest is a private adb server with one instance behind it, on 127.0.0.1.
 type guest struct {
 	owners string
+	first  string           // what the first owner check gets, when it is another
 	ime    func(c net.Conn) // what the program behind the socket does
 
 	mu       sync.Mutex
@@ -108,7 +109,13 @@ func (g *guest) answer(c net.Conn) {
 			out := func(id byte, p []byte) {
 				c.Write(append(binary.LittleEndian.AppendUint32([]byte{id}, uint32(len(p))), p...))
 			}
-			out(1, []byte(g.owners))
+			g.mu.Lock()
+			owners := g.owners
+			if g.first != "" {
+				owners, g.first = g.first, ""
+			}
+			g.mu.Unlock()
+			out(1, []byte(owners))
 			out(3, []byte{0})
 			return
 		}
@@ -329,6 +336,18 @@ func TestOpenRefusals(t *testing.T) {
 	}
 	if _, err := Open(t.Context(), 5037, "emulator-21030"); err == nil {
 		t.Error("the default adb server was asked")
+	}
+}
+
+// A connection of an automation tool that ended while the sockets were listed has no owner. The next look is clean.
+func TestOpenLooksTwice(t *testing.T) {
+	got := make(chan string, 10)
+	g := &guest{owners: goodOwners, first: strings.Replace(goodOwners, "END\n", "SOCK 03 12700\nEND\n", 1), ime: imeWith(focused, got)}
+	if err := commit(t.Context(), g.serve(t), typed); err != nil {
+		t.Fatal(err)
+	}
+	if s := all(got); !strings.Contains(s, typed) {
+		t.Fatalf("sent %q", s)
 	}
 }
 
