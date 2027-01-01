@@ -590,11 +590,7 @@ func (s *server) handleTyping(w http.ResponseWriter, r *http.Request, i int, ops
 		return
 	}
 	err := s.whileBooted(r.Context(), i, func(in emu.InstanceInfo) error {
-		switch phoneNoText(in) {
-		case "ime_window":
-			return errs.WithDetail(errs.New(errs.Busy, "实例窗口正在使用电脑输入法"), errs.Reason, emu.TypeInUse)
-		case "":
-		default:
+		if phoneNoText(in) != "" {
 			return errs.New(errs.Unsupported, "这台实例不支持在预览里打字")
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), typingTime)

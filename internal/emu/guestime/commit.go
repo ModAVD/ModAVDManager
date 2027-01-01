@@ -18,13 +18,13 @@ import (
 )
 
 // Typing without an emulator window: the host IME listens on a socket in the new engine's guest, and a C frame is text
-// it puts into the field that has the focus, in any language (ModAVDHostIME docs/protocol-v1.md). It takes one
-// connection at a time. The emulator's window holds it as long as there is a window, so this is for instances without.
+// it puts into the field that has the focus, in any language (ModAVDHostIME docs/protocol-v1.md). Since 1.2 it takes
+// several connections. Older ones take one at a time, which the emulator's window holds as long as there is a window.
 
 var (
 	// ErrNoField: no text field in Android has the focus, the text would be lost.
 	ErrNoField = errors.New("请先在实例中选中可以输入文字的位置")
-	// ErrInUse: the IME talks to somebody else, which is the instance's window.
+	// ErrInUse: an IME from before 1.2 talks to somebody else, which is the instance's window.
 	ErrInUse = errors.New("实例输入法已有连接正在使用")
 )
 
@@ -201,12 +201,19 @@ func open(ctx context.Context, port int, serial string) (c net.Conn, focused boo
 	case kind != 'V' || len(body) < 4 || binary.LittleEndian.Uint32(body) == 0:
 		return c, false, errors.New("实例输入法未能建立连接")
 	}
-	owners, err := socketOwners(ctx, port, serial)
-	if err != nil {
-		return c, false, err
-	}
-	if err := checkOwners(owners); err != nil {
-		return c, false, err
+	// Automation tools connect for a moment at a time. One that comes or goes while the sockets are listed looks like
+	// a socket of nobody, so a refusal counts only when a second look says the same.
+	for look := 1; ; look++ {
+		owners, err := socketOwners(ctx, port, serial)
+		if err != nil {
+			return c, false, err
+		}
+		if err = checkOwners(owners); err == nil {
+			break
+		}
+		if look == 2 {
+			return c, false, err
+		}
 	}
 	c.SetDeadline(time.Now().Add(imeStep))
 	if _, err := c.Write(imeFrame('V', []byte{1, 0, 0, 0})); err != nil {

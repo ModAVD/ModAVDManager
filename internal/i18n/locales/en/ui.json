@@ -146,7 +146,6 @@
   "type 只能是 tap、swipe、key、touch、typing 或 typing_end（给的是 %q）": "type must be tap, swipe, key, touch, typing or typing_end (got %q)",
   "ops 要给 1 到 64 步，每步是一段文字或一个支持的按键": "ops takes 1 to 64 steps, each a piece of text or a supported key",
   "这台实例不支持在预览里打字": "Typing in the preview is not supported on this instance",
-  "实例窗口正在使用电脑输入法": "The instance window is using the computer's input method",
   "滑动需要 x、y、to_x、to_y 和正数 ms": "A swipe requires x, y, to_x, to_y and a positive ms",
   "滑动结束位置 (%g, %g) 不在 %d×%d 的画面里": "The swipe end position (%g, %g) is outside the %dx%d screen",
   "一次新建几台时不能指定 index：按空闲编号的顺序取": "index cannot be given when creating several: the free indexes are taken in order",

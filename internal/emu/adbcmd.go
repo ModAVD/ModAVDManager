@@ -83,12 +83,12 @@ func (m *Manager) Shell(ctx context.Context, i int, command string, timeout time
 // The details[Reason] of Type's error.
 const (
 	TypeNoField = "no_field"   // no text field in Android has the focus
-	TypeInUse   = "ime_in_use" // the instance's window has the host IME
+	TypeInUse   = "ime_in_use" // the instance's window has the host IME to itself, which is one from before 1.2
 )
 
 // Type puts text, in any language, and a few keys into the field that has the focus, through the host IME of a new
-// engine's instance that runs without a window. The connection stays for what is typed next: TypingDone, a window that
-// opens, a stop or some seconds without typing end it. The text is in no log and no error.
+// engine's instance, also while that has a window. The connection stays for what is typed next: TypingDone, a window
+// that opens, a stop or some seconds without typing end it. The text is in no log and no error.
 func (m *Manager) Type(ctx context.Context, i int, ops []typing.Op) error {
 	if _, err := m.instance(i); err != nil {
 		return err
@@ -107,7 +107,7 @@ func (m *Manager) Type(ctx context.Context, i int, ops []typing.Op) error {
 	case errors.Is(err, guestime.ErrNoField):
 		return errs.WithDetail(errs.New(errs.Busy, "安卓里没有点中输入框"), errs.Reason, TypeNoField)
 	case errors.Is(err, guestime.ErrInUse):
-		return errs.WithDetail(errs.New(errs.Busy, "实例窗口正在使用电脑输入法"), errs.Reason, TypeInUse)
+		return errs.WithDetail(errs.New(errs.Busy, "实例里的电脑输入法还是旧版，窗口打开时只能在窗口里输入。请重启实例后再试"), errs.Reason, TypeInUse)
 	}
 	return errs.Wrap(errs.Unsupported, err, "未能使用电脑输入法").WithOutput(err.Error())
 }

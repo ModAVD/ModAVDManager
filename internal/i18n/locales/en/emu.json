@@ -367,7 +367,7 @@
   "未能确认实例 %d 的应用兼容设置是否已生效": "Could not confirm whether the app compatibility setting took effect on instance %d",
   "请再启动一次该实例，重新核对设置": "Start the instance again to recheck the setting",
   "无法确认实例 %d 是否已完全关闭，暂不能删除": "Could not confirm that instance %d has fully shut down; it cannot be deleted yet",
-  "实例窗口正在使用电脑输入法": "The instance window is using the computer's input method",
+  "实例里的电脑输入法还是旧版，窗口打开时只能在窗口里输入。请重启实例后再试": "The instance still has an older version of the computer's input method, which takes text only from the window while it is open. Restart the instance and try again",
   "为此次新建保留的实例编号已失效，请重新新建": "The instance number reserved for this creation task has expired. Start creation again",
   "实例 %d 未能确认安卓数据已写入磁盘，未发送关机命令": "Could not confirm that Android data on instance %d was written to disk; no shutdown command was sent",
   "实例保留着运行快照，整理磁盘后将无法使用这些快照": "The instance has saved snapshots that would no longer work after disk compaction",
