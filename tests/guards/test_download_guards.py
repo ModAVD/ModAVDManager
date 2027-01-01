@@ -1,6 +1,6 @@
 """Mutation checks for ModAVD#91/#72/#73, using Go overlays so source files stay untouched.
 
-On Windows: python scripts/test_download_guards.py --go <go1.26.5/bin/go.exe> --out <result.json>
+On Windows: python tests/guards/test_download_guards.py --go <go1.26.5/bin/go.exe> --out <result.json>
 Use an absolute script path from outside the checkout. All named tests must first pass without overlays.
 Each mutation must compile and fail the named test. A timeout or compiler failure is not a successful check.
 """
@@ -13,7 +13,7 @@ import re
 import subprocess
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 # name, source, package, test, replacements (all must match exactly once)
 CASES = [

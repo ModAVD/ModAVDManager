@@ -98,6 +98,15 @@ When modifying scripts under `internal/ui/web/` or of the phone page, `internal/
 node --experimental-vm-modules --test scripts/test_*.mjs
 ```
 
+On Windows, use [tests/guards/](../../tests/guards/) to check that the download and resolution tests catch regressions. The first two Python commands run the original tests, then use Go's `-overlay` to introduce one fault at a time without editing the source files. The last command tests how the resolution script interprets results offline, without Go.
+
+```powershell
+$out = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString("N"))
+python -B -I -X utf8 tests/guards/test_download_guards.py --out "$out/download.json"
+python -B -I -X utf8 tests/guards/test_resolution_guards.py --out "$out/resolution.json"
+python -B -I -X utf8 tests/guards/test_resolution_guard_results.py
+```
+
 The Windows disk compaction checks live in [tests/verify/](../../tests/verify/). See the [compaction contract](../protocols/COMPACT.md) for the real-image and offline test commands.
 
 ### Optional test environment variables

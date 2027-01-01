@@ -98,6 +98,15 @@ node scripts/ci_ui.mjs create-cancel
 node --experimental-vm-modules --test scripts/test_*.mjs
 ```
 
+在 Windows 上用 [tests/guards/](../../tests/guards/) 检查下载和分辨率的回归测试能否发现错误。前两条 Python 命令先跑原始测试，再用 Go 的 `-overlay` 逐项模拟错误，不改工作区源码。最后一条离线检查分辨率测试结果的判定，无需 Go。
+
+```powershell
+$out = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString("N"))
+python -B -I -X utf8 tests/guards/test_download_guards.py --out "$out/download.json"
+python -B -I -X utf8 tests/guards/test_resolution_guards.py --out "$out/resolution.json"
+python -B -I -X utf8 tests/guards/test_resolution_guard_results.py
+```
+
 Windows 上的磁盘整理验证入口在 [tests/verify/](../../tests/verify/)。[磁盘整理契约](../protocols/COMPACT.md)列出了真实镜像验证和离线测试的命令。
 
 ### 可选测试环境变量

@@ -1,6 +1,6 @@
 """Check resolution regressions with Go source overlays, without editing the checkout.
 
-python scripts/test_resolution_guards.py --go <go.exe> --out <result.json>
+python tests/guards/test_resolution_guards.py --go <go.exe> --out <result.json>
 All named tests must pass without overlays first. Each variant must then
 compile and fail its named behavior test at the expected assertions.
 """
@@ -13,7 +13,7 @@ import re
 import subprocess
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 # name, source, package, test, before, after, optional start and end markers.
 # Scope repeated expressions to one operation, even when the test exercises both.
 CASES = [
