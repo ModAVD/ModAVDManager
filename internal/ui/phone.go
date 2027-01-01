@@ -487,8 +487,9 @@ func (b phoneBackend) Touch(ctx context.Context, i int, device string, fingers [
 
 const phoneTextTime = 7 * time.Second
 
-// Type goes through the host IME, which is the only way in for Chinese. The emulator's window has it to itself, so an
-// instance with a window cannot be typed into from a phone. Neither the text nor its length is logged.
+// Type goes through the host IME, which is the only way in for Chinese. It also takes text while the instance has a
+// window; only one from before 1.2, in an instance that has not been restarted since, belongs to the window alone
+// (emu.TypeInUse). Neither the text nor its length is logged.
 func (b phoneBackend) Type(ctx context.Context, i int, ops []typing.Op) error {
 	if err := b.running(ctx, i); err != nil {
 		return b.refusal("打字", i, err)
@@ -522,11 +523,8 @@ func (b phoneBackend) TypingDone(i int) { b.s.mgr.TypingDone(i) }
 
 // phoneNoText is why no text can get into a running instance; "" when it can, unless its host IME turns out not to answer.
 func phoneNoText(in emu.InstanceInfo) string {
-	switch {
-	case in.Engine != "next":
+	if in.Engine != "next" {
 		return "ime_unavailable"
-	case in.Window:
-		return "ime_window"
 	}
 	return ""
 }

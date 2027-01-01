@@ -379,7 +379,7 @@ func TestPhoneNoText(t *testing.T) {
 	for name, tc := range map[string]struct {
 		in   emu.InstanceInfo
 		want string
-	}{"no window": {on, ""}, "window": {window, "ime_window"}, "Android 14": {classic, "ime_unavailable"}, "off": {off, ""}} {
+	}{"no window": {on, ""}, "window": {window, ""}, "Android 14": {classic, "ime_unavailable"}, "off": {off, ""}} {
 		if got := phoneInstance(tc.in, nil, true, time.Now()).NoText; got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
 		}
@@ -849,14 +849,14 @@ func TestPhoneText(t *testing.T) {
 	}
 	set("", false, nil)
 	p.want(409, "ime_unavailable", "POST", "/r/instances/3/input", text)
-	set("next", true, nil)
-	p.want(409, "ime_window", "POST", "/r/instances/3/input", text)
 	if len(p.f.typed) != 0 {
 		t.Fatalf("%v", p.f.typed)
 	}
 	set("next", false, nil)
 	p.want(200, "", "POST", "/r/instances/3/input", text)
-	if !slices.Equal(p.f.typed, []string{"3 " + secret}) || len(p.f.shells) != 0 {
+	set("next", true, nil) // the window shares the IME
+	p.want(200, "", "POST", "/r/instances/3/input", text)
+	if !slices.Equal(p.f.typed, []string{"3 " + secret, "3 " + secret}) || len(p.f.shells) != 0 {
 		t.Fatalf("%q, commands %q", p.f.typed, p.f.shells)
 	}
 	for reason, code := range map[string]string{emu.TypeNoField: "no_field", emu.TypeInUse: "ime_window", "": "ime_unavailable"} {

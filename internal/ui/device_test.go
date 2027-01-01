@@ -477,12 +477,10 @@ func TestTypingAtTheLargePicture(t *testing.T) {
 	}
 	set("", false, nil)
 	expectError(t, h.do("POST", path, body), 422, errs.Unsupported)
-	set("next", true, nil)
-	expectError(t, h.do("POST", path, body), 409, errs.Busy)
 	if len(h.f.typed) != 0 {
 		t.Fatalf("%q", h.f.typed)
 	}
-	set("next", false, nil)
+	set("next", true, nil) // the window shares the IME
 	expect(t, h.do("POST", path, body), 200, nil)
 	expect(t, h.do("POST", path, `{"type":"typing_end"}`), 200, nil)
 	if !slices.Equal(h.f.typed, []string{"3 backspace×2 " + secret + " enter", "3 done"}) || len(h.f.shells) != 0 {
