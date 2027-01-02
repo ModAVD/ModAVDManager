@@ -1670,6 +1670,27 @@ const typeSize = async (...edges) => {
   await settle();
 };
 
+test('a custom size leaves no direction of a preset behind that a later save would send', async () => {
+  await show(preset(720, 240));
+  openPane({ id: 0 });
+  await pick(T.set.res, '720t');
+  await pick(T.set.res, 0);
+  await typeSize('1600', '900');
+  await click(button('保存'));
+  await change(0, { config: { resolution: 0, width: 1600, height: 900, orientation: 'landscape' } });
+  assert.equal(foot()?.textContent, undefined, 'nothing is left to save');
+  await choose('声音', '始终开启');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { width: 1600, height: 900, dpi: 0 }], [0, { sound: 'always' }]]);
+});
+
+test('looking at a portrait preset and going back to the saved custom size changes nothing', async () => {
+  await openCustomDisplay();
+  await pick(T.set.res, '720t');
+  await pick(T.set.res, 0);
+  assert.equal(foot()?.textContent, undefined);
+});
+
 test('a preset turned into a custom size leaves its usual DPI behind', async () => {
   await show(preset(720, 240));
   openPane({ id: 0 });

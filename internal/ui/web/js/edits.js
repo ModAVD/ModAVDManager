@@ -100,7 +100,7 @@ export function change(inst, key, value) {
     if (value !== 0) {
       delete mine.width;
       delete mine.height;
-    }
+    } else delete mine.orientation; // the shape of the size says it from here on
     if (value !== 0 && value !== saved(inst, 'resolution')) mine.dpi = DPI_OF.get(value);
     else if (mine.dpi === usual || mine.dpi === 0) delete mine.dpi;
     // an instance made here has its preset's usual density written out: with a custom size that one follows the size
@@ -153,7 +153,6 @@ export function patchOf(inst) {
     delete body.resolution;
     body.width = Number(valueOf(inst, 'width'));
     body.height = Number(valueOf(inst, 'height'));
-    delete body.orientation; // the shape says it
     if ('dpi' in body) body.dpi = own(inst.index).dpi;
   } else if ('resolution' in body) body.dpi = valueOf(inst, 'dpi');
   if ('data_limit' in body) {
