@@ -4,7 +4,6 @@ import (
 	"path/filepath"
 
 	"modavd/internal/engine"
-	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
 
@@ -121,14 +120,21 @@ func bootDisplay(kind engine.Kind, cfg *Ini, pinned *DisplaySize, dpi int) (chan
 	return changes, rewrite
 }
 
-// needsRotationReset compares the canvas of the last boot (hardware-qemu.ini) with the next one. Android's data keeps
+// NeedsRotationReset compares the canvas of the last boot (hardware-qemu.ini) with the next one. Android's data keeps
 // the rotation of the old shape. Without that file, as after an import, a portrait instance may come from the wide canvas.
-func needsRotationReset(dir string, cfg *Ini, meta *jsonord.Obj) bool {
-	if done, _ := meta.Get("initialized").BoolVal(); !done {
+func NeedsRotationReset(r *root.Root, i int) bool {
+	meta, dir := r.InstanceMeta(i), Dir(r, i)
+	kind, _ := engine.Of(meta)
+	if done, _ := meta.Get("initialized").BoolVal(); !done || !UprightCanvas(kind) {
 		return false
 	}
-	w, _ := intOrNone(cfg.Value("hw.lcd.width"))
-	h, _ := intOrNone(cfg.Value("hw.lcd.height"))
+	cfg, err := ReadIni(ConfigPath(r, i))
+	if err != nil || cfg.Len() == 0 {
+		return false
+	}
+	changes, _ := bootDisplay(kind, cfg, pinnedSize(dir), 0)
+	w, _ := intOrNone(changes[0][1])
+	h, _ := intOrNone(changes[1][1])
 	hw, err := ReadIni(filepath.Join(dir, "hardware-qemu.ini"))
 	if err != nil {
 		return h > w
@@ -145,9 +151,4 @@ func needsRotationReset(dir string, cfg *Ini, meta *jsonord.Obj) bool {
 func RotationResetPending(r *root.Root, i int) bool {
 	on, ok := r.InstanceMeta(i).Get(RotationResetKey).BoolVal()
 	return ok && on
-}
-
-// RotationResetDone removes RotationResetKey.
-func RotationResetDone(r *root.Root, i int) error {
-	return r.EditInstanceMeta(i, func(meta *jsonord.Obj) error { meta.Delete(RotationResetKey); return nil })
 }

@@ -12,6 +12,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/instsettings"
+	"modavd/internal/jsonord"
 	"modavd/internal/keymap"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -28,6 +29,12 @@ type Presentation struct {
 // locks are held. Display errors are fatal; FPS/audio writes are best effort as before.
 func ApplyPresentation(r *root.Root, inst *avd.Instance, settings instsettings.Settings, k engine.Kind, window bool, log *logx.Logger, pictures func() (string, string)) (Presentation, error) {
 	i := inst.Index
+	// Before config.ini has the new canvas: an interrupted start must not lose it.
+	if avd.NeedsRotationReset(r, i) && !avd.RotationResetPending(r, i) {
+		if err := r.UpdateInstanceMeta(i, map[string]*jsonord.Value{avd.RotationResetKey: jsonord.NewBool(true)}); err != nil {
+			return Presentation{}, err
+		}
+	}
 	wrote, err := avd.ApplyDisplay(r, i)
 	if err != nil {
 		var e *errs.Error

@@ -11,6 +11,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/emu/contract"
 	"modavd/internal/errs"
+	"modavd/internal/jsonord"
 )
 
 // A portrait instance lets apps request landscape; a landscape instance keeps
@@ -123,7 +124,7 @@ am force-stop com.android.settings
 		return errs.Newf(errs.NotReady, "实例 %d 换成新的画面方向后，安卓还记着原来的旋转角度，下次开机再清一次", i).
 			WithOutput(fmt.Sprintf("exit %d: %s", res.Code, contract.Tail(res.Out, 200)))
 	}
-	if err := avd.RotationResetDone(m.Root, i); err != nil {
+	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error { meta.Delete(avd.RotationResetKey); return nil }); err != nil {
 		return err
 	}
 	m.Log.Infof("实例 %d 已清掉安卓记着的旧旋转角度", i)

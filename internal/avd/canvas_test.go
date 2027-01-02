@@ -70,6 +70,9 @@ func TestBootCanvasHasTheShapeOfTheDirection(t *testing.T) {
 				}
 			}
 			check("before the boot")
+			if got := NeedsRotationReset(r, 0); got != tc.reset {
+				t.Fatalf("rotation reset needed = %t", got)
+			}
 			for boot, wantWrite := range []bool{true, false} {
 				wrote, err := ApplyDisplay(r, 0)
 				if err != nil || (boot == 1 && wrote != wantWrite) {
@@ -83,14 +86,6 @@ func TestBootCanvasHasTheShapeOfTheDirection(t *testing.T) {
 			}
 			if s, _ := instsettings.Load(Dir(r, 0), nil); s.Resolution != tc.wantToml {
 				t.Fatalf("modavd.toml: %q, want %q", s.Resolution, tc.wantToml)
-			}
-			if got := RotationResetPending(r, 0); got != tc.reset {
-				t.Fatalf("rotation reset pending = %t", got)
-			}
-			if tc.reset {
-				if err := RotationResetDone(r, 0); err != nil || RotationResetPending(r, 0) {
-					t.Fatalf("reset not done: %v", err)
-				}
 			}
 		})
 	}

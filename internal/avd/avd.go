@@ -2288,18 +2288,6 @@ func ApplyDisplay(r *root.Root, i int) (bool, error) {
 	meta, dir := r.InstanceMeta(i), filepath.Dir(path)
 	kind, _ := engine.Of(meta)
 	changes, rewrite := bootDisplay(kind, cfg, pinnedSize(dir), DPIMeta(meta))
-	if UprightCanvas(kind) {
-		next := NewIni()
-		for _, kv := range changes {
-			next.Set(kv[0], kv[1])
-		}
-		// before config.ini: an interrupted start must not lose it
-		if needsRotationReset(dir, next, meta) && !RotationResetPending(r, i) {
-			if err := r.UpdateInstanceMeta(i, map[string]*jsonord.Value{RotationResetKey: jsonord.NewBool(true)}); err != nil {
-				return false, err
-			}
-		}
-	}
 	if rewrite != nil { // first, or its old shape would win once config.ini agrees with itself
 		if err := instsettings.Save(dir, kind, [][2]string{{instsettings.KeyResolution, rewrite.String()}}); err != nil {
 			return false, err
