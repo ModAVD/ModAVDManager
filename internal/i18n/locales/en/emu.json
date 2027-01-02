@@ -1,4 +1,8 @@
 {
+  "实例 %d 的按键方案和录制已按新的画面方向调整": "Fitted the key mappings and recordings of instance %d to the new screen direction",
+  "实例 %d 的按键方案没能按画面方向调整，下次开机再试: %v": "Could not fit the key mappings of instance %d to the screen direction. The next start tries again: %v",
+  "实例 %d 已清掉安卓记着的旧旋转角度": "Instance %d: cleared the old rotation Android had kept",
+  "实例 %d 换成新的画面方向后，安卓还记着原来的旋转角度，下次开机再清一次": "Instance %d has a new screen direction, but Android still remembers the old rotation. The next start tries to clear it again",
   "macOS 窗口无法显示 %d×%d。请使用后台模式，或将每边设为不超过 2400 且总像素不超过 2592000，关机后再启动": "The macOS window cannot display %d×%d. Use headless mode or choose at most 2400 per side and 2592000 pixels in total, then cold boot.",
   "这台实例不支持实时触摸": "Live touch is not supported on this instance",
   "最多同时按住 %d 根手指": "At most %d fingers can be down at once",

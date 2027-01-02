@@ -25,12 +25,12 @@ func TestDisplayRequest(t *testing.T) {
 	if _, err := ValidateDisplay(&zero, nil); err == nil {
 		t.Error("accepted response-only preset 0")
 	}
-	for _, bad := range []DisplaySize{{0, 0}, {160, 158}, {1601, 900}, {1600, 901}, {900, 1600}, {4098, 2160}} {
+	for _, bad := range []DisplaySize{{0, 0}, {160, 158}, {1601, 900}, {1600, 901}, {4098, 2160}, {2160, 4098}} {
 		if _, err := DisplayRequest(nil, &bad.Width, &bad.Height); err == nil {
 			t.Errorf("accepted %v", bad)
 		}
 	}
-	for _, good := range []DisplaySize{{160, 160}, {1366, 768}, {4096, 4096}} {
+	for _, good := range []DisplaySize{{160, 160}, {1366, 768}, {4096, 4096}, {900, 1600}} {
 		if size, err := DisplayRequest(nil, &good.Width, &good.Height); err != nil || size == nil || *size != good {
 			t.Errorf("%v: %v, %v", good, size, err)
 		}

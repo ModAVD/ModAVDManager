@@ -13,13 +13,13 @@ New instances default to `1080p`. Choose a preset or enter a custom width and he
 | `1080` | `1920×1080` | `280` | Default for new instances |
 | `720` | `1280×720` | `240` | Lower resource usage |
 
-Choose **Custom** under Resolution when creating an instance or editing its settings. For the CLI, run `modavd create --resolution 1600x900` or `modavd set 0 --resolution 1600x900`. Both dimensions must be even integers from 160 to 4096 inclusive, with width ≥ height. Use the orientation setting for portrait. Automatic DPI is 240 for a short edge up to 720 pixels and 280 otherwise.
+Choose **Custom** under Resolution when creating an instance or editing its settings. For the CLI, run `modavd create --resolution 1600x900` or `modavd set 0 --resolution 1600x900`. Both dimensions must be even integers from 160 to 4096 inclusive. A height above the width is portrait, for example `720x1280`. Automatic DPI is 240 for a short edge up to 720 pixels and 280 otherwise.
 
 A change takes effect on the next cold boot. Setting only DPI or orientation preserves the dimensions. A valid existing size is kept, including a tall legacy canvas. Missing or invalid legacy dimensions fall back to 720p. To revert before using an older manager, run `modavd set 0 --resolution 1080 --dpi auto`.
 
 - A custom size is kept in the instance's [`modavd.toml`](advanced.md#modavdtoml) (`resolution` under `[emulator]`), which you can also edit directly. Before each boot, the manager writes the size to `config.ini`, which the emulator reads, without runtime `wm size` or `wm density` overrides.
 - **DPI options**: Choose `160`, `240`, `280`, `320`, `400`, `480`, or `--dpi auto` (follows the resolution). Changing the preset in the manager resets DPI to that preset's default, and going from a preset to a custom size makes DPI automatic unless you had picked another value; CLI `--dpi` and MCP `dpi` preserve the current DPI when only the resolution changes.
-- **Orientation**: Defaults to `landscape`. With `--orientation portrait`, the canvas remains wide, `hw.initialOrientation` in `config.ini` is set to `portrait`, and Android rotates after boot. Automation tools such as MAA require landscape.
+- **Landscape and portrait**: the size decides. Choose `1080 × 1920` or `720 × 1280` under Resolution. `--orientation portrait` in the CLI and the APIs swaps width and height. On the new engine on Windows the canvas has the direction of the picture, so that the capture library of automation tools gets an upright one. Older portrait instances change over at their next cold boot together with their key mappings and recordings, and the data in Android stays. The other engines keep a wide canvas that Android rotates.
 - **AUTO-MAS compatibility**: AUTO-MAS prefers the packaged CLI, which preserves the chosen preset. Older roots without a usable CLI fall back to the Python launch path fixed at `720p`.
 
 ## CPU, memory and frame rate

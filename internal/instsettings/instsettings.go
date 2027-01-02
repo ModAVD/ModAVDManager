@@ -527,8 +527,8 @@ var options = []option{
 	{
 		key: KeyResolution, values: []string{AutoValue}, auto: AutoValue, displaySize: true,
 		autoZh: "沿用 config.ini 里的宽高，新建的实例是 1920x1080", autoEn: "the size in config.ini, 1920x1080 for a new instance",
-		zh:    "安卓画面的宽和高。宽高为 160 到 4096 的偶数，宽度不小于高度，竖屏在实例设置的「方向」里改。在管理器里选「自定义」也会写到这里。下次冷启动生效。",
-		en:    "The width and height of the Android display. Use even numbers from 160 to 4096 with width at least height; portrait is set under Orientation in the instance settings. Choosing Custom in the manager writes it here too. Takes effect at the next cold boot.",
+		zh:    "安卓画面的宽和高。宽高为 160 到 4096 的偶数，高大于宽就是竖屏。在管理器里选「自定义」也会写到这里。下次冷启动生效。",
+		en:    "The width and height of the Android display. Use even numbers from 160 to 4096; a height above the width is portrait. Choosing Custom in the manager writes it here too. Takes effect at the next cold boot.",
 		field: func(s *Settings) any { return &s.Resolution },
 	},
 	{

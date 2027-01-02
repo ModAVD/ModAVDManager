@@ -16,9 +16,9 @@ export const DPI_OF = new Map([[1080, 280], [720, 240]]);
 export const SOUNDS = ['always', 'window', 'off']; // when boots get a sound card; window leaves it out of the ones without a window
 export function validDimensions(width, height) {
   const edge = (s) => /^\d+$/.test(s) && Number(s) >= 160 && Number(s) <= 4096 && Number(s) % 2 === 0;
-  return edge(width) && edge(height) && Number(width) >= Number(height);
+  return edge(width) && edge(height);
 }
-export const customDPI = (height) => Number(height) <= 720 ? 240 : 280;
+export const customDPI = (width, height) => Math.min(Number(width), Number(height)) <= 720 ? 240 : 280;
 export const displayBad = (inst) => valueOf(inst, 'resolution') === 0 && !validDimensions(valueOf(inst, 'width'), valueOf(inst, 'height'));
 
 const DEFAULTS = { memory_mb: 6144, cpu: 6, fps: 60 };
@@ -32,8 +32,9 @@ export function saved(inst, key) {
     case 'memory_mb': case 'cpu': return cfg[key] || defaultOf(inst, key);
     case 'fps': return cfg.fps_invalid === true ? null : cfg.fps || defaultOf(inst, key); // null: another one has to be chosen
     case 'resolution': return cfg.resolution ?? 1080;
-    case 'width': return String(Math.max(cfg.width, cfg.height) || 1600);
-    case 'height': return String(Math.min(cfg.width, cfg.height) || 900);
+    // upright for a portrait one, also where the canvas behind it is wide
+    case 'width': return String((cfg.orientation === 'portrait' ? Math.min : Math.max)(cfg.width, cfg.height) || 1600);
+    case 'height': return String((cfg.orientation === 'portrait' ? Math.max : Math.min)(cfg.width, cfg.height) || 900);
     case 'dpi': return cfg.dpi_setting || cfg.dpi || DPI_OF.get(cfg.resolution ?? 1080);
     case 'orientation': return cfg.orientation || 'landscape';
     case 'sound': return SOUNDS.includes(cfg.sound) ? cfg.sound : 'off';
@@ -59,7 +60,7 @@ const own = (i) => all.get(i) || {};
 export function valueOf(inst, key) {
   const mine = own(inst.index);
   if (key === 'dpi' && valueOf(inst, 'resolution') === 0) { // 0: it follows the size
-    return (mine.dpi ?? inst.config?.dpi_setting) || customDPI(valueOf(inst, 'height'));
+    return (mine.dpi ?? inst.config?.dpi_setting) || customDPI(valueOf(inst, 'width'), valueOf(inst, 'height'));
   }
   return mine[key] ?? saved(inst, key);
 }
@@ -152,6 +153,7 @@ export function patchOf(inst) {
     delete body.resolution;
     body.width = Number(valueOf(inst, 'width'));
     body.height = Number(valueOf(inst, 'height'));
+    delete body.orientation; // the shape says it
     if ('dpi' in body) body.dpi = own(inst.index).dpi;
   } else if ('resolution' in body) body.dpi = valueOf(inst, 'dpi');
   if ('data_limit' in body) {

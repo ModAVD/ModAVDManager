@@ -124,8 +124,9 @@ const SWIFT = 'Google (Google Inc.), Android Emulator OpenGL ES Translator (Goog
 function displayConfig(o, fallback) {
   const width = o.width ?? ((o.resolution ?? fallback) === 1080 ? 1920 : 1280);
   const height = o.height ?? o.resolution ?? fallback;
-  const resolution = width === 1920 && height === 1080 ? 1080 : width === 1280 && height === 720 ? 720 : 0;
-  return { resolution, width, height, dpi: o.dpi || (height <= 720 ? 240 : 280), dpi_setting: o.dpi || 0 };
+  const long = Math.max(width, height), short = Math.min(width, height);
+  const resolution = long === 1920 && short === 1080 ? 1080 : long === 1280 && short === 720 ? 720 : 0;
+  return { resolution, width, height, dpi: o.dpi || (short <= 720 ? 240 : 280), dpi_setting: o.dpi || 0 };
 }
 
 function mk(i, title, o = {}) {
@@ -1126,7 +1127,7 @@ function validate(b, create, inst = null) {
   if (b.cpu != null && !(Number.isInteger(b.cpu) && b.cpu >= 1 && b.cpu <= 6)) return ['invalid_argument', `CPU 核数只能是 2、4 或 6（收到 ${b.cpu}）`, ''];
   if (b.width != null || b.height != null) {
     const edge = (x) => Number.isInteger(x) && x >= 160 && x <= 4096 && x % 2 === 0;
-    if (b.resolution != null || !edge(b.width) || !edge(b.height) || b.width < b.height) return ['invalid_argument', '请检查分辨率的宽高', ''];
+    if (b.resolution != null || !edge(b.width) || !edge(b.height)) return ['invalid_argument', '请检查分辨率的宽高', ''];
   }
   if (b.resolution != null && ![1080, 720].includes(b.resolution)) return ['invalid_argument', '分辨率只能是 1080 或 720', ''];
   if (b.dpi != null && ![0, 160, 240, 280, 320, 400, 480].includes(b.dpi)) return ['invalid_argument', 'DPI 只能选 160 / 240 / 280 / 320 / 400 / 480，或 0（跟随分辨率）', ''];
@@ -1437,8 +1438,9 @@ async function handle(url, init) {
       if (body.resolution != null || body.width != null) {
         const portrait = inst.config.height > inst.config.width;
         const screen = displayConfig({ ...body, dpi: inst.config.dpi_setting }, 1080);
-        if (portrait) [screen.width, screen.height] = [screen.height, screen.width];
+        if (portrait && body.width == null) [screen.width, screen.height] = [screen.height, screen.width];
         Object.assign(inst.config, screen);
+        if (body.width != null && body.width !== body.height) inst.config.orientation = body.height > body.width ? 'portrait' : 'landscape';
         if (body.width != null) Object.assign(applied, { width: body.width, height: body.height });
         else applied.resolution = body.resolution;
       }
@@ -1449,7 +1451,7 @@ async function handle(url, init) {
       }
       if (body.orientation != null) {
         const { width, height } = inst.config;
-        Object.assign(inst.config, { orientation: body.orientation, width: Math.max(width, height), height: Math.min(width, height) });
+        Object.assign(inst.config, { orientation: body.orientation, width: (body.orientation === 'portrait' ? Math.min : Math.max)(width, height), height: (body.orientation === 'portrait' ? Math.max : Math.min)(width, height) });
         applied.orientation = body.orientation;
       }
       for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive', 'smart_memory_optimization', 'show_window_fps', 'frame_generation', 'frame_multiplier', 'super_resolution', 'next_translator', 'next_installer', 'graphics_backend', 'device_profile']) {

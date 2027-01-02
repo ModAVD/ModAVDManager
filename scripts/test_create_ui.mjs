@@ -244,9 +244,9 @@ test('全部选项: the same form in the panel, and the card shows what it will 
   await click(button('增加 1 台'));
   assert.ok(notes().includes('将依次新建，名称后自动添加序号'));
   await pick('帧率', 30);
-  await choose('分辨率', '720p');
+  assert.deepEqual(values(list('分辨率')), ['1080', '720', '1080t', '720t', '0']);
+  await pick('分辨率', '720t');
   assert.equal(list('显示大小（DPI）').value, '240', 'with its usual density');
-  await choose('方向', '竖屏');
   await choose('存储容量', '设置上限');
   await click(flip('数据加密'));
   const sum = '6 核 · 6 GB · 30 帧 · 720p · 竖屏 · 上限 64 GB · 加密 · 2 台';
@@ -514,7 +514,7 @@ test('what differs says so; the lists have what all of them can have; what only 
   await batchPage(0, 1);
   assert.deepEqual([list('内存').value, list('内存').querySelector('option').textContent, list('处理器').value], ['', '多个值', '6']);
   assert.deepEqual([values(list('内存')), values(list('处理器')), values(list('帧率'))], [['3072', '4096', '5120', '6144', '8192'], ['2', '4', '6'], ['15', '30', '60']]);
-  assert.deepEqual([chosen('分辨率'), chosen('方向'), mixed('方向'), mixed('分辨率')], ['720p', undefined, true, false]);
+  assert.deepEqual([list('分辨率').value, list('分辨率').querySelector('option').textContent], ['', '多个值']);
   assert.deepEqual([flip('保持应用运行').getAttribute('aria-checked'), flip('保持应用运行').getAttribute('role')], ['mixed', 'checkbox']);
   assert.ok(notes().includes('不适用于安卓 14 实例'));
   assert.equal(!!foot(), false, 'nothing is changed yet');
@@ -527,7 +527,7 @@ test('only what was touched is sent, and only to the ones that have it different
   await start(next(0, ON), next(1, { config: { memory_mb: 4096, dpi_setting: 320 } }), inst(2, { config: { resolution: 1080, dpi_setting: 400 } }), next(3));
   await batchPage(0, 1, 2);
   await pick('内存', 4096);
-  await choose('分辨率', '1080p');
+  await pick('分辨率', '1080');
   await click(flip('智能优化内存'));
   assert.deepEqual(sum(), ['3 台：内存 4 GB，分辨率 1080p，显示大小 280，智能优化内存：已开启', '1 台正在运行，下次开机后生效']);
   assert.ok(notes().includes(T.set.resTip));
@@ -546,8 +546,8 @@ test('the words for every setting; the arrow takes one back, 不保存 all of th
   assert.equal(!!undo('处理器'), false);
   await pick('处理器', 4);
   await pick('帧率', 30);
+  await pick('分辨率', '720t');
   await pick('显示大小（DPI）', 320);
-  await choose('方向', '竖屏');
   await choose('声音', '窗口打开时');
   await click(flip('保持应用运行'));
   assert.equal(sum()[0], '2 台：处理器 4 核，帧率 30 帧，显示大小 320，竖屏，声音：窗口打开时，保持应用运行：已开启');
@@ -556,7 +556,7 @@ test('the words for every setting; the arrow takes one back, 不保存 all of th
   await click(undo('声音'));
   assert.equal(sum()[0], '2 台：帧率 30 帧，显示大小 320，竖屏，保持应用运行：已开启');
   await click(button('不保存', foot()));
-  assert.deepEqual([!!foot(), chosen('方向'), patches()], [false, '横屏', []]);
+  assert.deepEqual([!!foot(), list('分辨率').value, patches()], [false, '720', []]);
   await pick('处理器', 4);
   await pick('处理器', 6);
   assert.equal(!!foot(), false, 'the same as before is no change');
@@ -587,7 +587,7 @@ test('the same for the memory and the processor, all named; the arrow takes one 
   await batchPage(0);
   await pick('内存', 1536);
   await pick('处理器', 3);
-  await choose('方向', '竖屏');
+  await pick('分辨率', '720t');
   await click(cardOf(1));
   assert.equal(sum()[0], '部分所选实例不支持已选择的值，请重新选择「内存」「处理器」');
   await click(undo('内存'));
@@ -762,13 +762,13 @@ test('set back to what they have it is no change for one picked later; a density
   await click(cardOf(1));
   assert.deepEqual([list('处理器').value, !!foot()], ['', false], 'the two differ, and nothing is changed');
   await click(cardOf(1));
-  await choose('分辨率', '1080p');
+  await pick('分辨率', '1080');
   await pick('显示大小（DPI）', 240);
   await click(undo('分辨率'));
   await click(cardOf(1));
   assert.equal(!!foot(), false, 'nor is the density that came with a resolution, when that is taken back');
   await click(cardOf(1));
-  await choose('分辨率', '1080p');
+  await pick('分辨率', '1080');
   await pick('显示大小（DPI）', 240);
   await click(button('保存', foot()));
   assert.deepEqual(patches(), [[0, { resolution: 1080, dpi: 240 }]]);
@@ -811,7 +811,7 @@ test('the create panel submits custom pixels without a preset or forced density'
   await start(next(0));
   await open();
   await click(button('全部选项', card()));
-  await choose(T.set.res, T.set.custom);
+  await pick(T.set.res, 0);
   const field = (key) => all('.input').find((el) => el.getAttribute('aria-label') === T.set[key]);
   await type(field('width'), '1024');
   await type(field('height'), '600');

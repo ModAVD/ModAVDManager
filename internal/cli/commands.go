@@ -117,9 +117,9 @@ var (
 	optCPU             = flagSpec{"cpu", kindInt, "N", "核数：2 / 4 / 6"}
 	optDataGB          = flagSpec{"data-gb", kindString, "auto|N", "数据盘：auto 自动扩盘（默认），或指定大小 16–512 GB"}
 	optDataEncryption  = flagSpec{"data-encryption", kindString, "encrypted|none", "新建实例：Windows 新引擎 Android 17 Google Play 默认不加密 /data；写 encrypted 改回加密，none 在其他实例上会报错"}
-	optResolution      = flagSpec{"resolution", kindString, "1080|720|WxH", "分辨率：1080（默认）、720 或宽x高，如 1600x900。宽高为 160 到 4096 的偶数，宽度不小于高度"}
+	optResolution      = flagSpec{"resolution", kindString, "1080|720|WxH", "分辨率：1080（默认）、720 或宽x高，如 1600x900，竖屏写 720x1280。宽高为 160 到 4096 的偶数"}
 	optDPI             = flagSpec{"dpi", kindString, "auto|N", "DPI：auto 跟随分辨率（720p 240、1080p 280，默认），或 160 / 240 / 280 / 320 / 400 / 480"}
-	optOrientation     = flagSpec{"orientation", kindString, "landscape|portrait", "方向：landscape 横屏（默认），portrait 竖屏（MAA 等自动化任务要横屏）"}
+	optOrientation     = flagSpec{"orientation", kindString, "landscape|portrait", "方向：landscape 横屏（默认），portrait 竖屏，等于把宽高对调"}
 	optFPS             = flagSpec{"fps", kindInt, "F", "帧率：15、30 或 60，默认 60；别的值落到往下最近的一档（1–14 取 15，高于 60 取 60）"}
 	optLanguage        = flagSpec{"language", kindString, "host|preserve|语言", "Windows：host 按宿主界面语言设置一次，preserve 保持安卓语言，或指定 zh-CN、en-US 等语言"}
 	optTimeZone        = flagSpec{"timezone", kindString, "host|preserve|IANA", "Windows：只设一次，在新建后第一次开机（set 改了就在下次开机），之后保留安卓里的修改（旧版模拟器每次开机仍会重设）。host 按宿主时区；preserve 管理器不传时区，由模拟器自己判断（Windows 上模拟器认不出宿主时区，安卓会用 GMT）；或指定 Asia/Shanghai、Etc/UTC 等 IANA 时区"}

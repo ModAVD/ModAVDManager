@@ -1,6 +1,9 @@
 package avd
 
-import "modavd/internal/instsettings"
+import (
+	"modavd/internal/engine"
+	"modavd/internal/instsettings"
+)
 
 // A custom size is emulator.resolution in the instance's modavd.toml, and config.ini, which the emulator reads, gets
 // it from there: with every change and before every boot. The presets stay in config.ini alone, with the setting at
@@ -34,17 +37,24 @@ func SaveNewSize(dir string, opt CreateOptions) error {
 	if opt.Size == nil || opt.Size.Preset() != 0 {
 		return nil
 	}
-	return instsettings.Save(dir, opt.Engine, [][2]string{{instsettings.KeyResolution, opt.Size.String()}})
+	size, orientation := splitSize(opt.Size, opt.Orientation)
+	return instsettings.Save(dir, opt.Engine, [][2]string{{instsettings.KeyResolution, storedSize(opt.Engine, *size, orientation).String()}})
 }
 
-// showPinnedSize puts the size modavd.toml sets into the config.ini values in memory, so that an edit of the file
-// shows before the boot that applies it.
-func showPinnedSize(cfg *Ini, dir string) {
+// showBootDisplay puts the canvas of the next boot (bootDisplay) into the config.ini values in memory, so that an edit
+// of modavd.toml and a turn show before the boot that applies them.
+func showBootDisplay(cfg *Ini, dir string, kind engine.Kind) {
 	if cfg.Len() == 0 {
 		return
 	}
-	if size := pinnedSize(dir); size != nil {
-		for _, kv := range displayChanges(cfg, size.Preset(), "", 0, size)[:2] { // width and height
+	size := pinnedSize(dir)
+	if size == nil && !UprightCanvas(kind) {
+		return
+	}
+	changes, _ := bootDisplay(kind, cfg, size, 0)
+	for _, kv := range changes {
+		switch kv[0] {
+		case "hw.lcd.width", "hw.lcd.height", "hw.initialOrientation":
 			cfg.Set(kv[0], kv[1])
 		}
 	}

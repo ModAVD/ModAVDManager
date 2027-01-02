@@ -84,7 +84,7 @@ type InstanceConfig struct {
 	// DPISetting is the density chosen for the instance (mas-avd.json instances.<i>.dpi), 0 when it follows the
 	// resolution (720p 240, 1080p 280).
 	DPISetting int `json:"dpi_setting"`
-	// Orientation: "landscape" or "portrait" (config.ini hw.initialOrientation; the same wide canvas turned).
+	// Orientation: "landscape" or "portrait" (config.ini hw.initialOrientation), the shape of Width and Height; see avd's canvas.go.
 	Orientation string `json:"orientation"`
 	// Sound: when boots get host sound and a guest sound card (mas-avd.json instances.<i>.sound; ModAVD/ModAVD#373):
 	// "always", "window" (only a boot with the emulator window; new instances) or "off".
@@ -279,7 +279,7 @@ type CreateRequest struct {
 	Resolution     *int
 	Size           *avd.DisplaySize
 	DPI            *int    // nil / 0 = the resolution's density; else one of avd.DPIChoices
-	Orientation    *string // nil = landscape; "landscape" / "portrait"
+	Orientation    *string // nil = the shape of Size, else landscape; "landscape" / "portrait"
 	// NoBridge: no execution bridge (bridge.go), recorded for good. By default a new instance gets the bridge's boot
 	// marker and create's setup installs it.
 	NoBridge bool

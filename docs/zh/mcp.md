@@ -55,7 +55,7 @@ Linux 示例：
 
 ## 工具列表
 
-`create_instance` 和 `update_instance` 可传 `resolution`（1080 或 720），或同时传 `width` 和 `height`，两种写法互斥。例如用 `{"index":0,"width":1600,"height":900,"orientation":"portrait"}` 设置[自定义宽高](instances.md)，下次启动时转为竖屏。
+`create_instance` 和 `update_instance` 可传 `resolution`（1080 或 720），或同时传 `width` 和 `height`，两种写法互斥。例如用 `{"index":0,"width":900,"height":1600}` 设置竖屏的[自定义宽高](instances.md)，下次启动生效。
 
 所有工具均拒绝未定义的额外参数（`additionalProperties: false`）。标有「破坏性」的工具会修改或删除数据。
 

@@ -351,7 +351,7 @@ test('a page deeper: the arrow, the name behind the title, and back where it was
 });
 
 // ---- which rows there are
-const PERF = ['内存', '处理器', '帧率', '分辨率', '显示大小（DPI）', '方向'];
+const PERF = ['内存', '处理器', '帧率', '分辨率', '显示大小（DPI）'];
 test('Android 17: its rows, in this order', async () => {
   await show(next(0));
   openPane({ id: 0 });
@@ -516,7 +516,7 @@ test('changes stay with their instance: another one, closed and opened again', a
   await show(next(0), next(1));
   openPane({ id: 0 });
   await pick('内存', 4096);
-  await choose('方向', '竖屏');
+  await pick('分辨率', '720t');
   assert.equal(foot().children[0].textContent, '2 项修改尚未保存');
   openPane({ id: 1 });
   await settle();
@@ -525,12 +525,12 @@ test('changes stay with their instance: another one, closed and opened again', a
   closePane();
   openPane({ id: 0 });
   await settle();
-  assert.deepEqual([control('内存').value, chosen('方向'), foot().children[0].textContent], ['4096', '竖屏', '2 项修改尚未保存']);
+  assert.deepEqual([control('内存').value, control('分辨率').value, foot().children[0].textContent], ['4096', '720t', '2 项修改尚未保存']);
   openPane({ id: 0, page: 'one' });
   openPane({ id: 0 });
   assert.equal(control('内存').value, '4096');
   await click(button('不保存'));
-  assert.deepEqual([control('内存').value, chosen('方向'), foot()?.textContent], ['6144', '横屏', undefined]);
+  assert.deepEqual([control('内存').value, control('分辨率').value, foot()?.textContent], ['6144', '720', undefined]);
   openPane({ id: 1 });
   await settle();
   assert.equal(foot().children[0].textContent, '1 项修改尚未保存');
@@ -543,9 +543,9 @@ test('back at what the instance has it is no change any more, also when that was
   await pick('内存', 4096);
   await pick('内存', 6144);
   assert.equal(foot()?.textContent, undefined);
-  await choose('方向', '竖屏');
+  await pick('分辨率', '720t');
   await change(0, { config: { orientation: 'portrait' } }); // the button in the title bar of the emulator
-  assert.deepEqual([chosen('方向'), foot()?.textContent], ['竖屏', undefined]);
+  assert.deepEqual([control('分辨率').value, foot()?.textContent], ['720t', undefined]);
   await change(0, { config: { orientation: 'landscape' } });
   await pick('处理器', 4);
   assert.deepEqual(edits.patchOf(S.list.instances[0]).cpu, 4);
@@ -554,10 +554,10 @@ test('back at what the instance has it is no change any more, also when that was
 test('a change that was set back does not come up again when the instance is changed elsewhere', async () => {
   await show(next(0, ON));
   openPane({ id: 0 });
-  await choose('方向', '竖屏');
-  await choose('方向', '横屏');
+  await pick('分辨率', '720t');
+  await pick('分辨率', '720');
   await change(0, { config: { orientation: 'portrait' } }); // the title bar of the emulator
-  assert.deepEqual([chosen('方向'), foot()?.textContent], ['竖屏', undefined]);
+  assert.deepEqual([control('分辨率').value, foot()?.textContent], ['720t', undefined]);
   await choose('声音', '始终开启');
   await click(button('保存'));
   assert.deepEqual(patches(), [[0, { sound: 'always' }]]);
@@ -593,7 +593,7 @@ test('a rotation in the window shows up here and is not undone by saving somethi
   openPane({ id: 0 });
   await pick('内存', 4096);
   await change(0, { config: { orientation: 'portrait' } });
-  assert.equal(chosen('方向'), '竖屏');
+  assert.equal(control('分辨率').value, '720t');
   await click(button('保存'));
   assert.deepEqual(patches(), [[0, { memory_mb: 4096 }]]);
 });
@@ -604,9 +604,9 @@ test('what is saved', async () => {
     [() => pick('内存', 1536), { memory_mb: 1536 }],
     [() => pick('处理器', 1), { cpu: 1 }],
     [() => pick('帧率', 144), { fps: 144 }],
-    [() => choose('分辨率', '1080p'), { resolution: 1080, dpi: 280 }],
+    [() => pick('分辨率', '1080'), { resolution: 1080, dpi: 280 }],
     [() => pick('显示大小（DPI）', 320), { dpi: 320 }],
-    [() => choose('方向', '竖屏'), { orientation: 'portrait' }],
+    [() => pick('分辨率', '720t'), { orientation: 'portrait' }],
     [() => choose('声音', '始终开启'), { sound: 'always' }],
     [() => choose('声音', '窗口打开时'), { sound: 'window' }],
     [() => click(control('保持应用运行')), { app_keepalive: true }],
@@ -752,11 +752,11 @@ test('graphics cards that could not be read are asked about again when the page 
 test('another resolution brings its density, and takes it back', async () => {
   await show(next(0, { config: { dpi_setting: 320 } }));
   openPane({ id: 0 });
-  await choose('分辨率', '1080p');
+  await pick('分辨率', '1080');
   assert.deepEqual([control('显示大小（DPI）').value, all('.tip')[0].textContent], ['280', T.set.resTip]);
-  await choose('分辨率', '720p');
+  await pick('分辨率', '720');
   assert.deepEqual([control('显示大小（DPI）').value, all('.tip').map((x) => x.textContent), foot()?.textContent], ['320', [], undefined]);
-  await choose('分辨率', '1080p');
+  await pick('分辨率', '1080');
   await pick('显示大小（DPI）', 320); // the one it has now: still sent, the two belong together
   await click(button('保存'));
   assert.deepEqual(patches(), [[0, { resolution: 1080, dpi: 320 }]]);
@@ -1654,8 +1654,8 @@ test('batch DPI fixes every automatic custom canvas, including the one already s
 test('leaving custom discards the draft edges before saving a preset', async () => {
   await show(next(0));
   openPane({ id: 0 });
-  await choose(T.set.res, T.set.custom);
-  await choose(T.set.res, '1080p');
+  await pick(T.set.res, 0);
+  await pick(T.set.res, 1080);
   await click(button('保存'));
   assert.deepEqual(patches(), [[0, { resolution: 1080, dpi: 280 }]]);
 });
@@ -1673,7 +1673,7 @@ const typeSize = async (...edges) => {
 test('a preset turned into a custom size leaves its usual DPI behind', async () => {
   await show(preset(720, 240));
   openPane({ id: 0 });
-  await choose(T.set.res, T.set.custom);
+  await pick(T.set.res, 0);
   await typeSize('2560', '1440');
   assert.equal(control(T.set.dpi).value, '280');
   await typeSize('1280', '600');
@@ -1686,7 +1686,7 @@ test('a preset turned into a custom size leaves its usual DPI behind', async () 
 test('a DPI chosen by hand stays with a custom size, picked before or after it', async () => {
   await show(preset(720, 320));
   openPane({ id: 0 });
-  await choose(T.set.res, T.set.custom);
+  await pick(T.set.res, 0);
   await typeSize('2560', '1440');
   assert.equal(control(T.set.dpi).value, '320');
   await click(button('保存'));
@@ -1695,7 +1695,7 @@ test('a DPI chosen by hand stays with a custom size, picked before or after it',
   edits.discard(0);
   server.sent.length = 0;
   await show(preset(720, 240));
-  await choose(T.set.res, T.set.custom);
+  await pick(T.set.res, 0);
   await typeSize('2560', '1440');
   await pick(T.set.dpi, 160);
   await typeSize('1600', '900');
@@ -1708,9 +1708,9 @@ test('back at the saved preset nothing is left to save', async () => {
   const inst = preset(1080, 280);
   await show(inst);
   openPane({ id: 0 });
-  await choose(T.set.res, T.set.custom);
+  await pick(T.set.res, 0);
   await typeSize('1600', '900');
-  await choose(T.set.res, '1080p');
+  await pick(T.set.res, 1080);
   assert.deepEqual(edits.changed(inst), []);
   assert.equal(control(T.set.dpi).value, '280');
 });

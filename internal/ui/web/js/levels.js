@@ -10,8 +10,13 @@ const CPU = [2, 4, 6];
 const FPS = [15, 30, 60];
 const DPI = [160, 240, 280, 320, 400, 480];
 
-export const RESOLUTIONS = [...DPI_OF.keys()].sort((a, b) => a - b).map((n) => [String(n), n + 'p']);
-export const DIRECTIONS = [['landscape', T.set.land], ['portrait', T.set.port]];
+// One list for the size and the direction: 720 × 1280 is portrait. The API has them as resolution and orientation; a custom
+// size has its direction in its shape.
+const WIDTH = { 1080: 1920, 720: 1280 };
+export const screenOf = (resolution, orientation) => (resolution ? resolution + (orientation === 'portrait' ? 't' : '') : '0');
+export const screenParts = (value) => ({ resolution: parseInt(value, 10), orientation: value.endsWith('t') ? 'portrait' : 'landscape' });
+const sized = (tall) => [...DPI_OF.keys()].map((n) => [n + (tall ? 't' : ''), tall ? `${n} × ${WIDTH[n]}` : `${WIDTH[n]} × ${n}`]);
+export const screens = (custom) => [{ label: T.set.land, options: sized(false) }, { label: T.set.port, options: sized(true) }, ...(custom ? [{ options: [['0', T.set.custom]] }] : [])];
 
 const upTo = (from, to, step) => Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, k) => from + k * step);
 const isRange = (caps, name) => Number.isInteger(caps?.['min_' + name]) && Number.isInteger(caps['max_' + name]);

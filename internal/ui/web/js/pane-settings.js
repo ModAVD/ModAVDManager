@@ -9,7 +9,7 @@ import { api } from './api.js';
 import * as A from './actions.js';
 import { S, instance, update } from './store.js';
 import { can, declares, engineCapsOf } from './enginecaps.js';
-import { groupsOf, densities, RESOLUTIONS, DIRECTIONS } from './levels.js';
+import { groupsOf, densities, screens, screenOf, screenParts } from './levels.js';
 import { label, ownTitle, defaultName, fmtBytes } from './format.js';
 import { desk, sizeOf } from './desk.js';
 import { SIZES } from './grid.js';
@@ -62,7 +62,6 @@ export const settings = {
     };
     const edit = (key, of = (x) => x) => (value) => change(ctx.inst(), key, of(value));
     const list = (key, text) => { const part = choice(text, edit(key, Number)); return setting(key, text, part, (inst, value) => part.set(groupsOf([inst], key, value), value)); };
-    const few = (key, text, options, of) => { const part = radios(text, options, edit(key, of)); return setting(key, text, part, (_, value) => part.set(String(value))); };
     const flag = (key, text, more) => { const part = toggle(text, edit(key)); return setting(key, text, part, (_, value) => part.set(value), { even: false, ...more }); };
 
     const gpuTip = tip();
@@ -78,9 +77,13 @@ export const settings = {
     const resTip = tip();
     const dpi = choice(T.set.dpi, edit('dpi', Number));
     const dimensions = displayDimensions((key, value) => change(ctx.inst(), key, value));
-    const disp = section(T.set.disp, few('resolution', T.set.res, [...RESOLUTIONS, ['0', T.set.custom]], Number), ...dimensions.el,
-      setting('dpi', T.set.dpi, dpi, (inst, value) => dpi.set(densities(value, inst), value)),
-      few('orientation', T.set.dir, DIRECTIONS), resTip.el);
+    const screen = choice(T.set.res, (value) => {
+      const s = screenParts(value);
+      if (s.resolution) change(ctx.inst(), 'orientation', s.orientation); // a custom size starts as the screen it replaces
+      change(ctx.inst(), 'resolution', s.resolution);
+    });
+    const disp = section(T.set.disp, setting('resolution', T.set.res, screen, (inst, value) => screen.set(screens(true), screenOf(value, valueOf(inst, 'orientation')))), ...dimensions.el,
+      setting('dpi', T.set.dpi, dpi, (inst, value) => dpi.set(densities(value, inst), value)), resTip.el);
 
     // the one setting of its group: the title of the group is its name
     const sound = radios(T.set.snd, [['always', T.set.sndOn], ['window', T.set.sndWin], ['off', T.set.sndOff]], edit('sound'));
@@ -246,6 +249,7 @@ export const settings = {
         const cfg = inst.config || {};
         const edited = changed(inst);
         const marks = new Set(inst.running ? edited : []); // what waits for the next start is marked while it runs
+        if (marks.has('orientation')) marks.add('resolution');
         const free = can(inst, 'change');
         const next = inst.engine === 'next';
         name.set(inst, free);
@@ -255,13 +259,13 @@ export const settings = {
         size.set(sizeOf(i));
 
         perf.hidden = disp.hidden = snd.hidden = !free;
-        for (const key of ['memory_mb', 'cpu', 'fps', 'resolution', 'dpi', 'orientation']) rows[key].show(inst, free, marks);
+        for (const key of ['memory_mb', 'cpu', 'fps', 'resolution', 'dpi']) rows[key].show(inst, free, marks);
         const hostGPU = free && gpuCapable();
         rows.host_gpu.show(inst, hostGPU, marks);
         if (!hostGPU) gpuTip.set('');
         fpsBad.set(cfg.fps_invalid && !edited.includes('fps') ? T.set.fpsBad : '');
         dimensions.set(valueOf(inst, 'resolution'), valueOf(inst, 'width'), valueOf(inst, 'height'), displayBad(inst));
-        resTip.set(edited.some((k) => ['resolution', 'width', 'height'].includes(k)) ? T.set.resTip : '');
+        resTip.set(edited.some((k) => ['resolution', 'orientation', 'width', 'height'].includes(k)) ? T.set.resTip : '');
         sound.set(valueOf(inst, 'sound'));
         soundLater.hidden = !marks.has('sound');
         soundTip.set(valueOf(inst, 'sound') === 'window' ? T.set.sndTip : '');

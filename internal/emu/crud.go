@@ -82,11 +82,10 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 		return nil, err
 	}
 	orientation := ""
-	if req.Orientation != nil {
-		orientation = *req.Orientation
-	}
-	if orientation, err = avd.ValidateOrientation(orientation); err != nil {
-		return nil, err
+	if req.Orientation != nil { // without one the shape of the size decides
+		if orientation, err = avd.ValidateOrientation(*req.Orientation); err != nil {
+			return nil, err
+		}
 	}
 	// Reject a missing Linux Preview before preparing the instance. A
 	// headless create never needs the optional Fishtank program.

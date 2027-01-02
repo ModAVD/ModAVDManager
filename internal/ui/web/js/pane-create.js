@@ -5,7 +5,7 @@ import { T } from './copy.js';
 import { h, btn, ibtn, attr, setText } from './dom.js';
 import { S } from './store.js';
 import { section, storageField, displayDimensions, line, toggle, radios, choice, tip, notice, meter, showIn } from './pane-parts.js';
-import { groupsOf, densities, RESOLUTIONS, DIRECTIONS } from './levels.js';
+import { groupsOf, densities, screens, screenOf, screenParts } from './levels.js';
 import { progressOf } from './steps.js';
 import { draft, dropDraft, canDrop, setDraft, room, countOf, badDisplay, badSize, obstacle, likeInstance, fixedDisk, canChooseStorage, canEncrypt, GB_MIN } from './draft.js';
 import { mainButton, showMain, pressMain } from './draft-card.js';
@@ -40,10 +40,9 @@ export const create = {
       const part = choice(text, (value) => setDraft(key, Number(value)));
       return { key, part, el: line(text, part.el, { even: true }).el };
     });
-    const res = radios(T.set.res, [...RESOLUTIONS, ['0', T.set.custom]], (value) => setDraft('resolution', Number(value)));
+    const res = choice(T.set.res, (value) => { const s = screenParts(value); setDraft('orientation', s.orientation); setDraft('resolution', s.resolution); });
     const dimensions = displayDimensions(setDraft);
     const dpi = choice(T.set.dpi, (value) => setDraft('dpi', Number(value)));
-    const turn = radios(T.set.dir, DIRECTIONS, (value) => setDraft('orientation', value));
 
     const mode = radios(T.disk.size, [['auto', T.disk.auto], ['manual', T.disk.fix]], (value) => setDraft('disk', value));
     const autoTip = tip();
@@ -55,7 +54,7 @@ export const create = {
     const encRow = line(T.create.enc, enc.el, { note: T.create.encNote });
 
     const form = h('div', { class: 'new-form' }, section('', name, number.el), storage.el, section(T.set.perf, lists.map((x) => x.el)),
-      section(T.set.disp, line(T.set.res, res.el, { even: true }).el, ...dimensions.el, line(T.set.dpi, dpi.el, { even: true }).el, line(T.set.dir, turn.el, { even: true }).el),
+      section(T.set.disp, line(T.set.res, res.el, { even: true }).el, ...dimensions.el, line(T.set.dpi, dpi.el, { even: true }).el),
       section(T.disk.size, mode.el, autoTip.el, limit.el, encRow.el), h('p', { class: 'tip', text: T.create.tip }));
 
     const cancel = btn('btn btn-secondary', T.act.cancel, () => { if (canDrop()) dropDraft(); });
@@ -88,10 +87,9 @@ export const create = {
         several.hidden = n < 2;
 
         for (const x of lists) x.part.set(groupsOf([likeInstance()], x.key, d[x.key]), d[x.key]);
-        res.set(String(d.resolution));
+        res.set(screens(true), screenOf(d.resolution, d.orientation));
         dimensions.set(d.resolution, d.width, d.height, badDisplay());
         dpi.set(densities(d.dpi), d.dpi);
-        turn.set(d.orientation);
 
         const fixed = fixedDisk();
         const auto = !fixed && d.disk === 'auto';
