@@ -6131,11 +6131,14 @@ func TestToggleBossKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []BossKeyTarget{
-		{Index: 0, BossKey: shared, Windowed: false, PID: 0},
-		{Index: 1, BossKey: shared, Windowed: true, PID: 1001},
-		{Index: 2, BossKey: shared, Windowed: true, PID: 1002},
-		{Index: 3, BossKey: shared, Windowed: false, PID: 1003},
-		{Index: 4, BossKey: "Ctrl+Alt+Shift+4", Windowed: true, PID: 1004},
+		{Index: 0, Title: root.AvdName(0), BossKey: shared},
+		{Index: 1, Title: root.AvdName(1), BossKey: shared, Running: true, Windowed: true, PID: 1001, CanOpenWindow: true,
+			WindowVisible: true, WindowVisibleKnown: true},
+		{Index: 2, Title: root.AvdName(2), BossKey: shared, Running: true, Windowed: true, PID: 1002, CanOpenWindow: true,
+			WindowVisible: true, WindowVisibleKnown: true},
+		{Index: 3, Title: root.AvdName(3), BossKey: shared, Running: true, PID: 1003},
+		{Index: 4, Title: root.AvdName(4), BossKey: "Ctrl+Alt+Shift+4", Running: true, Windowed: true, PID: 1004,
+			CanOpenWindow: true, WindowVisible: true, WindowVisibleKnown: true},
 	}
 	if !slices.Equal(targets, want) {
 		t.Fatalf("targets %+v", targets)
@@ -6266,12 +6269,14 @@ func TestBossKeyTargetsWindowsIdentity(t *testing.T) {
 			t.Fatalf("targets: %+v, %v", targets, err)
 		}
 		want := []BossKeyTarget{
-			{Index: 1, BossKey: sharedBossKey},
-			{Index: 2, BossKey: sharedBossKey, Windowed: true, PID: windows[2].PID},
-			{Index: 3, BossKey: sharedBossKey},
+			{Index: 1, Title: root.AvdName(1), BossKey: sharedBossKey, Running: true, CanOpenWindow: true},
+			{Index: 2, Title: root.AvdName(2), BossKey: sharedBossKey, Running: true, Windowed: true, PID: windows[2].PID,
+				CanOpenWindow: true, WindowVisible: true, WindowVisibleKnown: true},
+			{Index: 3, Title: root.AvdName(3), BossKey: sharedBossKey, Running: true, CanOpenWindow: true},
 		}
 		if first {
 			want[0].Windowed, want[0].PID = true, windows[1].PID
+			want[0].WindowVisible, want[0].WindowVisibleKnown = true, true
 		}
 		if !slices.Equal(targets, want) {
 			t.Fatalf("targets: %+v, want %+v", targets, want)
@@ -8424,7 +8429,7 @@ func TestAttachWindowToRunningNext(t *testing.T) {
 	wantArgs := emuwindow.Args(root.AvdName(i), console, 20391)
 	var spawns int
 	f := &windowFakes{
-		find:    func(uint32) (host.Process, bool) { return host.Process{}, false },
+		find:    func(uint32) (host.Process, bool) { return p, spawns > 0 },
 		exited:  func(host.Process, time.Duration) bool { return false },
 		image:   func(host.Process) (string, error) { return exe, nil },
 		cmdline: func(host.Process) ([]string, error) { return wantArgs, nil },
@@ -8441,16 +8446,24 @@ func TestAttachWindowToRunningNext(t *testing.T) {
 	writeWindowProgramExe(t, m)
 	writeWindowProgramLibs(t, m)
 
-	res, err := m.SetWindowVisible(context.Background(), i, true)
-	if err != nil || res.Windows != 2 || spawns != 1 {
-		t.Fatalf("show: %+v %v, spawns %d", res, err, spawns)
+	var raised []uint32
+	withVar(t, &raiseWindow, func(pid uint32, program bool) (bool, error) {
+		if pid != p.PID || !program {
+			t.Fatalf("raise target pid=%d managed=%v, want pid=%d managed=true", pid, program, p.PID)
+		}
+		raised = append(raised, pid)
+		return true, nil
+	})
+	res, err := m.RaiseWindow(context.Background(), i)
+	if err != nil || res.Windows != 2 || spawns != 1 || !slices.Equal(raised, []uint32{p.PID}) {
+		t.Fatalf("raise headless Next: %+v %v, spawns %d, raised %v", res, err, spawns, raised)
 	}
 	// The record now verifies: show again does not spawn.
 	savedFind := windowProgramFind
 	windowProgramFind = func(uint32) (host.Process, bool) { return p, true }
 	defer func() { windowProgramFind = savedFind }()
-	if res, err := m.SetWindowVisible(context.Background(), i, true); err != nil || res.Windows != 2 || spawns != 1 {
-		t.Fatalf("show again: %+v %v, spawns %d", res, err, spawns)
+	if res, err := m.RaiseWindow(context.Background(), i); err != nil || res.Windows != 2 || spawns != 1 || len(raised) != 2 {
+		t.Fatalf("raise again: %+v %v, spawns %d, raises %d", res, err, spawns, len(raised))
 	}
 }
 

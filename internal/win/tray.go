@@ -4,10 +4,14 @@ package win
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"unicode"
 	"unsafe"
 
 	"modavd/internal/i18n"
@@ -24,6 +28,7 @@ import (
 type Tray struct {
 	hwnd    uintptr
 	ev      TrayEvents
+	options TrayOptions
 	noIcon  bool
 	tip     [128]uint16
 	icon    uintptr
@@ -54,17 +59,29 @@ func (*Tray) Inform(msg string) error { return InfoBox(msg) }
 // TrayEvents run in delivery order on a worker goroutine, never on the window thread. They may call back into
 // Tray, including Close. Close drops queued events and does not wait for a callback already running.
 type TrayEvents struct {
-	HotKey      func(id int) // a registered hot key was pressed
-	Click       func()       // a single left click, after the system double-click interval
-	DoubleClick func()       // a double left click; neither button-up also fires Click
-	Open        func()       // menu: 打开管理器
-	Exit        func()       // menu: 退出
+	HotKey      func(id int)    // a registered hot key was pressed
+	Click       func()          // a single left click, after the system double-click interval
+	DoubleClick func()          // a double left click; neither button-up also fires Click
+	Open        func()          // menu: 打开管理器
+	Exit        func()          // menu: 退出
+	Instance    func(index int) // menu: show or restore one running instance
+}
+
+// TrayInstance is one row in the right-click menu. Instances are sorted by Index before display.
+type TrayInstance struct {
+	Index   int
+	Title   string
+	Status  string
+	Enabled bool
 }
 
 // TrayOptions of StartTray.
 type TrayOptions struct {
 	Tip    string // the icon's tooltip, at most 127 UTF-16 units (cut off beyond)
 	Events TrayEvents
+	// Instances returns a quick snapshot only; it is called synchronously while the menu is built.
+	// It must not scan processes or perform any blocking work.
+	Instances func() []TrayInstance
 	// NoIcon: hot keys only, no notification-area icon (tests: nothing shows up on the desktop).
 	NoIcon bool
 }
@@ -99,6 +116,9 @@ const (
 	tpmRightButton, tpmNoNotify       = 0x2, 0x80
 	tpmReturnCmd                      = 0x100
 	menuOpen, menuExit                = 1, 2
+	menuInstanceBase                  = 0x1000
+	mfSeparator                       = 0x800
+	mfDisabled, mfGrayed              = 0x2, 0x1
 	errorClassAlreadyExists           = syscall.Errno(1410)
 )
 
@@ -163,7 +183,7 @@ func StartTray(opt TrayOptions) (*Tray, error) {
 	if trayCur.Load() != nil {
 		return nil, errors.New("托盘窗口已经开着")
 	}
-	t := &Tray{ev: opt.Events, noIcon: opt.NoIcon, hotkeys: map[int]bool{}, calls: make(chan func(), 64),
+	t := &Tray{ev: opt.Events, options: opt, noIcon: opt.NoIcon, hotkeys: map[int]bool{}, calls: make(chan func(), 64),
 		done: make(chan struct{}), eventWake: make(chan struct{}, 1)}
 	tip, _ := syscall.UTF16FromString(i18n.T(opt.Tip))
 	copy(t.tip[:len(t.tip)-1], tip)
@@ -277,12 +297,16 @@ func trayProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 		case wmRButtonUp:
 			t.cancelClick()
 			t.skipButtonUp = false
+			choice := t.menu()
 			var f func()
-			switch t.menu() {
-			case menuOpen:
+			switch {
+			case choice.id == menuOpen:
 				f = t.ev.Open
-			case menuExit:
+			case choice.id == menuExit:
 				f = t.ev.Exit
+			case choice.instance >= 0 && t.ev.Instance != nil:
+				index := choice.instance
+				f = func() { t.ev.Instance(index) }
 			}
 			if f != nil {
 				t.dispatch(f)
@@ -374,20 +398,135 @@ func (t *Tray) cancelClick() {
 	}
 }
 
-// menu shows the right-click menu at the cursor and returns the chosen item (0: none). The window comes to the
+type trayMenuChoice struct {
+	id       int
+	instance int // -1 unless a dynamic instance row was selected
+}
+
+type trayMenuItem struct {
+	id       uintptr
+	flags    uintptr
+	label    string
+	instance int
+}
+
+func trayMenuChoiceFor(id uintptr, byID map[uintptr]int) trayMenuChoice {
+	choice := trayMenuChoice{id: int(id), instance: -1}
+	if index, ok := byID[id]; ok {
+		choice.instance = index
+	}
+	return choice
+}
+
+func trayMenuItems(instances []TrayInstance) []trayMenuItem {
+	rows := append([]TrayInstance(nil), instances...)
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Index < rows[j].Index })
+	items := []trayMenuItem{
+		{id: menuOpen, label: i18n.T("打开管理器"), instance: -1},
+		{flags: mfSeparator, instance: -1},
+		{flags: mfDisabled | mfGrayed, label: i18n.T("运行中的实例："), instance: -1},
+	}
+	if len(rows) == 0 {
+		items = append(items, trayMenuItem{flags: mfDisabled | mfGrayed, label: i18n.T("没有正在运行的实例"), instance: -1})
+	} else {
+		for k, row := range rows {
+			title := strings.TrimSpace(row.Title)
+			var label string
+			if title == "" {
+				label = fmt.Sprintf(i18n.T("实例 %d（%s）"), row.Index, trayStatusText(row.Status))
+			} else {
+				label = fmt.Sprintf(i18n.T("实例 %d · %s（%s）"), row.Index, sanitizeTrayTitle(title), trayStatusText(row.Status))
+			}
+			flags := uintptr(0)
+			if !row.Enabled {
+				flags = mfDisabled | mfGrayed
+			}
+			items = append(items, trayMenuItem{id: uintptr(menuInstanceBase + k), flags: flags, label: label,
+				instance: row.Index})
+		}
+	}
+	items = append(items, trayMenuItem{flags: mfSeparator, instance: -1},
+		trayMenuItem{id: menuExit, label: i18n.T("退出"), instance: -1})
+	return items
+}
+
+func trayStatusText(status string) string {
+	switch status {
+	case "hidden":
+		return i18n.T("窗口已隐藏")
+	case "shown":
+		return i18n.T("窗口已显示")
+	case "background":
+		return i18n.T("后台运行")
+	case "no-window":
+		return i18n.T("无窗口")
+	default:
+		return i18n.T("运行中")
+	}
+}
+
+// sanitizeTrayTitle removes menu-breaking control characters, doubles ampersands so they stay literal, and bounds the
+// title to 48 UTF-16 units without cutting a surrogate pair. Reserve one unit for the ellipsis.
+func sanitizeTrayTitle(title string) string {
+	const maxUnits = 48
+	var b strings.Builder
+	units, truncated := 0, false
+	for _, r := range title {
+		if unicode.IsControl(r) || r == 0 {
+			r = ' '
+		}
+		part := string(r)
+		cost := 1
+		if r > 0xFFFF {
+			cost = 2
+		}
+		if r == '&' {
+			part, cost = "&&", 2
+		}
+		if units+cost > maxUnits-1 {
+			truncated = true
+			break
+		}
+		b.WriteString(part)
+		units += cost
+	}
+	if truncated {
+		b.WriteRune('…')
+	}
+	return b.String()
+}
+
+// menu shows the right-click menu at the cursor and returns the chosen command. The window comes to the
 // foreground first, or the menu would not close when the user clicks elsewhere (TrackPopupMenu remarks).
-func (t *Tray) menu() int {
+func (t *Tray) menu() trayMenuChoice {
 	m, _, _ := procCreatePopupMenu.Call()
 	if m == 0 {
-		return 0
+		return trayMenuChoice{instance: -1}
 	}
 	defer procDestroyMenu.Call(m)
-	for _, it := range []struct {
-		id   uintptr
-		text string
-	}{{menuOpen, "打开管理器"}, {menuExit, "退出"}} {
-		p, _ := syscall.UTF16PtrFromString(i18n.T(it.text))
-		procAppendMenuW.Call(m, mfString, it.id, uintptr(unsafe.Pointer(p)))
+	var instances []TrayInstance
+	if tInstances := t.options.Instances; tInstances != nil {
+		instances = tInstances()
+	}
+	items := trayMenuItems(instances)
+	byID := make(map[uintptr]int)
+	for _, it := range items {
+		if it.flags&mfSeparator != 0 {
+			if r, _, _ := procAppendMenuW.Call(m, it.flags, 0, 0); r == 0 {
+				return trayMenuChoice{instance: -1}
+			}
+			continue
+		}
+		p, err := syscall.UTF16PtrFromString(it.label)
+		if err != nil {
+			return trayMenuChoice{instance: -1}
+		}
+		if r, _, _ := procAppendMenuW.Call(m, it.flags, it.id, uintptr(unsafe.Pointer(p))); r == 0 {
+			return trayMenuChoice{instance: -1}
+		}
+		if it.id >= menuInstanceBase {
+			byID[it.id] = it.instance
+		}
 	}
 	var pt struct{ X, Y int32 }
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -395,7 +534,7 @@ func (t *Tray) menu() int {
 	r, _, _ := procTrackPopupMenu.Call(m, tpmReturnCmd|tpmRightButton|tpmNoNotify, uintptr(int(pt.X)), uintptr(int(pt.Y)), 0,
 		t.hwnd, 0)
 	procPostMessageW.Call(t.hwnd, wmNull, 0, 0)
-	return int(r)
+	return trayMenuChoiceFor(r, byID)
 }
 
 func (t *Tray) runCalls() {

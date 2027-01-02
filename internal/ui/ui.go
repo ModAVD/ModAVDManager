@@ -214,7 +214,9 @@ type server struct {
 	tray            trayHost
 	boss            *bossKeys
 	bossKick        chan struct{}
-	trayExit        chan struct{} // closed by 退出 in the icon's menu
+	trayTargetsMu   sync.RWMutex
+	trayTargets     []emu.BossKeyTarget // latest successful BossKeyTargets snapshot; read by the popup only
+	trayExit        chan struct{}       // closed by 退出 in the icon's menu
 	trayExitPending atomic.Bool
 	toggleMu        sync.Mutex // one tray action or exit cleanup at a time
 	base            string     // "http://127.0.0.1:<port>/", set once before serving

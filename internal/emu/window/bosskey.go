@@ -9,6 +9,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
@@ -68,10 +69,16 @@ func (s *ControlService) SetBossKey(i int, key string) error {
 // BossKeyTarget is one instance as the boss keys see it.
 type BossKeyTarget struct {
 	Index   int
+	Title   string
 	BossKey string // "" = none
+	Running bool
 	// Windowed: it runs with the emulator window (a headless one has no window: its key does nothing for it).
 	Windowed bool
-	PID      uint32 // its qemu while running
+	PID      uint32 // the process that owns its window, when one is running
+	// CanOpenWindow is true for an existing window or a managed engine that can attach one while running.
+	CanOpenWindow bool
+	// WindowVisibleKnown is true when the native window query found a window. WindowVisible distinguishes a hidden one.
+	WindowVisible, WindowVisibleKnown bool
 }
 
 // BossKeyTargets lists the instances with their boss keys and whether they run with a window: no adb, only the
@@ -98,9 +105,18 @@ func (s *ControlService) BossKeyTargets(ctx context.Context) ([]BossKeyTarget, e
 	out := make([]BossKeyTarget, 0, len(insts))
 	instances := s.Root.MetadataLoose().Obj().Get("instances").Obj()
 	for _, in := range insts {
-		t := BossKeyTarget{Index: in.Index, BossKey: s.BossKeyOf(in.Index, instances.Get(strconv.Itoa(in.Index)).Obj())}
+		t := BossKeyTarget{Index: in.Index, Title: in.Title, BossKey: s.BossKeyOf(in.Index, instances.Get(strconv.Itoa(in.Index)).Obj()),
+			CanOpenWindow: in.Engine.Runtime().Window == engine.WindowManager}
 		if p, ok := procs[in.Index]; ok {
+			t.Running = true
 			t.PID, t.Windowed, _ = s.WindowTargetOf(in.Index, p)
+			t.CanOpenWindow = t.CanOpenWindow || t.Windowed
+			if t.Windowed && t.PID != 0 && s.WindowsShownOf != nil {
+				shown, n, stateErr := s.WindowsShownOf(in.Index, t.PID)
+				if stateErr == nil && n > 0 {
+					t.WindowVisible, t.WindowVisibleKnown = shown, true
+				}
+			}
 		}
 		out = append(out, t)
 	}

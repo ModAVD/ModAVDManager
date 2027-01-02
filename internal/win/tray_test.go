@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
+
+	"modavd/internal/i18n"
 )
 
 // A combination nothing on a desktop uses, so the tests do not collide with the user's programs: Ctrl+Alt+Shift+F23.
@@ -100,6 +103,58 @@ func TestTrayHotKeys(t *testing.T) {
 		t.Fatalf("restart: %v", err)
 	}
 	again.Close()
+}
+
+func TestTrayMenuItems(t *testing.T) {
+	const english = "en"
+	old := i18n.Current()
+	t.Cleanup(func() { i18n.Set(old) })
+	i18n.Set(english)
+	rows := trayMenuItems([]TrayInstance{
+		{Index: 8, Title: "later", Status: "background", Enabled: true},
+		{Index: 0, Title: "A&B", Status: "hidden", Enabled: true},
+		{Index: 3, Title: "unsupported", Status: "no-window", Enabled: false},
+	})
+	if len(rows) != 8 || rows[0].id != menuOpen || rows[1].flags&mfSeparator == 0 ||
+		rows[2].flags&(mfDisabled|mfGrayed) != mfDisabled|mfGrayed || rows[2].label != "Running instances:" ||
+		rows[3].instance != 0 || !strings.Contains(rows[3].label, "A&&B") ||
+		rows[4].instance != 3 || rows[4].flags&(mfDisabled|mfGrayed) != mfDisabled|mfGrayed ||
+		rows[5].instance != 8 || rows[6].flags&mfSeparator == 0 || rows[7].id != menuExit {
+		t.Fatalf("menu items: %+v", rows)
+	}
+	if choice := trayMenuChoiceFor(rows[3].id, map[uintptr]int{rows[3].id: rows[3].instance}); choice.instance != 0 || choice.id != int(rows[3].id) {
+		t.Fatalf("dynamic command did not map to instance: %+v", choice)
+	}
+	if choice := trayMenuChoiceFor(999, map[uintptr]int{rows[3].id: rows[3].instance}); choice.instance != -1 {
+		t.Fatalf("unknown menu command mapped to an instance: %+v", choice)
+	}
+	if got := trayMenuItems(nil); len(got) != 6 || got[3].label != "No running instances" ||
+		got[3].flags&(mfDisabled|mfGrayed) != mfDisabled|mfGrayed {
+		t.Fatalf("empty menu: %+v", got)
+	}
+	if got := sanitizeTrayTitle(strings.Repeat("界", 100)); utf16Units(got) > 48 || !strings.HasSuffix(got, "…") {
+		t.Fatalf("title was not bounded: %q (%d units)", got, utf16Units(got))
+	}
+	if got := sanitizeTrayTitle("bad\x00\n&name"); got != "bad  &&name" {
+		t.Fatalf("unsafe title was not sanitized: %q", got)
+	}
+
+	i18n.Set(i18n.Chinese)
+	if got := trayMenuItems(nil)[2].label; got != "运行中的实例：" {
+		t.Fatalf("menu language was cached: %q", got)
+	}
+}
+
+func utf16Units(s string) int {
+	n := 0
+	for _, r := range s {
+		if r > 0xFFFF {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
 }
 
 func TestEmulatorWindowsShown(t *testing.T) {
