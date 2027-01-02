@@ -19,7 +19,7 @@ export const pickedNow = () => (S.list?.instances || []).filter((x) => picks.num
 export const settable = () => pickedNow().filter((x) => hasSettings(x) && can(x, 'change'));
 
 // the settings, in the order they are said in
-const KEYS = ['memory_mb', 'cpu', 'fps', 'resolution', 'dpi', 'orientation', 'sound', 'app_keepalive', 'smart_memory_optimization'];
+const KEYS = ['cpu', 'memory_mb', 'resolution', 'dpi', 'orientation', 'fps', 'sound', 'app_keepalive', 'smart_memory_optimization'];
 const onOff = (on) => (on ? T.val.on : T.val.off);
 const SAY = {
   memory_mb: (v) => T.batch.mem(fmtMem(v, '')), cpu: T.batch.cpu, fps: T.batch.fps, resolution: T.batch.res, dpi: T.batch.dpi, orientation: (v) => (v === 'portrait' ? T.set.port : T.set.land),

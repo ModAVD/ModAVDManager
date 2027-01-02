@@ -79,7 +79,7 @@ test('新建实例 puts a card on the desk, ready to be named; it is no card of 
   await open();
   assert.deepEqual([text('h2', card()), name().placeholder ?? name().getAttribute('placeholder')], ['新实例', '输入名称']);
   assert.equal(p.focused() === name(), true);
-  assert.deepEqual([list('内存', card()).value, list('处理器', card()).value, button('新建', card()) === main()], ['6144', '6', true]);
+  assert.deepEqual([all('select', card()).map((x) => x.getAttribute('aria-label')), list('处理器', card()).value, list('内存', card()).value, button('新建', card()) === main()], [['处理器', '内存'], '6', '6144', true]);
   assert.equal(allCards().length, 2);
   assert.equal(grid.lastElementChild === card(), true, 'after the others');
   assert.equal(card().card, undefined, 'nothing to pick or to drag');
@@ -550,11 +550,11 @@ test('the words for every setting; the arrow takes one back, 不保存 all of th
   await pick('显示大小（DPI）', 320);
   await choose('声音', '窗口打开时');
   await click(flip('保持应用运行'));
-  assert.equal(sum()[0], '2 台：处理器 4 核，帧率 30 帧，显示大小 320，竖屏，声音：窗口打开时，保持应用运行：已开启');
+  assert.equal(sum()[0], '2 台：处理器 4 核，显示大小 320，竖屏，帧率 30 帧，声音：窗口打开时，保持应用运行：已开启');
   await click(undo('处理器'));
   assert.deepEqual([list('处理器').value, p.focused() === list('处理器'), !!undo('处理器')], ['6', true, false]);
   await click(undo('声音'));
-  assert.equal(sum()[0], '2 台：帧率 30 帧，显示大小 320，竖屏，保持应用运行：已开启');
+  assert.equal(sum()[0], '2 台：显示大小 320，竖屏，帧率 30 帧，保持应用运行：已开启');
   await click(button('不保存', foot()));
   assert.deepEqual([!!foot(), list('分辨率').value, patches()], [false, '720', []]);
   await pick('处理器', 4);
@@ -589,7 +589,7 @@ test('the same for the memory and the processor, all named; the arrow takes one 
   await pick('处理器', 3);
   await pick('分辨率', '720t');
   await click(cardOf(1));
-  assert.equal(sum()[0], '部分所选实例不支持已选择的值，请重新选择「内存」「处理器」');
+  assert.equal(sum()[0], '部分所选实例不支持已选择的值，请重新选择「处理器」「内存」');
   await click(undo('内存'));
   assert.equal(sum()[0], '部分所选实例不支持已选择的值，请重新选择「处理器」');
   await click(undo('处理器'));

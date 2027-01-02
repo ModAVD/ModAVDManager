@@ -26,8 +26,8 @@ A change takes effect on the next cold boot. Setting only DPI or orientation pre
 
 Available ranges depend on the engine (see [CLI: Engine resource limits](cli.md#engine-resource-limits)):
 
-- **Classic**: Memory `3 / 4 / 5 / 6 / 8 GB`, CPU cores `2 / 4 / 6`, frame rate `15 / 30 / 60` (default `60`; `30` gives the most even pacing for 30 fps-capped games; `15` is for idling only). Other frame rates are rounded down to the nearest step (above 60 becomes 60).
-- **Next (Android 17)**: Memory `1024–8192 MB` (any integer), CPU cores `1–6`, refresh-rate presets `15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz` (defaults: `6` cores, `6144 MB`, `60 Hz`). Existing exact values in `1–1000 Hz` stay intact until changed. For frame-capped games, pick a multiple of the cap for smoother pacing.
+- **Classic**: CPU cores `2 / 4 / 6`, memory `3 / 4 / 5 / 6 / 8 GB`, frame rate `15 / 30 / 60` (default `60`; `30` gives the most even pacing for 30 fps-capped games; `15` is for idling only). Other frame rates are rounded down to the nearest step (above 60 becomes 60).
+- **Next (Android 17)**: CPU cores `1–6`, memory `1024–8192 MB` (any integer), refresh-rate presets `15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz` (defaults: `6` cores, `6144 MB`, `60 Hz`). Existing exact values in `1–1000 Hz` stay intact until changed. For frame-capped games, pick a multiple of the cap for smoother pacing.
 
 ## Instance storage location
 

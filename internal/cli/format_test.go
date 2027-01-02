@@ -63,7 +63,7 @@ func TestFormatListTable(t *testing.T) {
 	if len(table) != 3 {
 		t.Fatalf("table = %q", table)
 	}
-	for _, col := range []string{"编号", "名称", "状态", "adb 地址", "内存", "核数", "帧率", "备注"} {
+	for _, col := range []string{"编号", "名称", "状态", "adb 地址", "核数", "内存", "帧率", "备注"} {
 		if !strings.Contains(table[0], col) {
 			t.Errorf("header lacks %s: %q", col, table[0])
 		}
@@ -200,7 +200,7 @@ func TestFormatInfo(t *testing.T) {
 		"状态：运行中（PID 1234，启动于 2026-10-28T15:04:05+01:00，正在关机）\n",
 		"adb 地址：127.0.0.1:20031\n", "序列号：emulator-20030（私有 adb server 上）\n",
 		"端口：控制台 20030，adb 20031，gRPC 20032\n", "截图共享内存：SHM_videmulator20030（已就绪）\n",
-		"内存：6 GB\n", "核数：6\n", "帧率：60\n", "数据盘：64 GB（指定大小），宿主占用 0.0 GB\n", "显示：1280x720，240 dpi\n",
+		"核数：6\n", "内存：6 GB\n", "帧率：60\n", "数据盘：64 GB（指定大小），宿主占用 0.0 GB\n", "显示：1280x720，240 dpi\n",
 		"首次初始化：还没做", "渲染方式：硬件（host）\n", "渲染器：SwiftShader 显卡驱动有问题，退回了软件渲染\n", `路径：D:\r\avd\mas_3.avd`,
 	} {
 		if !strings.Contains(out, want) {
@@ -429,7 +429,7 @@ func TestFormatUpdateAndOthers(t *testing.T) {
 	formatUpdate(&buf, &emu.UpdateResult{Instance: sampleInstance(3),
 		Applied:         map[string]any{"fps": 30, "memory_mb": 4096, "title": "新名字", "cpu": 4},
 		AppliesNextBoot: true})
-	if buf.String() != "已修改实例 3：标题「新名字」，内存 4 GB，核数 4，帧率 30\n实例正在运行，改动下次开机生效\n" {
+	if buf.String() != "已修改实例 3：标题「新名字」，核数 4，内存 4 GB，帧率 30\n实例正在运行，改动下次开机生效\n" {
 		t.Errorf("update: %q", buf.String())
 	}
 	buf.Reset()
@@ -478,7 +478,7 @@ func TestFormatUpdateAndOthers(t *testing.T) {
 	in := sampleInstance(4)
 	in.Title = "方舟"
 	formatCreate(&buf, &in)
-	if !strings.HasPrefix(buf.String(), "已创建实例 4（方舟）：内存 6 GB，6 核，60 帧，数据盘 64 GB（指定大小）\n") {
+	if !strings.HasPrefix(buf.String(), "已创建实例 4（方舟）：6 核，内存 6 GB，60 帧，数据盘 64 GB（指定大小）\n") {
 		t.Errorf("create: %q", buf.String())
 	}
 }

@@ -88,7 +88,7 @@ function build() {
   c.name = h('input', { class: 'input', maxlength: '40', autocomplete: 'off', spellcheck: 'false', 'aria-label': T.set.name, placeholder: T.draft.name, oninput: () => setDraft('name', c.name.value) });
   c.name.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!e.repeat) pressMain(c.main); } });
   const pick = (key, text) => { const part = choice(text, (value) => setDraft(key, Number(value))); part.key = key; part.label = h('label', null, h('span', { text }), part.el); return part; };
-  c.picks = [pick('memory_mb', T.set.mem), pick('cpu', T.set.cpu)];
+  c.picks = [pick('cpu', T.set.cpu), pick('memory_mb', T.set.mem)];
   c.two = h('div', { class: 'draft-two' }, c.picks.map((x) => x.label));
   c.sum = h('span');
   c.more = btn('draft-sum', [c.sum, icon('right')], () => openAll());

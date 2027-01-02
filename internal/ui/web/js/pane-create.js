@@ -36,10 +36,11 @@ export const create = {
     const number = line(T.create.count, h('div', { class: 'stepper', role: 'group', 'aria-label': T.create.count }, less, count, plus), { note: T.create.several });
     const several = number.el.querySelector('small');
 
-    const lists = [['memory_mb', T.set.mem], ['cpu', T.set.cpu], ['fps', T.set.fps]].map(([key, text]) => {
+    const lists = [['cpu', T.set.cpu], ['memory_mb', T.set.mem], ['fps', T.set.fps]].map(([key, text]) => {
       const part = choice(text, (value) => setDraft(key, Number(value)));
       return { key, part, el: line(text, part.el, { even: true }).el };
     });
+    const [cpu, mem, fps] = lists;
     const res = choice(T.set.res, (value) => { const s = screenParts(value); setDraft('orientation', s.orientation); if (s.resolution !== draft().resolution) setDraft('resolution', s.resolution); }); // only another resolution brings its usual density
     const dimensions = displayDimensions(setDraft);
     const dpi = choice(T.set.dpi, (value) => setDraft('dpi', Number(value)));
@@ -53,8 +54,8 @@ export const create = {
     const enc = toggle(T.create.enc, (on) => setDraft('encrypt', on));
     const encRow = line(T.create.enc, enc.el, { note: T.create.encNote });
 
-    const form = h('div', { class: 'new-form' }, section('', name, number.el), storage.el, section(T.set.perf, lists.map((x) => x.el)),
-      section(T.set.disp, line(T.set.res, res.el, { even: true }).el, ...dimensions.el, line(T.set.dpi, dpi.el, { even: true }).el),
+    const form = h('div', { class: 'new-form' }, section('', name, number.el), storage.el, section(T.set.perf, cpu.el, mem.el),
+      section(T.set.disp, line(T.set.res, res.el, { even: true }).el, ...dimensions.el, line(T.set.dpi, dpi.el, { even: true }).el, fps.el),
       section(T.disk.size, mode.el, autoTip.el, limit.el, encRow.el), h('p', { class: 'tip', text: T.create.tip }));
 
     const cancel = btn('btn btn-secondary', T.act.cancel, () => { if (canDrop()) dropDraft(); });
