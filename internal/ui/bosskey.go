@@ -35,6 +35,16 @@ type trayHost interface {
 type trayEvents struct {
 	hotKey                         func(id int)
 	click, doubleClick, open, exit func()
+	instances                      func() []trayInstance
+	instance                       func(index int)
+}
+
+// trayInstance is the safe, nonblocking snapshot consumed while the native menu is being built.
+type trayInstance struct {
+	Index   int
+	Title   string
+	Status  string
+	Enabled bool
 }
 
 type newTrayFunc func(tip string, ev trayEvents) (trayHost, error)
@@ -167,7 +177,8 @@ func (b *bossKeys) close() {
 // manager then runs as before (it exits with its window) and has no boss keys.
 func (s *server) startTray(newTray newTrayFunc) {
 	tip := "ModAVD 管理器 · " + s.root.Dir
-	host, err := newTray(tip, trayEvents{hotKey: s.onHotKey, click: s.onTrayOpen, doubleClick: s.onTrayDoubleClick, open: s.onTrayOpen, exit: s.onTrayExit})
+	host, err := newTray(tip, trayEvents{hotKey: s.onHotKey, click: s.onTrayOpen, doubleClick: s.onTrayDoubleClick,
+		open: s.onTrayOpen, exit: s.onTrayExit, instances: s.runningTrayInstances, instance: s.onTrayInstance})
 	if err != nil {
 		s.log.Warnf("无法显示托盘图标，老板键未启用；关闭窗口将退出管理器")
 		s.log.Infof("%s", errs.LogText(err))
@@ -177,6 +188,8 @@ func (s *server) startTray(newTray newTrayFunc) {
 	s.boss = newBossKeys(host, s.log)
 	s.trayExit = make(chan struct{})
 	s.log.Infof("管理器图标已放进托盘；关掉窗口后管理器留在托盘，老板键照常能用")
+	// Seed the menu snapshot before the first right click can race the first timer tick.
+	s.syncBossKeys()
 	go s.bossLoop()
 }
 
@@ -209,10 +222,15 @@ func (s *server) syncBossKeys() {
 	targets, err := s.poll.BossKeyTargets(ctx)
 	if err != nil {
 		if s.ctx.Err() == nil {
-			s.log.Debugf("老板键：读不了实例: %v", err)
+			s.log.Debugf("托盘：读不了运行实例列表: %v", err)
 		}
 		return
 	}
+	// Keep a compact snapshot for the Win32 popup. The native window thread only reads this cache;
+	// it never scans processes or waits for the emulator while opening the menu.
+	s.trayTargetsMu.Lock()
+	s.trayTargets = slices.Clone(targets)
+	s.trayTargetsMu.Unlock()
 	want := map[string]bool{}
 	for _, t := range targets {
 		if t.Windowed && t.BossKey != "" {
@@ -220,6 +238,73 @@ func (s *server) syncBossKeys() {
 		}
 	}
 	s.boss.sync(want)
+}
+
+func (s *server) runningTrayInstances() []trayInstance {
+	s.trayTargetsMu.RLock()
+	targets := slices.Clone(s.trayTargets)
+	s.trayTargetsMu.RUnlock()
+	out := make([]trayInstance, 0, len(targets))
+	for _, target := range targets {
+		if !target.Running {
+			continue
+		}
+		row := trayInstance{Index: target.Index, Title: target.Title, Enabled: target.CanOpenWindow}
+		switch {
+		case target.Windowed && target.WindowVisibleKnown && !target.WindowVisible:
+			row.Status = "hidden"
+		case target.Windowed:
+			row.Status = "shown"
+		case target.CanOpenWindow:
+			row.Status = "background"
+		default:
+			row.Status = "no-window"
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// onTrayInstance only admits a short job. Window attachment and foreground restoration run in the
+// job worker, so this tray callback can return and the event worker remains available to Open/Exit.
+func (s *server) onTrayInstance(index int) {
+	if index < 0 || s.ctx.Err() != nil {
+		return
+	}
+	select {
+	case <-s.trayExit:
+		return
+	default:
+	}
+	_, err := s.startJob(kindWindow, index, func(ctx context.Context, _ *job, b backend) (any, error) {
+		info, err := b.Info(ctx, index)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Running {
+			return nil, errs.Newf(errs.NotReady, "实例 %d 已不在运行", index)
+		}
+		if !info.Booted {
+			return nil, notBooted(index)
+		}
+		res, err := b.RaiseWindow(ctx, index)
+		if err != nil {
+			return nil, err
+		}
+		if res == nil || res.Windows == 0 {
+			return nil, errs.Newf(errs.NotReady, "实例 %d 的窗口未能打开", index).
+				WithAdvice("请稍后重试；如果仍然无法打开，请关机后重新开机")
+		}
+		return res, nil
+	})
+	if err != nil {
+		if errs.CodeOf(err) == errs.Busy {
+			s.log.Debugf("托盘实例 %d 的窗口操作未启动：%s", index, errs.As(err).Message)
+		} else {
+			s.log.Warnf("托盘实例 %d 的窗口操作未启动：%s", index, errs.As(err).Message)
+		}
+		s.kickBossKeys()
+	}
 }
 
 // onHotKey is a press of a registered key: the instances using it are hidden or shown, one press at a time.
@@ -238,6 +323,7 @@ func (s *server) onHotKey(id int) {
 	if _, err := s.mgr.ToggleBossKey(ctx, key); err != nil && s.ctx.Err() == nil {
 		s.log.Warnf("老板键 %s 没切换成: %s", key, errs.As(err).Message)
 	}
+	s.kickBossKeys()
 }
 
 // onTrayDoubleClick toggles this root's manager Edge windows, or opens one when none exists.
@@ -287,15 +373,18 @@ func (s *server) onTrayExit() {
 	s.log.Infof("在托盘菜单里点了退出")
 	s.jobs.mu.Lock()
 	j := s.downloadingUpdateLocked()
-	s.jobs.mu.Unlock()
 	if j == nil {
 		close(s.trayExit)
+		s.jobs.mu.Unlock()
 		return
 	}
+	s.jobs.mu.Unlock()
 	// Keep hot keys and Open manager working while the question is on screen.
 	go func() {
 		if s.cancelDownloadForExit(j, jobDrainOnCancel) {
+			s.jobs.mu.Lock()
 			close(s.trayExit)
+			s.jobs.mu.Unlock()
 		} else {
 			s.trayExitPending.Store(false)
 		}

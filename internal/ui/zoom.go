@@ -71,6 +71,7 @@ func (s *server) windowAction(w http.ResponseWriter, r *http.Request, run func(i
 		return
 	}
 	s.hub.requestRefresh() // whether it has a window may have changed
+	s.kickBossKeys()       // the tray snapshot must refresh even when no page is connected
 	writeJSON(w, http.StatusOK, struct{}{})
 }
 

@@ -108,15 +108,17 @@ type fake struct {
 	// boss keys: BossKeyTargets answers bossTargets / bossErr; ToggleBossKey and ShowHiddenWindows are recorded
 	bossTargets []emu.BossKeyTarget
 	bossErr     error
+	bossQueries atomic.Int32
 	toggles     []string
 	showHidden  int
 
 	// RaiseWindow answers windows and raiseErr
-	raised   []int
-	hidden   []int
-	detached []int // Detach, which answers raiseErr
-	windows  int
-	raiseErr error
+	raised    []int
+	raiseGate chan struct{} // RaiseWindow waits here when set (without holding the fake lock)
+	hidden    []int
+	detached  []int // Detach, which answers raiseErr
+	windows   int
+	raiseErr  error
 
 	listCalls atomic.Int32
 	checks    atomic.Int32
@@ -392,6 +394,7 @@ func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (
 }
 
 func (b fakeBackend) BossKeyTargets(ctx context.Context) ([]emu.BossKeyTarget, error) {
+	b.f.bossQueries.Add(1)
 	b.f.mu.Lock()
 	defer b.f.mu.Unlock()
 	return slices.Clone(b.f.bossTargets), b.f.bossErr
@@ -406,11 +409,19 @@ func (b fakeBackend) ToggleBossKey(ctx context.Context, key string) (*emu.BossKe
 
 func (b fakeBackend) ArrangeWindows(context.Context) (int, error) { return 2, nil }
 
-func (b fakeBackend) RaiseWindow(_ context.Context, i int) (*emu.WindowResult, error) {
+func (b fakeBackend) RaiseWindow(ctx context.Context, i int) (*emu.WindowResult, error) {
 	b.f.mu.Lock()
-	defer b.f.mu.Unlock()
 	b.f.raised = append(b.f.raised, i)
-	return &emu.WindowResult{Index: i, Visible: true, Windows: b.f.windows}, b.f.raiseErr
+	gate, err, windows := b.f.raiseGate, b.f.raiseErr, b.f.windows
+	b.f.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, canceledErr(ctx)
+		}
+	}
+	return &emu.WindowResult{Index: i, Visible: true, Windows: windows}, err
 }
 
 func (b fakeBackend) SetWindowVisible(_ context.Context, i int, visible bool) (*emu.WindowResult, error) {

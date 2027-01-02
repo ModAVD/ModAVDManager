@@ -306,12 +306,22 @@ func removesInstance(kind string) bool {
 
 // admissionError is called with jobs.mu held, for both preflight and admission.
 func (s *server) admissionError(kind string, i int) error {
+	if kind == kindWindow && s.tray != nil {
+		select {
+		case <-s.trayExit:
+			return errs.New(errs.Busy, "管理器正在退出，不能再打开实例窗口")
+		default:
+		}
+	}
 	if err := s.updateAdmissionError(i); err != nil {
 		return err
 	}
 	for a := range s.jobs.actions {
 		if removesInstance(a.kind) && a.index == i {
 			return errs.Newf(errs.Busy, "实例 %d 正在%s，等它做完再试", i, kindLabel(a.kind))
+		}
+		if a.kind == kindWindow && a.index == i {
+			return errs.Newf(errs.Busy, "实例 %d 正在打开窗口，等它做完再试", i)
 		}
 	}
 	for _, o := range s.jobs.list {
@@ -351,7 +361,7 @@ func (s *server) beginInstanceAction(kind string, i int) (func(), error) {
 	s.jobs.mu.Lock()
 	defer s.jobs.mu.Unlock()
 	err := s.updateAdmissionError(i)
-	if removesInstance(kind) {
+	if kind == kindWindow || removesInstance(kind) {
 		err = s.admissionError(kind, i)
 	}
 	if err != nil {
@@ -581,6 +591,9 @@ func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 	if j.createBatch == nil {
 		s.publishJob(view, true)
 	}
+	// The tray's snapshot is independent of connected pages and boss-key settings.
+	// Refresh after lifecycle/window jobs so an immediately reopened popup is current.
+	s.kickBossKeys()
 }
 
 // publishJob sends the job event; refresh also asks for a fresh instance list (a job step changes instance state).

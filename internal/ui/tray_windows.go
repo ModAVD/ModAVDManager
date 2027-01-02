@@ -8,7 +8,18 @@ import (
 // realNewTray is the manager's win.Tray.
 func realNewTray(tip string, ev trayEvents) (trayHost, error) {
 	t, err := win.StartTray(win.TrayOptions{Tip: tip, Events: win.TrayEvents{HotKey: ev.hotKey, Click: ev.click,
-		DoubleClick: ev.doubleClick, Open: ev.open, Exit: ev.exit}})
+		DoubleClick: ev.doubleClick, Open: ev.open, Exit: ev.exit,
+		Instance: ev.instance}, Instances: func() []win.TrayInstance {
+		if ev.instances == nil {
+			return nil
+		}
+		rows := ev.instances()
+		out := make([]win.TrayInstance, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, win.TrayInstance{Index: row.Index, Title: row.Title, Status: row.Status, Enabled: row.Enabled})
+		}
+		return out
+	}})
 	if err != nil {
 		return nil, err
 	}
