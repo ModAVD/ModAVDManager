@@ -30,7 +30,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextInstaller: "stock", NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", Resolution: "auto", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextInstaller: "stock", NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextVRAMGuard: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", Resolution: "auto", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -233,7 +233,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextInstaller: "stock", NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", Resolution: "auto", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextInstaller: "stock", NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextVRAMGuard: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", Resolution: "auto", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -450,6 +450,7 @@ func TestSummary(t *testing.T) {
 		"emulator.next_gpu_low_latency = auto（开）",
 		"emulator.next_window_gpu = auto（开）",
 		"emulator.next_texture_compression = auto（开）",
+		"emulator.next_vram_guard = auto（开）",
 		"emulator.next_render_mode = auto（跟随 config.ini 的 hw.gpu.mode，新建的实例是 hardware）",
 		"emulator.next_graphics_backend = auto（config.ini 里有旧版保存的选择就沿用，没有就是 Vulkan）",
 		"emulator.next_dns = auto（开机前检查，优先用电脑自带的 DNS）",

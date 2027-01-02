@@ -70,6 +70,7 @@ const (
 	KeyNextGPULowLat     = "emulator.next_gpu_low_latency"
 	KeyNextWindowGPU     = "emulator.next_window_gpu"
 	KeyNextTexCompress   = "emulator.next_texture_compression"
+	KeyNextVRAMGuard     = "emulator.next_vram_guard"
 	KeyNextRenderMode    = "emulator.next_render_mode"
 	KeyNextGraphics      = "emulator.next_graphics_backend"
 	KeyNextDNS           = "emulator.next_dns"
@@ -196,8 +197,8 @@ type Settings struct {
 	// NextGPUCheck keeps the new engine's own check of the graphics card and driver before a start: on | off
 	NextGPUCheck string
 	// on | off, passed to the engine or its window (nextEnv)
-	NextCPUXSave, NextCPUInvariantTSC, NextGPULowLatency, NextWindowGPU, NextTextureCompression string
-	NextAppRoot                                                                                 bool
+	NextCPUXSave, NextCPUInvariantTSC, NextGPULowLatency, NextWindowGPU, NextTextureCompression, NextVRAMGuard string
+	NextAppRoot                                                                                                bool
 	// NextRenderMode: auto (config.ini's hw.gpu.mode) | hardware | software (avd.Instance.GPUMode)
 	NextRenderMode string
 	// NextGraphicsBackend: vulkan | opengl (avd.Instance.GraphicsChoice)
@@ -495,6 +496,12 @@ var options = []option{
 		zh:    "让显卡用压缩格式存放游戏的 ASTC 贴图，贴图多的游戏少占很多显存。显卡不支持时自动不用。贴图颜色或细节不对时，改成 off 对比；显存小的电脑关掉后，游戏可能闪退。下次开机生效。",
 		en:    "Keeps the ASTC textures of games in a compressed format on the graphics card, so games with many textures take much less graphics memory. Not used when the card does not support it. If colours or details of textures look wrong, set off to compare; with little graphics memory, games may then crash. Takes effect at the next start.",
 		field: func(s *Settings) any { return &s.NextTextureCompression },
+	},
+	{
+		key: KeyNextVRAMGuard, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "显存紧张时，给模拟器窗口和引擎留出显存。更新后游戏闪退或加载不了场景时，可改成 off 对比。关掉后，显卡驱动可能分配显存失败。修改后重启实例生效。",
+		en:    "Reserves graphics memory for the emulator window and engine when memory runs low. If a game crashes or fails to load a scene after an update, try off. The graphics driver may then fail to allocate memory. Restart the instance to apply the change.",
+		field: func(s *Settings) any { return &s.NextVRAMGuard },
 	},
 	{
 		key: KeyNextRenderMode, values: []string{AutoValue, engine.RenderHardware, engine.RenderSoftware}, auto: AutoValue,
@@ -1381,7 +1388,7 @@ func inTemplate(o option, k engine.Kind) bool {
 	switch o.key {
 	case KeyNextLinkerAlias:
 		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
-	case KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU, KeyNextTexCompress, KeyNextDNS, KeyNextControl:
+	case KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU, KeyNextTexCompress, KeyNextVRAMGuard, KeyNextDNS, KeyNextControl:
 		return k == engine.Next && k.Runtime().Process == engine.WindowsNextProcess
 	case KeyNextGraphics:
 		return k == engine.Next && engine.GraphicsBackends(k.Runtime().Process) != nil
