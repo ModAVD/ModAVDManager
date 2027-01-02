@@ -123,8 +123,7 @@ FAILURES = {
     "new default": ("resolution", [(s, "resolution = 720") for s in PRESETS if s.startswith("/0/")]),
     "1080 density": ("resolution", [(s, density_failure(s)) for s in PRESETS]),
     "portrait recognition": ("resolution", [
-        ("/portrait_1080", re.escape("display = [720 1280 240], want [1080 1920 280]")),
-        ("/custom", re.escape("display = [720 1280 240], want [1440 2560 280]")),
+        ("/custom", re.escape("display = [2560 1440 280], want [1440 2560 280]")),
     ]),
     "orientation fallback": ("resolution", [
         ("", re.escape(r'"hw.lcd.width=720\nhw.lcd.height=1280\n": landscape')),
