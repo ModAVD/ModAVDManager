@@ -1,7 +1,7 @@
 {
   "请同时指定分辨率的宽度和高度": "Supply both the display width and height.",
   "分辨率预设和自定义宽高只能选一种": "Choose either a resolution preset or custom dimensions.",
-  "宽高须为 160 到 4096 的偶数，宽度不能小于高度。竖屏请修改方向": "Use even dimensions from 160 to 4096 with width at least height. Use orientation for portrait.",
+  "宽高须为 160 到 4096 的偶数": "Use even dimensions from 160 to 4096.",
   "实例 %d 的默认目录中有外部实例归属标记，无法删除": "The default folder for instance %d has an external ownership marker and cannot be deleted",
   "实例文件夹不存在，无法保存设置": "The instance folder does not exist, so the settings could not be saved.",
   "无法保存新的实例设置": "Cannot save the new instance settings.",

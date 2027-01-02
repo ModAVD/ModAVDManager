@@ -103,7 +103,7 @@ func resolutionProp(desc string) prop {
 
 func edgeProp(name string) prop {
 	return prop{name, false, map[string]any{"type": "integer", "minimum": avd.MinDisplayEdge, "maximum": avd.MaxDisplayEdge, "multipleOf": 2,
-		"description": "Custom canvas in pixels. Supply both width and height instead of resolution. Width must be at least height. Use orientation for portrait."}}
+		"description": "Custom canvas in pixels. Supply both width and height instead of resolution. A height above the width is portrait."}}
 }
 
 func dpiProp(desc string) prop {
@@ -289,7 +289,7 @@ func toolDefs(caps toolCaps) []*toolDef {
 				resolutionProp("Display preset: 1080 = 1920×1080 / DPI 280 (default), 720 = 1280×720 / DPI 240."),
 				edgeProp("width"), edgeProp("height"),
 				dpiProp("Display density; 0 (default) = the resolution's own (720p 240, 1080p 280)."),
-				orientationProp("landscape (default) or portrait. Automation such as MAA needs landscape."),
+				orientationProp("landscape (default) or portrait: swaps width and height. A custom size needs no orientation."),
 			},
 			func(ctx context.Context, b backend, a args, progress func(emu.Progress)) (any, error) {
 				var req emu.CreateRequest
@@ -368,7 +368,7 @@ func toolDefs(caps toolCaps) []*toolDef {
 				resolutionProp("Display preset: 1080 = 1920×1080 / DPI 280, 720 = 1280×720 / DPI 240. Preserves orientation and DPI; next boot."),
 				edgeProp("width"), edgeProp("height"),
 				dpiProp("New display density; 0 = the resolution's own again (720p 240, 1080p 280). Next boot."),
-				orientationProp("New orientation: landscape or portrait. Automation such as MAA needs landscape. Next boot."),
+				orientationProp("landscape or portrait: swaps width and height. A custom size needs no orientation. Next boot."),
 				{"data_partition_gb", false, map[string]any{"type": "integer", "minimum": avd.MinDataPartitionGB,
 					"maximum": avd.MaxDataPartitionGB, "description": "New data partition size in GB; can only be " +
 						"raised, and the data disk then keeps this size (manual). Game data is kept: the emulator grows the " +

@@ -1,7 +1,7 @@
 {
   "宽度": "Width",
   "高度": "Height",
-  "宽高须为 160 到 4096 的偶数，宽度不能小于高度": "Use even numbers from 160 to 4096. Width must be at least height.",
+  "宽高须为 160 到 4096 的偶数": "Use even numbers from 160 to 4096.",
   "宽 × 高": "Width × height",
   "此安装需要手动更新": "Update this installation yourself",
   "更新通道": "Update channel",
@@ -267,7 +267,6 @@
   "请检查磁盘并将实例文件夹恢复到原位置": "Check the drive and restore the instance folder to its original location",
   "新建实例": "Create instance",
   "新建第一台实例": "Create the first instance",
-  "方向": "Orientation",
   "显示": "Display",
   "暂无消息": "No messages yet",
   "更新": "Update",

@@ -28,11 +28,11 @@ CASES = [
     ("portrait canvas", "internal/avd/avd.go", "avd", "TestResolutionCreateSwitchAndReboot",
      "if h > w {", "if false && h > w {", "func displayChanges("),
     ("update persistence", "internal/avd/avd.go", "avd", "TestResolutionCreateSwitchAndReboot",
-     "changes = append(changes, displayChanges(in.Config, res, orientation, dpi, opt.Size)...)", "_, _, _ = res, orientation, dpi"),
+     "changes = append(changes, display...)", "_ = display"),
     ("pre-boot preset", "internal/avd/avd.go", "avd", "TestResolutionCreateSwitchAndReboot",
      "displayChanges(cfg, resolutionFor(cfg), \"\", dpi, nil)", "displayChanges(cfg, 720, \"\", dpi, nil)"),
     ("pre-boot dpi", "internal/avd/avd.go", "avd", "TestDPIAndOrientation",
-     "changes := DisplayChanges(cfg, dpi)", "changes := DisplayChanges(cfg, 0)"),
+     "bootDisplay(kind, cfg, pinnedSize(dir), DPIMeta(meta))", "bootDisplay(kind, cfg, pinnedSize(dir), 0)"),
     ("orientation key", "internal/avd/avd.go", "avd", "TestDPIAndOrientation",
      '{"hw.initialOrientation", orientation}', '{"hw.omittedOrientation", orientation}'),
     ("CLI create wiring", "internal/cli/commands.go", "cli", "TestBuildCreateRequest",
@@ -123,8 +123,7 @@ FAILURES = {
     "new default": ("resolution", [(s, "resolution = 720") for s in PRESETS if s.startswith("/0/")]),
     "1080 density": ("resolution", [(s, density_failure(s)) for s in PRESETS]),
     "portrait recognition": ("resolution", [
-        ("/portrait_1080", re.escape("display = [720 1280 240], want [1080 1920 280]")),
-        ("/custom", re.escape("display = [720 1280 240], want [1440 2560 280]")),
+        ("/custom", re.escape("display = [2560 1440 280], want [1440 2560 280]")),
     ]),
     "orientation fallback": ("resolution", [
         ("", re.escape(r'"hw.lcd.width=720\nhw.lcd.height=1280\n": landscape')),

@@ -78,7 +78,7 @@ modavd create --resume N
 | `--data-encryption` | Windows 新引擎 Google Play 实例默认不加密 `/data`（`none`）；新建时可指定 `encrypted`。其他平台请省略。 |
 | `--resolution 1080\|720\|WxH` | 默认 `1080`（1920×1080）。可选 `720`（1280×720）或[自定义宽高](instances.md)，如 `1600x900`。 |
 | `--dpi auto\|N` | `auto`（默认跟随分辨率）或 `160 / 240 / 280 / 320 / 400 / 480`。 |
-| `--orientation` | `landscape`（默认）或 `portrait`。 |
+| `--orientation` | `landscape`（默认）或 `portrait`，等于把宽高对调。写了竖的宽高（如 `720x1280`）就不用再写。 |
 | `--language` / `--timezone` | 仅 Windows，首次开机设置一次，见[语言和时区](instances.md#语言和时区windows)。 |
 | `--engine` | 新建仅支持 `next`（默认，Android 17 Google Play）。Windows 已有的经典实例仍可使用，macOS 和 Linux 只支持 Next。 |
 | `--no-bridge` | 仅 Windows 为旧脚本保留，对新建的 Next 实例无效。 |

@@ -665,7 +665,6 @@ func listInstances(r *root.Root, only *int) ([]*Instance, error) {
 		if err != nil {
 			cfg = NewIni() // read_ini: unreadable = {}
 		}
-		showPinnedSize(cfg, dir)
 		name := root.AvdName(i)
 		title := cfg.Value("avd.ini.displayname")
 		if title == "" {
@@ -673,6 +672,9 @@ func listInstances(r *root.Root, only *int) ([]*Instance, error) {
 		}
 		meta := instancesMeta.Get(strconv.Itoa(i)).Obj()
 		eng, _ := engine.Of(meta)
+		if cfg.Len() > 0 {
+			showBootDisplay(cfg, dir, eng)
+		}
 		var nextBridge string
 		if eng == engine.Next && metaErr == nil {
 			nextBridge, _ = meta.Get(NextBridgeKey).Str()
@@ -992,7 +994,7 @@ func ValidateResolution(resolution *int) (int, error) {
 	return value, nil
 }
 
-// DisplaySize is the unrotated canvas. Portrait is an independent setting.
+// DisplaySize is a display in pixels. Its shape is the direction (canvas.go).
 type DisplaySize struct {
 	Width  int `json:"width"`
 	Height int `json:"height"`
@@ -1005,9 +1007,9 @@ const (
 
 func (s DisplaySize) Valid() bool { return instsettings.ValidResolution(s.Width, s.Height) }
 
-// Preset preserves the numeric API. Zero denotes a custom size, never a request for a preset.
+// Preset preserves the numeric API, in either direction. Zero denotes a custom size, never a request for a preset.
 func (s DisplaySize) Preset() int {
-	switch s {
+	switch s.wide() {
 	case DisplaySize{1920, 1080}:
 		return 1080
 	case DisplaySize{1280, 720}:
@@ -1042,7 +1044,7 @@ func ValidateDisplay(preset *int, size *DisplaySize) (int, error) {
 		return 0, errs.New(errs.InvalidArgument, "分辨率预设和自定义宽高只能选一种")
 	}
 	if !size.Valid() {
-		return 0, errs.New(errs.InvalidArgument, "宽高须为 160 到 4096 的偶数，宽度不能小于高度。竖屏请修改方向")
+		return 0, errs.New(errs.InvalidArgument, "宽高须为 160 到 4096 的偶数")
 	}
 	return 0, nil
 }
@@ -1234,11 +1236,14 @@ func configForNewInstance(i int, spec engine.Spec, opt *CreateOptions, saved boo
 	if err := ValidateDPI(opt.DPI); err != nil {
 		return nil, err
 	}
-	orientation, err := ValidateOrientation(opt.Orientation)
-	if err != nil {
+	size, orientation := splitSize(opt.Size, opt.Orientation)
+	if orientation, err = ValidateOrientation(orientation); err != nil {
 		return nil, err
 	}
-	display := displayChanges(nil, resolution, orientation, opt.DPI, opt.Size)
+	display := displayChanges(nil, resolution, orientation, opt.DPI, size)
+	if UprightCanvas(spec.Kind) {
+		display = stand(display, orientation)
+	}
 	if err := validateTitle(opt.Title); err != nil {
 		return nil, err
 	}
@@ -1884,9 +1889,6 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		settings = append(settings, [2]string{instsettings.KeyNextGraphics, *opt.GraphicsBackend})
 		moved = append(moved, graphicsBackendKey)
 	}
-	if value, write := ResolutionSetting(in.Dir, opt.Resolution, opt.Size); write {
-		settings = append(settings, [2]string{instsettings.KeyResolution, value})
-	}
 	if opt.DeviceProfile != nil {
 		changes = append(changes, [2]string{deviceProfileKey, *opt.DeviceProfile})
 	}
@@ -1912,7 +1914,27 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		if opt.DPI != nil {
 			dpi = *opt.DPI
 		}
-		changes = append(changes, displayChanges(in.Config, res, orientation, dpi, opt.Size)...)
+		size, direction := splitSize(opt.Size, orientation)
+		display := displayChanges(in.Config, res, direction, dpi, size)
+		if direction == "" {
+			direction = in.Orientation()
+		}
+		if UprightCanvas(in.Engine) {
+			display = stand(display, direction)
+		}
+		changes = append(changes, display...)
+		if size != nil {
+			stored := storedSize(in.Engine, *size, direction)
+			size = &stored
+		}
+		if value, write := ResolutionSetting(in.Dir, opt.Resolution, size); write {
+			settings = append(settings, [2]string{instsettings.KeyResolution, value})
+		} else if pinned := pinnedSize(in.Dir); pinned != nil {
+			// its shape would turn the instance back at the next boot
+			if s := storedSize(in.Engine, *pinned, direction); s != *pinned {
+				settings = append(settings, [2]string{instsettings.KeyResolution, s.String()})
+			}
+		}
 	}
 	if opt.DataPartitionGB != nil || opt.DataDiskAuto {
 		changes = append(changes, [2]string{"disk.dataPartition.size", strconv.Itoa(data) + "G"})
@@ -2263,10 +2285,13 @@ func ApplyDisplay(r *root.Root, i int) (bool, error) {
 	if err != nil || cfg.Len() == 0 {
 		return false, configUnreadable(i, err)
 	}
-	dpi := DPIMeta(r.InstanceMeta(i))
-	changes := DisplayChanges(cfg, dpi)
-	if size := pinnedSize(filepath.Dir(path)); size != nil {
-		changes = displayChanges(cfg, size.Preset(), "", dpi, size)
+	meta, dir := r.InstanceMeta(i), filepath.Dir(path)
+	kind, _ := engine.Of(meta)
+	changes, rewrite := bootDisplay(kind, cfg, pinnedSize(dir), DPIMeta(meta))
+	if rewrite != nil { // first, or its old shape would win once config.ini agrees with itself
+		if err := instsettings.Save(dir, kind, [][2]string{{instsettings.KeyResolution, rewrite.String()}}); err != nil {
+			return false, err
+		}
 	}
 	same := true
 	for _, kv := range changes {

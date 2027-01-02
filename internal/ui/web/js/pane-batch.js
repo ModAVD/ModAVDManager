@@ -8,8 +8,11 @@ import { desk, sizeOf } from './desk.js';
 import { SIZES } from './grid.js';
 import { resizeCards } from './arrange.js';
 import { section, line, toggle, radios, choice, tip } from './pane-parts.js';
-import { groupsOf, densities, RESOLUTIONS, DIRECTIONS } from './levels.js';
+import { groupsOf, densities, screens, screenOf, screenParts } from './levels.js';
 import { picks, pickedNow, settable, fits, common, changedKeys, lostKeys, isTouched, setAll, undo, forgetAll, plan, saveAll, isSavingAll } from './batch.js';
+
+// the list of the sizes says the direction too
+const keysOf = (key) => (key === 'resolution' ? ['resolution', 'orientation'] : [key]);
 
 export const batch = {
   title: T.page.batch,
@@ -28,7 +31,7 @@ export const batch = {
     const rows = [];
     const marks = (key, name, inList) => {
       const mixed = h('em', { class: 'mixed', text: T.batch.mixed, hidden: true });
-      const back = ibtn('undo', T.batch.undo(name), () => { undo(key); row.focus(); }, 'icon-btn sm undo');
+      const back = ibtn('undo', T.batch.undo(name), () => { for (const k of keysOf(key)) undo(k); row.focus(); }, 'icon-btn sm undo');
       const row = { key, name, inList, mixed, back };
       rows.push(row);
       return row;
@@ -43,10 +46,20 @@ export const batch = {
       return row.el;
     };
     const list = (key, name) => { const part = choice(name, (v) => setAll(key, Number(v))); return setting(key, name, part, (insts, v, none) => part.set(groupsOf(insts, key, v), v, none)); };
-    const few = (key, name, options, of = String) => { const part = radios(name, options, (v) => setAll(key, of(v))); return setting(key, name, part, (_, v) => part.set(v === undefined ? '' : String(v))); };
     const flag = (key, name, more) => { const part = toggle(name, (on) => setAll(key, on)); return setting(key, name, part, (_, v) => part.set(v === undefined ? 'mixed' : v), { even: false, ...more }); };
 
     const dpi = choice(T.set.dpi, (v) => setAll('dpi', Number(v)));
+    const screen = choice(T.set.res, (v) => {
+      const s = screenParts(v);
+      setAll('orientation', s.orientation);
+      // only another resolution brings its usual density
+      if (s.resolution !== common(settable(), 'resolution')) setAll('resolution', s.resolution);
+    });
+    const showScreen = (insts, v, none) => {
+      const turn = common(insts, 'orientation');
+      const mixed = v === undefined || (v !== 0 && turn === undefined);
+      screen.set(screens(false), mixed || v === 0 ? null : screenOf(v, turn), mixed ? none : T.set.custom);
+    };
     const smart = flag('smart_memory_optimization', T.set.smart, { note: T.set.smartNote });
     const smartNote = smart.querySelector('small');
     const resTip = tip();
@@ -59,7 +72,7 @@ export const batch = {
     const run = section(T.set.run, keep);
     const form = h('div', { class: 'new-form' },
       section(T.set.perf, list('memory_mb', T.set.mem), list('cpu', T.set.cpu), list('fps', T.set.fps), smart),
-      section(T.set.disp, few('resolution', T.set.res, RESOLUTIONS, Number), setting('dpi', T.set.dpi, dpi, (_, v, none) => dpi.set(densities(v), v, none)), few('orientation', T.set.dir, DIRECTIONS), resTip.el),
+      section(T.set.disp, setting('resolution', T.set.res, screen, showScreen), setting('dpi', T.set.dpi, dpi, (_, v, none) => dpi.set(densities(v), v, none)), resTip.el),
       snd, run);
 
     const said = h('b');
@@ -97,14 +110,14 @@ export const batch = {
             const v = again ? undefined : common(insts, row.key);
             row.set(some, v, again ? T.batch.lost : T.batch.mixed);
             row.el.classList.toggle('is-lost', again);
-            const mine = changed.includes(row.key);
+            const mine = keysOf(row.key).some((k) => changed.includes(k));
             row.mixed.hidden = v !== undefined || row.inList;
-            row.back.hidden = !(mine && isTouched(row.key));
+            row.back.hidden = !(mine && keysOf(row.key).some(isTouched));
             row.el.classList.toggle('is-changed', mine);
           }
           run.hidden = keep.hidden;
           setText(smartNote, insts.some((x) => x.engine !== 'next') ? T.batch.notOld : T.set.smartNote);
-          resTip.set(changed.includes('resolution') ? T.set.resTip : '');
+          resTip.set(keysOf('resolution').some((k) => changed.includes(k)) ? T.set.resTip : '');
         }
 
         const had = !changed.length && foot.contains(document.activeElement);

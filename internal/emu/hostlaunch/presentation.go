@@ -1,6 +1,7 @@
 package hostlaunch
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,6 +12,8 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/instsettings"
+	"modavd/internal/jsonord"
+	"modavd/internal/keymap"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 )
@@ -26,6 +29,12 @@ type Presentation struct {
 // locks are held. Display errors are fatal; FPS/audio writes are best effort as before.
 func ApplyPresentation(r *root.Root, inst *avd.Instance, settings instsettings.Settings, k engine.Kind, window bool, log *logx.Logger, pictures func() (string, string)) (Presentation, error) {
 	i := inst.Index
+	// Before config.ini has the new canvas: an interrupted start must not lose it.
+	if avd.NeedsRotationReset(r, i) && !avd.RotationResetPending(r, i) {
+		if err := r.UpdateInstanceMeta(i, map[string]*jsonord.Value{avd.RotationResetKey: jsonord.NewBool(true)}); err != nil {
+			return Presentation{}, err
+		}
+	}
 	wrote, err := avd.ApplyDisplay(r, i)
 	if err != nil {
 		var e *errs.Error
@@ -38,6 +47,16 @@ func ApplyPresentation(r *root.Root, inst *avd.Instance, settings instsettings.S
 		// Display normalizes the config read before the write the same way ApplyDisplay did
 		w, h, dpi := inst.Display(avd.DPIMeta(r.InstanceMeta(i)))
 		log.Infof("实例 %d 显示设为 %d×%d、DPI %d、不显示导航栏（已写入 config.ini）", i, w, h, dpi)
+	}
+	if avd.UprightCanvas(k) {
+		// A failure leaves key mappings that do not match the screen; the next boot tries again.
+		if in, err := avd.Get(r, i); err != nil {
+			log.Warnf("实例 %d 的按键方案没能按画面方向调整，下次开机再试: %v", i, err)
+		} else if turned, err := keymap.TurnCanvas(context.Background(), r, i, in.Orientation() == avd.OrientationPortrait); err != nil {
+			log.Warnf("实例 %d 的按键方案没能按画面方向调整，下次开机再试: %v", i, err)
+		} else if turned {
+			log.Infof("实例 %d 的按键方案和录制已按新的画面方向调整", i)
+		}
 	}
 	if k == engine.Classic {
 		// ModAVD/ModAVD#286: a frame rate from before the three steps (36, 45 ...) is taken to its step now. A failure

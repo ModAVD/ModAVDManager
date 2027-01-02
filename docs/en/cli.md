@@ -78,7 +78,7 @@ modavd create --resume N
 | `--data-encryption` | Windows Next Play instances default to unencrypted `/data` (`none`). Use `encrypted` at creation to opt in to encryption. Omit on other platforms. |
 | `--resolution 1080\|720\|WxH` | Defaults to `1080` (1920×1080). Choose `720` (1280×720) or a [custom size](instances.md) such as `1600x900`. |
 | `--dpi auto\|N` | `auto` (follows resolution) or `160 / 240 / 280 / 320 / 400 / 480`. |
-| `--orientation` | `landscape` (default) or `portrait`. |
+| `--orientation` | `landscape` (default) or `portrait`, which swaps width and height. Not needed with a tall size such as `720x1280`. |
 | `--language` / `--timezone` | Windows only; applied once at first boot. See [Language and time zone](instances.md#language-and-time-zone-windows). |
 | `--engine` | New instances use `next` only (default, Android 17 Google Play). Windows still runs existing Classic instances. macOS and Linux support Next only. |
 | `--no-bridge` | Accepted for old Windows scripts only. Has no effect when creating a Next instance. |

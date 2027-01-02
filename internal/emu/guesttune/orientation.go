@@ -11,6 +11,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/emu/contract"
 	"modavd/internal/errs"
+	"modavd/internal/jsonord"
 )
 
 // A portrait instance lets apps request landscape; a landscape instance keeps
@@ -53,6 +54,11 @@ func (m Service) SetupOrientation(ctx context.Context, inst *avd.Instance, orien
 			m.Log.Infof("%s", errs.LogText(err))
 		}
 		return err
+	}
+	if avd.RotationResetPending(m.Root, i) {
+		if err := m.resetKeptRotation(ctx, i, rot); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
 	rotation := m.Shell(ctx, i, "dumpsys window displays | grep -m1 -oE mDisplayRotation=ROTATION_[0-9]+", 0)
 	text := "横屏"
@@ -98,6 +104,31 @@ func (m Service) ApplyUserRotation(ctx context.Context, i int, orientation strin
 			WithOutput(fmt.Sprintf("%s (exit %d): %s", cmd, res.Code, contract.Tail(res.Out, 200))).WithAdvice("重新启动实例后再试")
 	}
 	return fixed, nil
+}
+
+// resetKeptRotation makes Android forget the rotation of a canvas that had the other shape. Such a boot starts turned
+// by the rotation in the data, and a home screen that asks for NOSENSOR makes the window manager keep that one and put
+// it back when another app comes to the front (DisplayRotationReversionController), over the lock just set and into
+// the data again. Only leaving the home screen uses it up: open Settings, lock the rotation once more, and go back,
+// which keeps the right one. A failure leaves the key for the next boot.
+func (m Service) resetKeptRotation(ctx context.Context, i, rot int) error {
+	cmd := fmt.Sprintf(`am start -W --activity-no-animation -f 0x10800000 -a android.settings.SETTINGS >/dev/null 2>&1 || exit 1
+sleep 0.3
+wm user-rotation lock %[1]d || exit 1
+n=0; until [ "$(dumpsys window displays 2>/dev/null | grep -m1 -oE 'mDisplayRotation=ROTATION_[0-9]+')" = 'mDisplayRotation=ROTATION_%[2]d' ]; do n=$((n+1)); [ $n -lt 15 ] || break; sleep 0.2; done
+input keyevent HOME
+sleep 0.5
+am force-stop com.android.settings
+[ $n -lt 15 ] && [ "$(wm user-rotation)" = 'lock %[1]d' ]`, rot, rot*90)
+	if res := m.Shell(ctx, i, cmd, 20*time.Second); res.Code != 0 {
+		return errs.Newf(errs.NotReady, "实例 %d 换成新的画面方向后，安卓还记着原来的旋转角度，下次开机再清一次", i).
+			WithOutput(fmt.Sprintf("exit %d: %s", res.Code, contract.Tail(res.Out, 200)))
+	}
+	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error { meta.Delete(avd.RotationResetKey); return nil }); err != nil {
+		return err
+	}
+	m.Log.Infof("实例 %d 已清掉安卓记着的旧旋转角度", i)
+	return nil
 }
 
 // hardware-qemu.ini describes the running canvas. Its initial orientation is the

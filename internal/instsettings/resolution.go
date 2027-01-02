@@ -12,9 +12,9 @@ const (
 	MaxDisplayEdge = 4096
 )
 
-// ValidResolution: the unrotated canvas, both edges even and in range. Portrait is a setting of its own.
+// ValidResolution: both edges even and in range. A height above the width is a portrait instance.
 func ValidResolution(width, height int) bool {
-	return width >= height && height >= MinDisplayEdge && width <= MaxDisplayEdge && width%2 == 0 && height%2 == 0
+	return min(width, height) >= MinDisplayEdge && max(width, height) <= MaxDisplayEdge && width%2 == 0 && height%2 == 0
 }
 
 // ParseResolution reads "1600x900" (any case, spaces around); ok is false for anything else, auto and a size
