@@ -1684,6 +1684,16 @@ test('a custom size leaves no direction of a preset behind that a later save wou
   assert.deepEqual(patches(), [[0, { width: 1600, height: 900, dpi: 0 }], [0, { sound: 'always' }]]);
 });
 
+test('turning the same resolution keeps a DPI chosen before it', async () => {
+  await show(preset(720, 240));
+  openPane({ id: 0 });
+  await pick(T.set.res, 1080);
+  await pick(T.set.dpi, 320);
+  await pick(T.set.res, '1080t');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { resolution: 1080, dpi: 320, orientation: 'portrait' }]]);
+});
+
 test('looking at a portrait preset and going back to the saved custom size changes nothing', async () => {
   await openCustomDisplay();
   await pick(T.set.res, '720t');

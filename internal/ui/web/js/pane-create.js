@@ -40,7 +40,7 @@ export const create = {
       const part = choice(text, (value) => setDraft(key, Number(value)));
       return { key, part, el: line(text, part.el, { even: true }).el };
     });
-    const res = choice(T.set.res, (value) => { const s = screenParts(value); setDraft('orientation', s.orientation); setDraft('resolution', s.resolution); });
+    const res = choice(T.set.res, (value) => { const s = screenParts(value); setDraft('orientation', s.orientation); if (s.resolution !== draft().resolution) setDraft('resolution', s.resolution); }); // only another resolution brings its usual density
     const dimensions = displayDimensions(setDraft);
     const dpi = choice(T.set.dpi, (value) => setDraft('dpi', Number(value)));
 

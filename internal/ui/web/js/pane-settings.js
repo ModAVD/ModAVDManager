@@ -80,7 +80,8 @@ export const settings = {
     const screen = choice(T.set.res, (value) => {
       const s = screenParts(value);
       if (s.resolution) change(ctx.inst(), 'orientation', s.orientation); // a custom size starts as the screen it replaces
-      change(ctx.inst(), 'resolution', s.resolution);
+      // only another resolution brings its usual density
+      if (s.resolution !== valueOf(ctx.inst(), 'resolution')) change(ctx.inst(), 'resolution', s.resolution);
     });
     const disp = section(T.set.disp, setting('resolution', T.set.res, screen, (inst, value) => screen.set(screens(true), screenOf(value, valueOf(inst, 'orientation')))), ...dimensions.el,
       setting('dpi', T.set.dpi, dpi, (inst, value) => dpi.set(densities(value, inst), value)), resTip.el);

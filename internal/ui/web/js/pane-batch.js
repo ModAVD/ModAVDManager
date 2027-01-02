@@ -49,7 +49,12 @@ export const batch = {
     const flag = (key, name, more) => { const part = toggle(name, (on) => setAll(key, on)); return setting(key, name, part, (_, v) => part.set(v === undefined ? 'mixed' : v), { even: false, ...more }); };
 
     const dpi = choice(T.set.dpi, (v) => setAll('dpi', Number(v)));
-    const screen = choice(T.set.res, (v) => { const s = screenParts(v); setAll('orientation', s.orientation); setAll('resolution', s.resolution); });
+    const screen = choice(T.set.res, (v) => {
+      const s = screenParts(v);
+      setAll('orientation', s.orientation);
+      // only another resolution brings its usual density
+      if (s.resolution !== common(settable(), 'resolution')) setAll('resolution', s.resolution);
+    });
     const showScreen = (insts, v, none) => {
       const turn = common(insts, 'orientation');
       const mixed = v === undefined || (v !== 0 && turn === undefined);

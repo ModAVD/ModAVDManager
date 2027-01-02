@@ -807,6 +807,21 @@ test('in English, 批量设置 reads right with a count of one', () => {
   for (const key of ['将重启 {n} 台实例', '处理器 {n} 核', '已修改 {n} 台，其中 {on} 台重启后生效']) assert.doesNotMatch(en[key].replace(/\{\w+\}/g, '1'), /\b1 (\w+s\b|of them take\b)/, key);
 });
 
+test('turning the same resolution keeps a DPI chosen before it: a new instance and several', async () => {
+  await start(next(0), next(1));
+  await open();
+  await click(button('全部选项', card()));
+  await pick(T.set.dpi, 320);
+  await pick(T.set.res, '1080t');
+  assert.equal(list(T.set.dpi).value, '320');
+  await click(host.querySelector('.pane-x'));
+  await batchPage(0, 1);
+  await pick(T.set.dpi, 320);
+  await pick(T.set.res, '720t');
+  await click(button('保存', foot()));
+  assert.deepEqual(patches(), [[0, { dpi: 320, orientation: 'portrait' }], [1, { dpi: 320, orientation: 'portrait' }]]);
+});
+
 test('the create panel submits custom pixels without a preset or forced density', async () => {
   await start(next(0));
   await open();
