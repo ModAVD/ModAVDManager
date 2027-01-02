@@ -159,7 +159,7 @@ func TestWindowsCreateHelpAndLegacyAlias(t *testing.T) {
 	res := h.run(t, nil, "help", "create")
 	help := res.stdout + res.stderr
 	if res.code != 0 || !strings.Contains(help, "新建只支持 Android 17") || !strings.Contains(help, "新建 Android 17 实例时没有作用") ||
-		strings.Contains(help, "经典引擎还会装") || strings.Contains(help, "经典引擎的内存和核数只能") || strings.Contains(help, "[--no-bridge]") {
+		strings.Contains(help, "经典引擎还会装") || strings.Contains(help, "经典引擎的核数和内存只能") || strings.Contains(help, "[--no-bridge]") {
 		t.Fatalf("misleading Windows create help: %d, %s", res.code, help)
 	}
 	var got []emu.CreateRequest

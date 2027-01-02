@@ -1467,7 +1467,7 @@
   "已回来": "came back",
   "已导入 %s": "Imported %s",
   "已把 ModAVD 实例 %d 复制成实例 %d": "Copied ModAVD instance %d to instance %d",
-  "已新建 ModAVD 实例 %d（内存 %d MB / %d 核 / 数据盘 %s / 帧率 %d）": "Created ModAVD instance %d (memory %d MB / %d cores / data disk %s / frame rate %d)",
+  "已新建 ModAVD 实例 %d（%d 核 / 内存 %d MB / 数据盘 %s / 帧率 %d）": "Created ModAVD instance %d (%d cores / memory %d MB / data disk %s / frame rate %d)",
   "已是最大的数据盘，清理不用的游戏或数据": "This is already the largest data disk; clean up unused games or data",
   "已暂停自动重试。关机后用命令行重新设置相同容量或自动扩盘即可重试": "Automatic retries are paused. To retry, shut down and use the CLI to reapply the same size or automatic size.",
   "已有其它 logcat 采集，保持外部采集": "Another logcat collection exists; keeping the external collection",

@@ -239,7 +239,7 @@ func init() {
 			"退出码：未同意许可是 2（license_declined），未就绪或预检失败是 4，SDK 使用中或正在补全是 5，下载不可用或校验失败是 9。"
 	}
 	createEngineDetails := ""
-	createDefaults := "不给的选项用默认值：内存 6 GB、6 核、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。经典引擎的内存和核数只能取列出的档位，不会自动凑整。"
+	createDefaults := "不给的选项用默认值：6 核、内存 6 GB、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。经典引擎的核数和内存只能取列出的档位，不会自动凑整。"
 	createSetup := "做完开机设置、宿主输入法、首次初始化和 arm64 执行桥（只对内置名单里的游戏生效，"
 	createShutdown := "其余应用照旧；--no-bridge 不装，以后也不装），再先 sync 后正常关机，一般要几分钟，进度逐步打印（「新建中 35%」，按做完的步骤算）；"
 	createStore := "新建的实例不带 Google Play 商店，要的话建好后用 playstore <i> install 补全。"
@@ -255,7 +255,7 @@ func init() {
 		// preview mechanism only hides engines still marked PreviewOnly).
 		createArgs = strings.Replace(createArgs, "[--no-bridge]", "[--engine next]", 1)
 		createEngineDetails = "新建只支持 Android 17 新引擎；不指定 --engine 时就是它。已有的 Android 14 实例照常能用，但不能再新建。"
-		createDefaults = "不给的选项用默认值：内存 6 GB、6 核、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。"
+		createDefaults = "不给的选项用默认值：6 核、内存 6 GB、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。"
 		createSetup = "做完开机设置、宿主输入法和首次初始化，"
 		createShutdown = "再先 sync 后正常关机，一般要几分钟，进度逐步打印（「新建中 35%」，按做完的步骤算）；"
 		createStore = "新建的 Android 17 实例自带 Google Play 商店。"
@@ -315,7 +315,7 @@ func init() {
 	commands = []*command{
 		{
 			name: "list", summary: "列出全部实例和状态",
-			details: "每台实例的编号、名称、状态、adb 地址、内存、核数、帧率。只对在运行的实例查一次是否开机完成。",
+			details: "每台实例的编号、名称、状态、adb 地址、核数、内存、帧率。只对在运行的实例查一次是否开机完成。",
 			run:     runList, human: humanOf(formatList),
 		},
 		{
@@ -423,7 +423,7 @@ func init() {
 		},
 		{
 			name: "clone", args: cloneArgs, summary: "把一台已关机的实例复制成一台新实例（连同游戏、登录状态和设置）",
-			details: "新实例用最大编号之后的第一个空编号（后面没有了才用前面的空位；所以有自己的端口和 adb 序列号），其余设置照源实例：内存、核数、帧率、分辨率、声音、语言、时区、数据盘方式等；" +
+			details: "新实例用最大编号之后的第一个空编号（后面没有了才用前面的空位；所以有自己的端口和 adb 序列号），其余设置照源实例：核数、内存、帧率、分辨率、声音、语言、时区、数据盘方式等；" +
 				"--title 给新实例起名，不给就叫它的实例名。数据盘整份复制，两台互不影响，所以要和源实例差不多大的可用空间；不够就报错（precheck_failed），什么都不复制。" +
 				"源实例在运行或正在开关机时拒绝（busy）。复制失败或按 Ctrl+C 取消时，复制到一半的新实例会删掉。" +
 				"两台的安卓设备标识（Android ID、GSF ID）一样，同时开着登同一个游戏账号可能被顶掉。",

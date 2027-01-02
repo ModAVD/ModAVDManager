@@ -195,7 +195,7 @@ func formatList(w io.Writer, r *emu.ListResult) {
 		fmt.Fprintln(w, "还没有实例，用 modavd create 新建一台")
 		return
 	}
-	rows := [][]string{{"编号", "名称", "状态", "adb 地址", "内存", "核数", "帧率", "备注"}}
+	rows := [][]string{{"编号", "名称", "状态", "adb 地址", "核数", "内存", "帧率", "备注"}}
 	for _, in := range r.Instances {
 		title := in.Title
 		if title == "" || title == in.Name { // no title of its own: emu-N, as the manager shows it (mas_N is the file name)
@@ -203,7 +203,7 @@ func formatList(w io.Writer, r *emu.ListResult) {
 		}
 		rows = append(rows, []string{
 			strconv.Itoa(in.Index), title, statusLabel(in.Status, in.CreationProgress), in.AdbAddress,
-			fmtMemory(in.Config.MemoryMB), intOrDash(in.Config.CPU), intOrDash(in.Config.FPS),
+			intOrDash(in.Config.CPU), fmtMemory(in.Config.MemoryMB), intOrDash(in.Config.FPS),
 			strings.Join(listNotes(in), "，"),
 		})
 	}
@@ -299,8 +299,8 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 	}
 	kv("截图共享内存", shm)
 	cfg := in.Config
-	kv("内存", fmtMemory(cfg.MemoryMB))
 	kv("核数", intOrDash(cfg.CPU))
+	kv("内存", fmtMemory(cfg.MemoryMB))
 	kv("帧率", intOrDash(cfg.FPS))
 	kv("声音", soundText(cfg.Sound))
 	kv("应用保活", onOff(cfg.AppKeepalive))
@@ -498,14 +498,14 @@ func dataSpaceNote(d emu.DataSpace) string {
 
 func formatCreate(w io.Writer, in *emu.InstanceInfo) {
 	cfg := in.Config
-	fmt.Fprintf(w, "已创建%s：内存 %s，%s 核，%s 帧，数据盘 %s\n", instLabel(in.Index, in.Name, in.Title),
-		fmtMemory(cfg.MemoryMB), intOrDash(cfg.CPU), intOrDash(cfg.FPS), dataDiskText(cfg))
+	fmt.Fprintf(w, "已创建%s：%s 核，内存 %s，%s 帧，数据盘 %s\n", instLabel(in.Index, in.Name, in.Title),
+		intOrDash(cfg.CPU), fmtMemory(cfg.MemoryMB), intOrDash(cfg.FPS), dataDiskText(cfg))
 	fmt.Fprintf(w, "adb 地址：%s\n", in.AdbAddress)
 	fmt.Fprintf(w, "路径：%s\n", in.Path)
 }
 
 // appliedOrder is the order changes are listed in; unknown keys follow alphabetically.
-var appliedOrder = []string{"title", "memory_mb", "cpu", "fps", "resolution", "width", "height", "dpi", "orientation", "data_partition_gb"}
+var appliedOrder = []string{"title", "cpu", "memory_mb", "fps", "resolution", "width", "height", "dpi", "orientation", "data_partition_gb"}
 
 func appliedParts(applied map[string]any) []string {
 	keys := make([]string, 0, len(applied))

@@ -71,10 +71,10 @@ export const settings = {
       const missing = value !== 'auto' && !gpuDevices().some((d) => d.key === value);
       gpuTip.set(!gpuRead ? T.set.gpuLoading : gpuFailed ? T.set.gpuReadFailed : gpuError ? T.set.gpuReadFailedDetail(gpuError) : !gpuDevices().length ? T.set.gpuNone : missing ? T.set.gpuMissing : '');
     });
-    const fpsBad = tip('is-bad');
-    const perf = section(T.set.perf, list('memory_mb', T.set.mem), list('cpu', T.set.cpu), list('fps', T.set.fps), gpuRow, fpsBad.el, gpuTip.el);
+    const perf = section(T.set.perf, list('cpu', T.set.cpu), list('memory_mb', T.set.mem), gpuRow, gpuTip.el);
 
     const resTip = tip();
+    const fpsBad = tip('is-bad');
     const dpi = choice(T.set.dpi, edit('dpi', Number));
     const dimensions = displayDimensions((key, value) => change(ctx.inst(), key, value));
     const screen = choice(T.set.res, (value) => {
@@ -84,7 +84,7 @@ export const settings = {
       if (s.resolution !== valueOf(ctx.inst(), 'resolution')) change(ctx.inst(), 'resolution', s.resolution);
     });
     const disp = section(T.set.disp, setting('resolution', T.set.res, screen, (inst, value) => screen.set(screens(true), screenOf(value, valueOf(inst, 'orientation')))), ...dimensions.el,
-      setting('dpi', T.set.dpi, dpi, (inst, value) => dpi.set(densities(value, inst), value)), resTip.el);
+      setting('dpi', T.set.dpi, dpi, (inst, value) => dpi.set(densities(value, inst), value)), list('fps', T.set.fps), fpsBad.el, resTip.el);
 
     // the one setting of its group: the title of the group is its name
     const sound = radios(T.set.snd, [['always', T.set.sndOn], ['window', T.set.sndWin], ['off', T.set.sndOff]], edit('sound'));

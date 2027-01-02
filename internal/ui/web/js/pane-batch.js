@@ -71,8 +71,8 @@ export const batch = {
     const keep = flag('app_keepalive', T.set.keep);
     const run = section(T.set.run, keep);
     const form = h('div', { class: 'new-form' },
-      section(T.set.perf, list('memory_mb', T.set.mem), list('cpu', T.set.cpu), list('fps', T.set.fps), smart),
-      section(T.set.disp, setting('resolution', T.set.res, screen, showScreen), setting('dpi', T.set.dpi, dpi, (_, v, none) => dpi.set(densities(v), v, none)), resTip.el),
+      section(T.set.perf, list('cpu', T.set.cpu), list('memory_mb', T.set.mem), smart),
+      section(T.set.disp, setting('resolution', T.set.res, screen, showScreen), setting('dpi', T.set.dpi, dpi, (_, v, none) => dpi.set(densities(v), v, none)), list('fps', T.set.fps), resTip.el),
       snd, run);
 
     const said = h('b');

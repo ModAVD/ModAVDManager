@@ -351,7 +351,7 @@ test('a page deeper: the arrow, the name behind the title, and back where it was
 });
 
 // ---- which rows there are
-const PERF = ['内存', '处理器', '帧率', '分辨率', '显示大小（DPI）'];
+const PERF = ['处理器', '内存', '分辨率', '显示大小（DPI）', '帧率'];
 test('Android 17: its rows, in this order', async () => {
   await show(next(0));
   openPane({ id: 0 });
@@ -1454,7 +1454,7 @@ const GPU1 = 'vk:10de:28e0:' + 'a'.repeat(32);
 const GPU2 = 'vk:8086:a788:' + 'b'.repeat(32);
 const hostGpus = { supported: true, devices: [{ key: GPU1, name: 'NVIDIA RTX' }, { key: GPU2, name: 'Intel Graphics' }] };
 
-test('host GPU: only a capable backend offers it, directly under frame rate', async () => {
+test('host GPU: only a capable backend offers it, directly under memory', async () => {
   await show(next(0));
   openPane({ id: 0 });
   await settle();
@@ -1472,7 +1472,7 @@ test('host GPU: only a capable backend offers it, directly under frame rate', as
   await settle();
   assert.equal(server.sent.filter(([, path]) => path === '/api/host-gpus').length, 1);
   const shown = names();
-  assert.equal(shown.indexOf('显卡'), shown.indexOf('帧率') + 1, 'the GPU row sits immediately below frame rate');
+  assert.equal(shown.indexOf('显卡'), shown.indexOf('内存') + 1, 'the GPU row sits immediately below memory');
   assert.deepEqual(values(control('显卡')), ['auto', GPU1, GPU2]);
   assert.equal(control('显卡').value, 'auto', 'missing host_gpu reads as auto');
   assert.equal('host_gpu' in S.list.instances[0].config, false);
